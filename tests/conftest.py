@@ -74,6 +74,13 @@ def isolated_recall_budget(tmp_path_factory, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def isolated_recall_metrics(tmp_path_factory, monkeypatch):
+    """Recall hit-rate events a test triggers must never land in the real ~/.nougen/metrics
+    (2026-11-29: gate runs wrote 102 fake recalls into the live baseline)."""
+    monkeypatch.setenv("NOUGEN_METRICS_DIR", str(tmp_path_factory.mktemp("recall-metrics")))
+
+
+@pytest.fixture(autouse=True)
 def dpapi_stand_in(monkeypatch):
     """Returns ``apply(module)`` so tests that reload keymaker can re-patch it."""
     def apply(module):

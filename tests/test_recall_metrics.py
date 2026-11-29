@@ -55,6 +55,11 @@ class RecallMetricsTests(unittest.TestCase):
         rm.record_mark("x", None, True, now=T0)
         self.assertEqual(rm.report(days=1, now=T0 + 1)["total"]["recalls"], 0)
 
+    def test_empty_queries_are_not_recalls(self):
+        rm.record_recall({"query": "", "tier": "none", "shards": []}, now=T0)
+        rm.record_recall({"query": "   ", "tier": "full", "shards": []}, now=T0)
+        self.assertEqual(rm.report(days=1, now=T0 + 1)["total"]["recalls"], 0)
+
     def test_empty_log_reports_none_rates(self):
         r = rm.report(days=7, now=T0)
         self.assertIsNone(r["total"]["hit_rate"])

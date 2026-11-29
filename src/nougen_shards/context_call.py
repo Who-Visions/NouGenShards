@@ -547,6 +547,9 @@ def context_call(prompt: str, session_id: str = "", *, budget: Optional[int] = N
                   "reason": f"recall raised {type(exc).__name__}: {exc}"[:200], "errors": {"recall": str(exc)[:200]},
                   "mark": dict(recall_hook.MARK_CONTRACT)}
     out["recall"] = recall
+    with contextlib.suppress(Exception):  # recall hit-rate log; never breaks the call
+        from . import recall_metrics  # pylint: disable=import-outside-toplevel
+        recall_metrics.record_recall(recall)
     learn = getattr(recall_hook, "record_budget_sample", None)  # learned budget, where the host has it
     if learn:
         with contextlib.suppress(Exception):

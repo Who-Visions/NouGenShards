@@ -55,6 +55,8 @@ def record_recall(result: Dict[str, Any], *, now: Optional[float] = None) -> Non
     """Log one recall from a ``recall_hook`` result dict."""
     if not isinstance(result, dict) or result.get("reason") == "message too short":
         return
+    if not (result.get("query") or "").strip():  # empty prompts are not recalls
+        return
     keys = [k for k in (_shard_key(s) for s in result.get("shards") or [] if isinstance(s, dict)) if k]
     _append({"t": round(now if now is not None else time.time(), 3), "ev": "recall",
              "tier": result.get("tier"), "partial": bool(result.get("partial")),
