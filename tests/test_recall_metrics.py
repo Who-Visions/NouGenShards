@@ -60,6 +60,18 @@ class RecallMetricsTests(unittest.TestCase):
         self.assertIsNone(r["total"]["hit_rate"])
         self.assertIn("TOTAL", rm.format_report(r))
 
+    def test_day_buckets_follow_eastern_daylight_saving(self):
+        # 2026-07-01 23:30 EDT = 2026-07-02 03:30 UTC: must land on Jul 1, not Jul 2.
+        summer = 1782963000.0
+        self._recall(summer, [(1, 1)])
+        r = rm.report(days=2, now=summer + 60)
+        self.assertEqual([d["day"] for d in r["days"]], ["2026-07-01"])
+        # 2026-12-01 23:30 EST = 2026-12-02 04:30 UTC: Dec 1.
+        winter = 1796185800.0
+        self._recall(winter, [(2, 2)])
+        r = rm.report(days=1, now=winter + 60)
+        self.assertEqual([d["day"] for d in r["days"]], ["2026-12-01"])
+
     def test_unwritable_dir_never_raises(self):
         os.environ["NOUGEN_METRICS_DIR"] = "/dev/null/nope"
         self._recall(T0, [(1, 1)])

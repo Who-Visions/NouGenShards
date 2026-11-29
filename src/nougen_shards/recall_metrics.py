@@ -20,6 +20,8 @@ import json
 import os
 import time
 from collections import defaultdict
+from datetime import datetime
+from zoneinfo import ZoneInfo
 from typing import Any, Dict, Iterable, List, Optional
 
 HIT_WINDOW_S = 24 * 3600
@@ -83,13 +85,15 @@ def _events(path: Optional[str] = None) -> Iterable[Dict[str, Any]]:
 
 
 def report(days: int = 7, *, now: Optional[float] = None, path: Optional[str] = None,
-           tz_offset_h: float = -5.0) -> Dict[str, Any]:
-    """Per-day recall hit rate for the last ``days`` days (day boundaries in Eastern by default).
+           tz: str = "America/New_York") -> Dict[str, Any]:
+    """Per-day recall hit rate for the last ``days`` days (day boundaries in ``tz``, Eastern by default,
+    daylight saving applied).
 
     hit_rate  = recalls with a returned shard marked worked within 24 h / recalls
     found_rate = recalls that returned >= 1 shard / recalls (a cheaper leading signal)
     """
     now = now if now is not None else time.time()
+    zone = ZoneInfo(tz)
     evs = list(_events(path))
     worked = defaultdict(list)  # (id, db) -> [t, ...]
     for e in evs:
@@ -101,7 +105,7 @@ def report(days: int = 7, *, now: Optional[float] = None, path: Optional[str] = 
         t = e.get("t", 0)
         if e.get("ev") != "recall" or t < start:
             continue
-        day = time.strftime("%Y-%m-%d", time.gmtime(t + tz_offset_h * 3600))
+        day = datetime.fromtimestamp(t, zone).strftime("%Y-%m-%d")
         d = per_day[day]
         d["recalls"] += 1
         shards = [tuple(k) for k in e.get("shards") or []]
