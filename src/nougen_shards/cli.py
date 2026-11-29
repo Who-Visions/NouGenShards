@@ -1510,10 +1510,22 @@ def cmd_mark(args):
             return
         db_index = candidates[0]
 
+    try:
+        from . import recall_metrics
+        recall_metrics.record_mark(args.id, db_index, args.worked)
+    except Exception:
+        pass
     if shards.mark_shard(args.id, worked=args.worked, db_index=db_index):
         print(f"✅ Shard #{args.id} (db {db_index}) updated. Usefulness prior adjusted.")
     else:
         print(f"Error finding shard #{args.id} in db {db_index}.")
+
+
+def cmd_recall_rate(args):
+    """Recall hit rate: the share of recalls whose shards were later marked worked."""
+    from . import recall_metrics
+    r = recall_metrics.report(days=args.days)
+    print(json.dumps(r, indent=2) if args.json else recall_metrics.format_report(r))
 
 
 def cmd_status(args):
@@ -2566,6 +2578,10 @@ def get_parser():
     p_td.add_argument("--failing", action="store_true", help="Current transport is failing: re-probe")
     p_td.add_argument("--observed", action="append", default=[], help="Protocol cloudflared reported, e.g. quic")
     p_td.add_argument("--json", action="store_true")
+
+    p_rr = subparsers.add_parser("recall-rate", help="Recall hit rate: recalls whose shards were later marked worked")
+    p_rr.add_argument("--days", type=int, default=7)
+    p_rr.add_argument("--json", action="store_true")
 
     p_mark = subparsers.add_parser("mark", help="Update utility")
     p_mark.add_argument("id", type=int)
@@ -4830,7 +4846,7 @@ def main():
     args = parser.parse_args()
     cmds = {
         "init": cmd_init, "setup": cmd_setup, "add": cmd_add, "get": cmd_get, "search": cmd_search, "window": cmd_window, "assure": cmd_assure, "rd-accel": cmd_rd_accel, "subscribe": cmd_subscribe, "chat": cmd_chat,
-        "auth": cmd_auth, "mark": cmd_mark, "forget": cmd_forget, "recall-hook": cmd_recall_hook, "embed": cmd_embed, "transport": cmd_transport, "status": cmd_status, "models": cmd_models, "ctx": cmd_ctx,
+        "auth": cmd_auth, "mark": cmd_mark, "recall-rate": cmd_recall_rate, "forget": cmd_forget, "recall-hook": cmd_recall_hook, "embed": cmd_embed, "transport": cmd_transport, "status": cmd_status, "models": cmd_models, "ctx": cmd_ctx,
         "config": cmd_config, "connect": cmd_connect, "hook": cmd_hook, "ingest": cmd_ingest,
         "hi": cmd_hi, "bye": cmd_bye, "hijack": cmd_hijack, "time": cmd_time,
         "db": cmd_db, "node": cmd_node, "stats": cmd_stats, "router": cmd_router,

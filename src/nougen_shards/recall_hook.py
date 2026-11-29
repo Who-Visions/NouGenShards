@@ -468,6 +468,11 @@ def claude_code_hook(stdin_text: str, **kwargs: Any) -> str:
         kwargs["budget_ms"] = _env_budget_ms()
     result = recall_hook(prompt, **kwargs)
     record_budget_sample(result)
+    try:
+        from . import recall_metrics  # pylint: disable=import-outside-toplevel
+        recall_metrics.record_recall(result)
+    except Exception:  # metrics never break the hook
+        pass
     block = format_block(result)
     block = block.encode("utf-8", "replace").decode("utf-8")
     return json.dumps({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit",
