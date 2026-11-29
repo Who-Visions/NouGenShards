@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -293,6 +294,7 @@ def test_relative_git_C_after_unresolved_cd_does_not_inherit_the_branch():
 
 
 def test_absolute_git_C_after_unresolved_cd_still_resolves():
-    # an absolute -C names a real directory; the guard checks that repo's branch
-    why = bash_guard.check(f"cd $X && git -C {ROOT} push origin main", ROOT, root=ROOT, branch="lane/x")
+    # an absolute -C names a real directory; the guard checks that repo's branch. Quoted, as a shell needs:
+    # the checkout can live under a path with a space ("The Observatory"), which unquoted splits into two words.
+    why = bash_guard.check(f"cd $X && git -C {shlex.quote(ROOT)} push origin main", ROOT, root=ROOT, branch="lane/x")
     assert why and "main" in why
