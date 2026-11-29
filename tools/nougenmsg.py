@@ -72,8 +72,7 @@ Inspection & Discovery:
   agy msg --peers                             List discovered local pipes and reachable nodes
   agy msg --capacity                          Inspect lane capacity, usage & status before pushing tasks
   agy msg --inbox [--target <antigravity|codex>] Read recent unread messages in inbox
-  agy msg --ack <message_id> [--target <antigravity|codex|claude|all>]  Acknowledge and archive one exact message
-  agy msg --clear-inbox --confirm             Archive and clear all unread inbox messages (requires --confirm)
+  agy msg --clear-inbox                       Archive and clear read inbox messages
   agy msg --wake [--timeout <seconds>]        Run autonomous wake sentry (monitors inbox & relay legs)
   agy msg --help                              Show this help menu
 """)
@@ -574,53 +573,18 @@ def main():
                 # source is only the host that wrote the file.
                 src = m.get('sender') or m.get('source') or 'unknown'
                 dom = f" [{m.get('domain')}]" if m.get('domain') else ""
-                mid = m.get('message_id') or m.get('_file') or ""
-                mid_str = f" id={mid}" if mid else ""
-                print(f"  • [{ts_str}] From: @{src}{dom}{mid_str}")
+                print(f"  • [{ts_str}] From: @{src}{dom}")
                 print(f"    └─ {m.get('text')}")
         print(f"{border}\n")
         return
 
-    # Exact-message ACK
-    if any(cmd in sys.argv for cmd in ("--ack", "ack-message", "--ack-message")):
-        idx = -1
-        for cmd in ("--ack", "ack-message", "--ack-message"):
-            if cmd in sys.argv:
-                idx = sys.argv.index(cmd)
-                break
-        if idx + 1 >= len(sys.argv) or sys.argv[idx + 1].startswith("-"):
-            print("[!] Error: --ack requires <message_id>", file=sys.stderr)
-            sys.exit(2)
-        msg_id = sys.argv[idx + 1].strip()
-        target = "antigravity"
-        if "--target" in sys.argv:
-            t_idx = sys.argv.index("--target")
-            if t_idx + 1 < len(sys.argv):
-                target = sys.argv[t_idx + 1]
-        res = NouGenMsgBus.ack_message(message_id=msg_id, target=target)
-        if res.get("acked"):
-            print(f"[OK] Acknowledged {msg_id} ({res.get('archived', 0)} file(s) archived from {target} inbox).")
-        else:
-            print(f"[!] Message {msg_id} not found in {target} inbox.", file=sys.stderr)
-            sys.exit(1)
-        return
-
-    # Clear inbox (requires explicit bulk confirmation)
+    # Clear inbox
     if "--clear-inbox" in sys.argv:
         target = "antigravity"
         if "--target" in sys.argv:
             idx = sys.argv.index("--target")
             if idx + 1 < len(sys.argv):
                 target = sys.argv[idx + 1]
-        confirmed = "--confirm" in sys.argv or "--yes" in sys.argv
-        if not confirmed:
-            print(
-                "[!] Refusing bulk inbox clear without explicit confirmation. "
-                "Prefer `nougenmsg --ack <message_id>` for exact-message ACK, "
-                "or pass `--clear-inbox --confirm` to archive all unread messages.",
-                file=sys.stderr,
-            )
-            sys.exit(2)
         archived = NouGenMsgBus.clear_inbox(target=target, confirmed=True)
         print(f"[OK] Archived {archived} message(s) from {target} inbox.")
         return

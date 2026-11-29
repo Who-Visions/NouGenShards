@@ -53,18 +53,6 @@ def cli(monkeypatch):
             node, _, agent = token[1:].partition(":")
             return node, (agent or "all")
 
-        @staticmethod
-        def ack_message(message_id, target="antigravity"):
-            sent.update(kind="ack", message_id=message_id, target=target)
-            return {"acked": True, "archived": 1, "message_id": message_id, "target": target, "files": []}
-
-        @staticmethod
-        def clear_inbox(target="antigravity", confirmed=False):
-            if not confirmed:
-                raise ValueError("confirmed required")
-            sent.update(kind="clear_inbox", target=target, confirmed=confirmed)
-            return 2
-
     monkeypatch.setattr(module, "NouGenMsgBus", StubBus)
     monkeypatch.setattr(module, "get_current_node", lambda: "whoart")
     # dispatch_node() tries the direct HTTP route before the bus. On a machine
@@ -160,50 +148,3 @@ def test_stdin_flag_sends_stdin_body_not_the_flag(cli, monkeypatch):
     for line in ("multi-line", "keeps", "newlines"):
         assert line in result["text"]
     assert "--stdin" not in result["text"]
-
-
-def test_clear_inbox_requires_explicit_confirmation(cli, capsys):
-    with pytest.raises(SystemExit) as exc:
-        cli(["--clear-inbox"])
-    assert exc.value.code == 2
-    assert "Refusing bulk inbox clear" in capsys.readouterr().err
-
-
-def test_clear_inbox_with_confirm_flag_proceeds(cli, capsys):
-    result = cli(["--clear-inbox", "--confirm", "--target", "codex"])
-    assert result == {"kind": "clear_inbox", "target": "codex", "confirmed": True}
-    assert "Archived 2 message(s)" in capsys.readouterr().out
-
-
-def test_ack_exact_message_routes_to_bus(cli, capsys):
-    result = cli(["--ack", "msg-1234", "--target", "antigravity"])
-    assert result == {"kind": "ack", "message_id": "msg-1234", "target": "antigravity"}
-    assert "Acknowledged msg-1234" in capsys.readouterr().out
-
-
-def test_bus_ack_message_archives_only_exact_match(tmp_path, monkeypatch):
-    import json
-    from nougen_shards.nougenmsg import NouGenMsgBus
-
-    inbox = tmp_path / "agy_inbox"
-    gemini_inbox = tmp_path / "gemini_inbox"
-    inbox.mkdir()
-    gemini_inbox.mkdir()
-    monkeypatch.setenv("NOUGEN_AGY_INBOX_DIR", str(inbox))
-    monkeypatch.setenv("NOUGEN_GEMINI_INBOX", str(gemini_inbox))
-
-    for d in (inbox, gemini_inbox):
-        (d / "ping_1.json").write_text(json.dumps({"message_id": "keep-1", "text": "keep"}), encoding="utf-8")
-        (d / "ping_2.json").write_text(json.dumps({"message_id": "ack-me", "text": "done"}), encoding="utf-8")
-
-    res = NouGenMsgBus.ack_message("ack-me", target="antigravity")
-    assert res["acked"] is True
-    assert res["archived"] == 2
-    assert (inbox / "ping_1.json").exists()
-    assert not (inbox / "ping_2.json").exists()
-    assert (inbox / "archive" / "ping_2.json").exists()
-    assert (gemini_inbox / "archive" / "ping_2.json").exists()
-
-    with pytest.raises(ValueError):
-        NouGenMsgBus.clear_inbox(target="antigravity", confirmed=False)
-
