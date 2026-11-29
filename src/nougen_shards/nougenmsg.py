@@ -2267,7 +2267,11 @@ class NouGenMsgBus:
                     source = str(data.get("source") or data.get("origin") or "")
                     sender = str(data.get("sender") or data.get("agent") or "")
                     body = raw.decode("utf-8", errors="replace")
-                    conn.execute("DELETE FROM messages_fts WHERE file_path = ?", (fpath,))
+                    # file_path is UNINDEXED in the FTS table, so this DELETE is a full scan.
+                    # Only pay it when the file was indexed before (a changed mtime);
+                    # a cold build over ~100k files would otherwise be O(n^2).
+                    if fpath in indexed:
+                        conn.execute("DELETE FROM messages_fts WHERE file_path = ?", (fpath,))
                     conn.execute("INSERT OR REPLACE INTO messages_meta (file_path, mtime, message_id, source, sender, timestamp) VALUES (?, ?, ?, ?, ?, ?)",
                                  (fpath, mtime, message_id, source, sender, data.get("timestamp")))
                     conn.execute("INSERT INTO messages_fts (file_path, message_id, source, sender, text) VALUES (?, ?, ?, ?, ?)",
