@@ -1510,12 +1510,12 @@ def cmd_mark(args):
             return
         db_index = candidates[0]
 
-    try:
-        from . import recall_metrics
-        recall_metrics.record_mark(args.id, db_index, args.worked)
-    except Exception:
-        pass
     if shards.mark_shard(args.id, worked=args.worked, db_index=db_index):
+        try:
+            from . import recall_metrics
+            recall_metrics.record_mark(args.id, db_index, args.worked)
+        except Exception:
+            pass
         print(f"✅ Shard #{args.id} (db {db_index}) updated. Usefulness prior adjusted.")
     else:
         print(f"Error finding shard #{args.id} in db {db_index}.")

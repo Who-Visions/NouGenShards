@@ -1229,7 +1229,36 @@ class AgentPinger:
             return {"status": "delivered" if reply else "error", "lane": "openrouter",
                     "model": target_model, "response": reply, "inbox": dropped}
         except Exception as exc:  # pylint: disable=broad-except
+            nv = AgentPinger.ping_nvidia(prompt, origin=origin)
+            if nv.get("status") == "delivered":
+                return nv
             return {"status": "error", "lane": "openrouter", "model": model, "error": str(exc)}
+
+    @staticmethod
+    def ping_nvidia(prompt: str, model: Optional[str] = None,
+                    origin: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        """Send a message to NVIDIA NIM (NVIDIA_API_KEY via Keymaker) and drop its reply."""
+        try:
+            from . import keymaker  # pylint: disable=import-outside-toplevel
+            from .models_client import OpenAIClient  # pylint: disable=import-outside-toplevel
+        except Exception as exc:  # pylint: disable=broad-except
+            return {"status": "error", "lane": "nvidia", "error": f"client unavailable: {exc}"}
+        try:
+            api_key = keymaker.get_secret("NVIDIA_API_KEY")
+            if not api_key:
+                return {"status": "error", "lane": "nvidia", "error": "NVIDIA_API_KEY not found in keymaker"}
+            client = OpenAIClient(api_key=api_key, base_url="https://integrate.api.nvidia.com/v1")
+            target_model = (os.environ.get("NOUGEN_MSG_NVIDIA_MODEL", "").strip()
+                            or model or "meta/llama-3.3-70b-instruct")
+            timeout = float(os.environ.get("NOUGEN_MSG_MODEL_TIMEOUT_S", "60"))
+            if hasattr(client, "timeout"):
+                client.timeout = timeout
+            reply = (client.chat(target_model, [{"role": "user", "content": prompt}]) or "").strip()
+            dropped = AgentPinger._drop_model_reply("nvidia", target_model, reply, origin)
+            return {"status": "delivered" if reply else "error", "lane": "nvidia",
+                    "model": target_model, "response": reply, "inbox": dropped}
+        except Exception as exc:  # pylint: disable=broad-except
+            return {"status": "error", "lane": "nvidia", "model": model, "error": str(exc)}
 
     @staticmethod
     def ping_ollama(prompt: str, node: str = "local", model: Optional[str] = None,
@@ -1577,7 +1606,10 @@ class NouGenMsgBus:
         if family == "ollama" or (family == "all" and models_on_all):
             model_pings.append(("ollama", lambda: AgentPinger.ping_ollama(
                 text, node=node or "local", model=model, origin=envelope)))
-        if family == "openrouter" or (family == "all" and models_on_all):
+        if family == "nvidia" or (family == "all" and models_on_all):
+            model_pings.append(("nvidia", lambda: AgentPinger.ping_nvidia(
+                text, model=model, origin=envelope)))
+        if family == "openrouter":
             model_pings.append(("openrouter", lambda: AgentPinger.ping_openrouter(
                 text, model=model, origin=envelope)))
         if models_async and model_pings:
@@ -2121,6 +2153,57 @@ class NouGenMsgBus:
             except Exception:
                 continue
         return messages
+
+    @classmethod
+    def ack_message(cls, message_id: str, target: str = "antigravity") -> Dict[str, Any]:
+        """Acknowledge and archive one exact message by message_id or filename across target inboxes."""
+        key = (message_id or "").strip()
+        if not key:
+            raise ValueError("message_id is required for exact message ACK")
+        norm_target = (target or "antigravity").strip().lower()
+        if norm_target == "antigravity":
+            inbox_dirs = _agy_inbox_dirs()
+        elif norm_target == "codex":
+            inbox_dirs = _codex_inbox_dirs()
+        elif norm_target == "claude":
+            inbox_dirs = [AgentPinger._claude_inbox_dir()]
+        elif norm_target == "all":
+            inbox_dirs = _agy_inbox_dirs() + _codex_inbox_dirs() + [AgentPinger._claude_inbox_dir()]
+        else:
+            inbox_dirs = _codex_inbox_dirs()
+
+        archived_files: List[str] = []
+        for inbox_dir in inbox_dirs:
+            if not os.path.exists(inbox_dir):
+                continue
+            archive_dir = os.path.join(inbox_dir, "archive")
+            for f in glob.glob(os.path.join(inbox_dir, "*.json")):
+                matched = os.path.basename(f) == key
+                if not matched:
+                    try:
+                        with open(f, "r", encoding="utf-8") as fp:
+                            data = json.load(fp)
+                        if isinstance(data, dict):
+                            mid = str(data.get("message_id") or data.get("id") or "").strip()
+                            matched = mid == key
+                    except Exception:
+                        matched = False
+                if matched:
+                    try:
+                        os.makedirs(archive_dir, exist_ok=True)
+                        dest = os.path.join(archive_dir, os.path.basename(f))
+                        shutil.move(f, dest)
+                        archived_files.append(dest)
+                    except Exception:
+                        pass
+
+        return {
+            "acked": len(archived_files) > 0,
+            "archived": len(archived_files),
+            "message_id": key,
+            "target": norm_target,
+            "files": archived_files,
+        }
 
     @classmethod
     def clear_inbox(cls, target: str = "antigravity", confirmed: bool = False) -> int:
