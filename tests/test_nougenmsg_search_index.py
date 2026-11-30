@@ -99,3 +99,39 @@ def test_overlapping_cold_builds_do_not_duplicate_fts_rows(tmp_path, monkeypatch
     # A follow-up query completes the index and finds every message.
     final = NouGenMsgBus.search_messages("overlap phrase", target="codex", limit=40, timeout_s=10, as_contract=True)
     assert len(final["results"]) == 40
+
+
+def test_forced_overlap_cannot_duplicate_fts_rows(tmp_path, monkeypatch):
+    """Deterministic version of the overlap check: both builders are held just before the snapshot of
+    messages_meta, so the interleaving that duplicated FTS rows without the write lock always happens.
+    (The unsynchronised two-thread test above passes even on the unlocked code, so it cannot catch it.)"""
+    import threading
+    inbox = tmp_path / "codex"
+    monkeypatch.setenv("NOUGEN_CODEX_INBOX", str(inbox))
+    monkeypatch.setenv("NOUGEN_ROOT", str(tmp_path / "nougen-home"))
+    for i in range(10):
+        _write_message(inbox / f"m{i}.json", f"cold-{i}", "overlap phrase alpha")
+
+    both_here = threading.Barrier(2, timeout=5)
+    real_init = NouGenMsgBus._init_msg_fts5.__func__
+
+    def gated(cls, conn):
+        real_init(cls, conn)
+        try:
+            both_here.wait()
+        except threading.BrokenBarrierError:
+            pass  # the lock holder is ahead of us, which is the correct behaviour
+
+    monkeypatch.setattr(NouGenMsgBus, "_init_msg_fts5", classmethod(gated))
+    threads = [threading.Thread(target=lambda: NouGenMsgBus.search_messages(
+        "overlap phrase", target="codex", limit=10, timeout_s=10, as_contract=True)) for _ in range(2)]
+    for th in threads:
+        th.start()
+    for th in threads:
+        th.join()
+
+    db = tmp_path / "nougen-home" / "cache" / "nougenmsg_index.db"
+    with sqlite3.connect(db) as conn:
+        fts = conn.execute("SELECT COUNT(*) FROM messages_fts").fetchone()[0]
+        distinct = conn.execute("SELECT COUNT(DISTINCT file_path) FROM messages_fts").fetchone()[0]
+    assert fts == distinct, f"{fts} FTS rows for {distinct} files: overlapping builds duplicated rows"
