@@ -174,7 +174,9 @@ def test_cli_output_and_exit_codes(vault, tmp_path, capsys):
     assert "1 match(es) in 1 encrypted shard(s)" in out and "Roof quote" in out
     ns.json = True
     assert ps.run_cli(ns) == 0
-    assert json.loads(capsys.readouterr().out)["matches"][0]["title"] == "Roof quote"
+    captured = capsys.readouterr()
+    assert json.loads(captured.out)["matches"][0]["title"] == "Roof quote"   # stdout stays pure JSON
+    assert "DECRYPTED" in captured.err and "plaintext" in captured.err
     assert ps.run_cli(argparse.Namespace(query="", limit=None, json=False)) == 1
 
 
@@ -183,7 +185,57 @@ def test_search_flag_routes_to_private_search(vault, tmp_path, monkeypatch, caps
     import argparse
     _import(tmp_path, [_conv("c1", "Roof quote", f"my {MARKER}")])
     args = argparse.Namespace(query=MARKER, private=True, limit=5, json=False)
+
+    def node_must_not_run(*a, **k):
+        raise AssertionError("--private reached the warm node")
+
+    monkeypatch.setattr(cli, "_search_via_node", node_must_not_run)   # ordering stays pinned
     with pytest.raises(SystemExit) as done:
         cli.cmd_search(args)
     assert done.value.code == 0
     assert "Roof quote" in capsys.readouterr().out
+
+
+def test_unsearchable_databases_are_reported_not_hidden(vault, tmp_path, monkeypatch, capsys):
+    import argparse
+    _import(tmp_path, [_conv("c1", "Roof quote", f"my {MARKER}")])
+
+    def locked(index):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(shards, "get_connection", locked)
+    report = ps.search_private(MARKER)
+    assert report["matches"] == [] and report["scanned"] == 0
+    assert report["skipped"] and "locked" in report["skipped"][0]["error"]
+    ps.run_cli(argparse.Namespace(query=MARKER, limit=None, json=False))
+    assert "could not be searched" in capsys.readouterr().out
+
+
+def test_database_without_enc_column_is_not_a_problem(vault, tmp_path):
+    old = sqlite3.connect(vault / "test_shards_2.db")
+    old.execute("CREATE TABLE shards (id INTEGER PRIMARY KEY, timestamp TEXT, title TEXT, "
+                "content TEXT, tags TEXT)")
+    old.commit()
+    old.close()
+    _import(tmp_path, [_conv("c1", "Roof quote", f"my {MARKER}")])
+    report = ps.search_private(MARKER)
+    assert report["skipped"] == [] and report["total_matches"] == 1
+
+
+def test_tag_filter_matches_literally_not_as_a_wildcard(vault, tmp_path):
+    _import(tmp_path, [_conv("c1", "Roof quote", f"my {MARKER}")])
+    assert ps.search_private(MARKER, tag="chatgpt-import")["total_matches"] == 1
+    assert ps.search_private(MARKER, tag="chatgpt_import")["total_matches"] == 0   # _ is not a wildcard
+    assert ps.search_private(MARKER, tag="chat%")["total_matches"] == 0            # nor is %
+
+
+def test_snippet_width_is_capped(vault, tmp_path, monkeypatch):
+    _import(tmp_path, [_conv("c1", "Roof quote", f"{MARKER} " + "word " * 3000)])
+    monkeypatch.setenv("NOUGEN_PRIVATE_SNIPPET_CHARS", "1000000")
+    snippet = ps.search_private(MARKER)["matches"][0]["snippet"]
+    assert len(snippet) <= 2000 + 6
+
+
+def test_snippet_is_centred_when_lowercasing_changes_length():
+    text = "\u0130" * 400 + " the target word is here " + "x" * 400   # U+0130 lower() is 2 chars
+    assert "target" in ps._snippet(text, ["target"], 220)

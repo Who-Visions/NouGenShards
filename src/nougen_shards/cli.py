@@ -2500,7 +2500,8 @@ def get_parser():
                           help="Search in this process only; skip the warm NGS node (NOUGEN_SEARCH_VIA_NODE=0 does the same)")
     p_search.add_argument("--private", action="store_true",
                           help="Search INSIDE encrypted (private/secret) shards: decrypted in memory on "
-                               "this machine at query time, nothing stored or sent")
+                               "this machine at query time, nothing stored or sent. With --json the output holds "
+                               "decrypted text: redirecting it to a file writes plaintext to disk")
     p_search.add_argument("--limit", type=int, default=None,
                           help="With --private: how many matches to show (default 10)")
     p_search.add_argument("--local-only", action="store_true",

@@ -15,11 +15,14 @@ from __future__ import annotations
 import json
 import os
 import re
+import sqlite3
+import sys
 from typing import Any, Dict, Iterator, List, Optional, Tuple
 
 DEFAULT_LIMIT = 10
 _SNIPPET_ENV = "NOUGEN_PRIVATE_SNIPPET_CHARS"
 _DEFAULT_SNIPPET = 220
+_MAX_SNIPPET = 2000   # a huge env value must not print whole decrypted chats
 _TITLE_WEIGHT = 3
 _CONTINUED = "(continued)"
 
@@ -27,7 +30,7 @@ _CONTINUED = "(continued)"
 def _snippet_chars() -> int:
     """Snippet width; env override with a logged-nowhere constant fallback."""
     try:
-        return max(40, int(os.environ.get(_SNIPPET_ENV, "")))
+        return min(_MAX_SNIPPET, max(40, int(os.environ.get(_SNIPPET_ENV, ""))))
     except ValueError:
         return _DEFAULT_SNIPPET
 
@@ -47,30 +50,53 @@ def title_of(text: str, fallback: str) -> str:
 
 
 def _snippet(text: str, terms: List[str], width: int) -> str:
-    low = text.lower()
-    hits = [low.find(t) for t in terms if low.find(t) >= 0]
+    # Offsets come from the original text: lower() can change a string's length
+    # (some Unicode letters), which would shift a slice taken from the original.
+    hits = []
+    for t in terms:
+        m = re.search(re.escape(t), text, re.IGNORECASE)
+        if m:
+            hits.append(m.start())
     start = max(0, min(hits) - width // 4) if hits else 0
     chunk = " ".join(text[start:start + width].split())
     return ("..." if start else "") + chunk + ("..." if start + width < len(text) else "")
 
 
-def _encrypted_rows(tag: Optional[str]) -> Iterator[Tuple[int, tuple]]:
-    """(db index, row) for every encrypted shard in the active vault."""
+def _like_escape(text: str) -> str:
+    """Escape LIKE wildcards so a tag is matched literally (ESCAPE '!')."""
+    return text.replace("!", "!!").replace("%", "!%").replace("_", "!_")
+
+
+def _encrypted_rows(tag: Optional[str], skipped: List[Dict[str, Any]]) -> Iterator[Tuple[int, tuple]]:
+    """(db index, row) for every encrypted shard in the active vault.
+
+    A database that cannot be searched (locked, corrupt) is recorded in
+    ``skipped`` instead of being passed over silently: otherwise "0 matches"
+    would read as "not in my vault" when it meant "could not look". A database
+    with no ``enc`` column simply has nothing encrypted and is not a problem.
+    """
     from . import core  # pylint: disable=import-outside-toplevel
     sql = "SELECT id, timestamp, title, content FROM shards WHERE enc = 1"
     args: tuple = ()
     if tag:
-        sql += " AND tags LIKE ?"
-        args = (f"%{tag}%",)
+        sql += " AND tags LIKE ? ESCAPE '!'"
+        args = (f"%{_like_escape(tag)}%",)
     for index in range(1, core.MAX_DB_COUNT + 1):
         if not core.get_db_path(index).exists():
             continue
-        conn = core.get_connection(index)
+        try:
+            conn = core.get_connection(index)
+        except Exception as exc:  # locked, unreadable
+            skipped.append({"db": index, "error": f"{type(exc).__name__}: {str(exc)[:80]}"})
+            continue
         try:
             for row in conn.execute(sql, args):
                 yield index, row
-        except Exception:  # an old DB without the enc column has nothing encrypted
-            continue
+        except sqlite3.OperationalError as exc:
+            if "no such column" not in str(exc):
+                skipped.append({"db": index, "error": f"OperationalError: {str(exc)[:80]}"})
+        except sqlite3.Error as exc:
+            skipped.append({"db": index, "error": f"{type(exc).__name__}: {str(exc)[:80]}"})
         finally:
             conn.close()
 
@@ -81,7 +107,7 @@ def search_private(query: str, limit: int = DEFAULT_LIMIT, *,
     from . import private_vault as pv  # pylint: disable=import-outside-toplevel
     terms = terms_of(query)
     report: Dict[str, Any] = {"query": query, "scanned": 0, "unreadable": 0,
-                              "matches": [], "error": None}
+                              "skipped": [], "matches": [], "error": None}
     if not terms:
         report["error"] = "give at least one word to search for"
         return report
@@ -92,7 +118,7 @@ def search_private(query: str, limit: int = DEFAULT_LIMIT, *,
                            "encrypted shards cannot be read on this account")
         return report
     width = _snippet_chars()
-    for index, (shard_id, stamp, title, body) in _encrypted_rows(tag):
+    for index, (shard_id, stamp, title, body) in _encrypted_rows(tag, report["skipped"]):
         report["scanned"] += 1
         try:
             text = pv.decrypt_text(body, key)
@@ -121,6 +147,9 @@ def run_cli(args) -> int:
     limit = getattr(args, "limit", None)
     report = search_private(args.query, limit if isinstance(limit, int) else DEFAULT_LIMIT)
     if getattr(args, "json", False) is True:
+        # stderr, so the JSON on stdout stays machine-readable.
+        print("WARNING: this output contains DECRYPTED text; redirecting it to a file "
+              "writes plaintext to disk.", file=sys.stderr)
         print(json.dumps(report, indent=2, default=str))
         return 0 if not report["error"] else 1
     if report["error"]:
@@ -131,6 +160,10 @@ def run_cli(args) -> int:
           "(decrypted in memory on this machine; nothing stored or sent).")
     if report["unreadable"]:
         print(f"WARNING: {report['unreadable']} shard(s) could not be decrypted with this key.")
+    if report["skipped"]:
+        dbs = ", ".join(f"db{d['db']}" for d in report["skipped"])
+        print(f"WARNING: {len(report['skipped'])} database(s) could not be searched ({dbs}); "
+              "a miss does not mean the chat is absent.")
     for i, m in enumerate(report["matches"], 1):
         print(f"[{i}] {m['title']}  ({m['ref']}, {str(m['timestamp'])[:10]}, score {m['score']})")
         print(f"    {m['snippet']}")
