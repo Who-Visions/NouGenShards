@@ -133,6 +133,15 @@ class FederatedResult(list):
         return not self.lane_failures
 
 
+LOCAL_ONLY_ENV = "NOUGEN_LOCAL_ONLY"
+
+
+def local_only() -> bool:
+    """True when recall must stay inside the active vault (no sibling vaults,
+    external DBs or cloud nodes)."""
+    return os.environ.get(LOCAL_ONLY_ENV, "").strip().lower() in ("1", "true", "yes", "on")
+
+
 def federated_retrieve(query: str, limit: int = 3, query_embedding: Optional[List[float]] = None,
                        domain_key: Optional[str] = None,
                        sweep_report: Optional[dict] = None,
@@ -165,6 +174,14 @@ def federated_retrieve(query: str, limit: int = 3, query_embedding: Optional[Lis
         vault_configs = keymaker.list_local_vaults()
     else:
         vault_configs = []
+
+    # Local-only: the registries above are machine-wide, so pointing
+    # NOUGEN_VAULT_DIR at another vault does not stop the owner's sibling
+    # vaults, external DBs and cloud nodes from answering. NOUGEN_LOCAL_ONLY
+    # keeps a recall inside the active vault (a demo, a tenant's own box).
+    if local_only():
+        external_configs, cloud_configs, vault_configs = [], [], []
+        sweep_report["local_only"] = True
 
     # Coverage honesty. A lane that errors or misses the deadline is a HOLE IN
     # THE CORPUS, and a hole that reaches only a log line is invisible to the

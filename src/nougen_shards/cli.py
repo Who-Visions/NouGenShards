@@ -1289,13 +1289,16 @@ def cmd_search(args):
     fast_token = None
     if getattr(args, 'fast', False):
         fast_token = shards.FAST_LOCAL.set(True)
+    if getattr(args, 'local_only', False) is True:
+        os.environ[federation.LOCAL_ONLY_ENV] = "1"
     via_node = None
     # The node answers for its own vault, keyword path only. Stay in-process for an explicit --semantic
     # (even when the embedding came back empty), a --domain, --local, or a vault chosen with
     # NOUGEN_VAULT_DIR (Codex and connector reviews on #1051).
     vault_override = bool(os.environ.get("NOUGEN_VAULT_DIR"))
     if (embedding is None and not getattr(args, 'semantic', False) and not domain_key
-            and not getattr(args, 'local', False) and not vault_override):
+            and not getattr(args, 'local', False) and not vault_override
+            and not federation.local_only()):
         via_node = _search_via_node(args.query, 5, bool(getattr(args, 'fast', False)))
     try:
         if via_node is not None:
@@ -2492,6 +2495,9 @@ def get_parser():
     p_search.add_argument("--no-window", action="store_true", help="Treat a time-looking query ('march') as plain text")
     p_search.add_argument("--local", action="store_true",
                           help="Search in this process only; skip the warm NGS node (NOUGEN_SEARCH_VIA_NODE=0 does the same)")
+    p_search.add_argument("--local-only", action="store_true",
+                          help="Search the active vault only: no sibling vaults, external DBs or cloud nodes "
+                               "(NOUGEN_LOCAL_ONLY=1 does the same)")
 
     p_window = subparsers.add_parser("window", help="Browse the substrate by time ('march', 'last week', 'yesterday 7pm')")
     p_window.add_argument("when", help="Time phrase: month, date, year, quarter, clock time, 'last N minutes/hours/days', range")
