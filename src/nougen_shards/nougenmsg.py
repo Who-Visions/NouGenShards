@@ -2092,10 +2092,19 @@ class NouGenMsgBus:
             window = max(limit, limit * int(os.environ.get("NOUGEN_MSG_INBOX_DEDUP_FACTOR", "4")))
         except ValueError:
             window = limit * 4
-        files = sorted(all_files, key=os.path.getmtime, reverse=True)[:window]
+        # Stat each file once: another process (clear_inbox, a consumer) can
+        # archive a file between glob and sort, and a bare getmtime sort key
+        # would raise FileNotFoundError and hide every remaining message.
+        stamped = []
+        for f in all_files:
+            try:
+                stamped.append((os.path.getmtime(f), f))
+            except OSError:
+                continue
+        stamped.sort(key=lambda item: item[0], reverse=True)
         messages = []
         seen = set()
-        for f in files:
+        for mtime, f in stamped[:window]:
             if len(messages) >= limit:
                 break
             try:
@@ -2107,7 +2116,7 @@ class NouGenMsgBus:
                         continue
                     seen.add(identity)
                     data["_file"] = os.path.basename(f)
-                    data["_mtime"] = os.path.getmtime(f)
+                    data["_mtime"] = mtime
                     # Normalize text / content field
                     if "text" not in data and "content" in data:
                         data["text"] = data["content"]
