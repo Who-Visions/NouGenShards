@@ -151,16 +151,41 @@ def _check_size(size: int, origin: str) -> None:
 def _iter_json_array(text: str, i: int) -> Iterator[Any]:
     """Yield the elements of a JSON array one at a time, starting just after
     its '['. Holds the text and ONE parsed element, not the whole parsed list
-    (a parsed export is about five times its file size)."""
+    (a parsed export is about five times its file size).
+
+    Strict like ``json.loads``: the closing ']' is required, elements must be
+    separated by a single ',', and nothing may follow the array. A truncated
+    export is an error, never a shorter successful import.
+    """
     decoder = json.JSONDecoder()
     n = len(text)
-    while True:
-        while i < n and text[i] in " \t\r\n,":
-            i += 1
-        if i >= n or text[i] == "]":
-            return
-        obj, i = decoder.raw_decode(text, i)
-        yield obj
+
+    def skip(j: int) -> int:
+        while j < n and text[j] in " \t\r\n":
+            j += 1
+        return j
+
+    i = skip(i)
+    if i < n and text[i] == "]":
+        i += 1
+    else:
+        while True:
+            if i >= n:
+                raise ValueError("the export is truncated: its JSON array is never closed")
+            obj, i = decoder.raw_decode(text, i)
+            yield obj
+            i = skip(i)
+            if i >= n:
+                raise ValueError("the export is truncated: its JSON array is never closed")
+            if text[i] == ",":
+                i = skip(i + 1)
+                continue
+            if text[i] == "]":
+                i += 1
+                break
+            raise ValueError(f"the export is not valid JSON: unexpected {text[i]!r} between conversations")
+    if skip(i) < n:
+        raise ValueError("the export is not valid JSON: unexpected content after the closing ']'")
 
 
 def _iter_json_text(text: str, origin: str) -> Iterator[Dict[str, Any]]:
@@ -409,6 +434,14 @@ def import_export(
         convs = itertools.islice(convs, max(0, limit))
     every = _progress_every()
     stats = {"conversations": 0, "skipped_empty": 0, "shards": 0, "duplicates": 0, "failed": 0}
+    try:
+        _import_loop(convs, stats, capture, sensitivity, keep_titles, dry_run, size, every, progress)
+    except ValueError as exc:  # raised mid-stream by the loader (truncated or malformed export)
+        stats["error"] = str(exc)
+    return stats
+
+
+def _import_loop(convs, stats, capture, sensitivity, keep_titles, dry_run, size, every, progress):
     for conv in convs:
         if not active_branch(conv):
             stats["skipped_empty"] += 1
@@ -446,7 +479,6 @@ def import_export(
                 stats["failed"] += 1
         if progress is not None and stats["conversations"] % every == 0:
             progress(dict(stats))
-    return stats
 
 
 def main_args(args) -> int:
@@ -464,6 +496,12 @@ def main_args(args) -> int:
         )
     except (OSError, ValueError, zipfile.BadZipFile, json.JSONDecodeError) as exc:
         print(f"Import failed: {exc}")
+        return 1
+    if stats.get("error"):
+        print(f"Import failed: {stats['error']}")
+        print(f"Before it stopped: {stats['shards']} shard(s) from {stats['conversations']} "
+              "conversation(s) were already processed; fix the file and run it again "
+              "(finished chats are recognised and not duplicated).")
         return 1
     verb = "Would write" if args.dry_run else "Wrote"
     print(

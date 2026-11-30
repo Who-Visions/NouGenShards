@@ -207,8 +207,10 @@ def test_unsearchable_databases_are_reported_not_hidden(vault, tmp_path, monkeyp
     report = ps.search_private(MARKER)
     assert report["matches"] == [] and report["scanned"] == 0
     assert report["skipped"] and "locked" in report["skipped"][0]["error"]
-    ps.run_cli(argparse.Namespace(query=MARKER, limit=None, json=False))
+    code = ps.run_cli(argparse.Namespace(query=MARKER, limit=None, json=False))
     assert "could not be searched" in capsys.readouterr().out
+    assert code == 2                      # a miss with a skipped database is not a clean "absent"
+    assert ps.run_cli(argparse.Namespace(query=MARKER, limit=None, json=True)) == 2
 
 
 def test_database_without_enc_column_is_not_a_problem(vault, tmp_path):
@@ -239,3 +241,28 @@ def test_snippet_width_is_capped(vault, tmp_path, monkeypatch):
 def test_snippet_is_centred_when_lowercasing_changes_length():
     text = "\u0130" * 400 + " the target word is here " + "x" * 400   # U+0130 lower() is 2 chars
     assert "target" in ps._snippet(text, ["target"], 220)
+
+
+def test_explicit_domain_is_an_exclusive_boundary(vault):
+    shards.capture("NOTE", "alpha", f"{MARKER} belongs to project alpha", ["x"],
+                   sensitivity="private", domain_key="project-a")
+    shards.capture("NOTE", "bravo", f"{MARKER} belongs to project bravo", ["x"],
+                   sensitivity="private", domain_key="project-b")
+    both = ps.search_private(MARKER)
+    assert both["total_matches"] == 2
+    only_a = ps.search_private(MARKER, domain="project-a")
+    assert [m["snippet"].split()[1] for m in only_a["matches"]] == ["belongs"] and only_a["total_matches"] == 1
+    assert "project alpha" in only_a["matches"][0]["snippet"]
+    assert "bravo" not in json.dumps(only_a)                          # the other project never leaks
+    assert ps.search_private(MARKER, domain="no-such-project")["total_matches"] == 0
+
+
+def test_cli_passes_the_domain_through(vault, capsys):
+    import argparse
+    shards.capture("NOTE", "alpha", f"{MARKER} alpha text", ["x"], sensitivity="private",
+                   domain_key="project-a")
+    shards.capture("NOTE", "bravo", f"{MARKER} bravo text", ["x"], sensitivity="private",
+                   domain_key="project-b")
+    assert ps.run_cli(argparse.Namespace(query=MARKER, limit=None, json=False, domain="project-b")) == 0
+    out = capsys.readouterr().out
+    assert "in domain 'project-b'" in out and "bravo" in out and "alpha" not in out

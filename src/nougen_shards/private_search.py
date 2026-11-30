@@ -67,7 +67,8 @@ def _like_escape(text: str) -> str:
     return text.replace("!", "!!").replace("%", "!%").replace("_", "!_")
 
 
-def _encrypted_rows(tag: Optional[str], skipped: List[Dict[str, Any]]) -> Iterator[Tuple[int, tuple]]:
+def _encrypted_rows(tag: Optional[str], skipped: List[Dict[str, Any]],
+                    domain: Optional[str] = None) -> Iterator[Tuple[int, tuple]]:
     """(db index, row) for every encrypted shard in the active vault.
 
     A database that cannot be searched (locked, corrupt) is recorded in
@@ -80,7 +81,11 @@ def _encrypted_rows(tag: Optional[str], skipped: List[Dict[str, Any]]) -> Iterat
     args: tuple = ()
     if tag:
         sql += " AND tags LIKE ? ESCAPE '!'"
-        args = (f"%{_like_escape(tag)}%",)
+        args += (f"%{_like_escape(tag)}%",)
+    if domain:
+        # An explicit domain is an exclusive boundary, as in core.retrieve.
+        sql += " AND domain_key = ?"
+        args += (domain,)
     for index in range(1, core.MAX_DB_COUNT + 1):
         if not core.get_db_path(index).exists():
             continue
@@ -102,11 +107,11 @@ def _encrypted_rows(tag: Optional[str], skipped: List[Dict[str, Any]]) -> Iterat
 
 
 def search_private(query: str, limit: int = DEFAULT_LIMIT, *,
-                   tag: Optional[str] = None) -> Dict[str, Any]:
+                   tag: Optional[str] = None, domain: Optional[str] = None) -> Dict[str, Any]:
     """Rank encrypted shards that contain every word of ``query``."""
     from . import private_vault as pv  # pylint: disable=import-outside-toplevel
     terms = terms_of(query)
-    report: Dict[str, Any] = {"query": query, "scanned": 0, "unreadable": 0,
+    report: Dict[str, Any] = {"query": query, "domain": domain, "scanned": 0, "unreadable": 0,
                               "skipped": [], "matches": [], "error": None}
     if not terms:
         report["error"] = "give at least one word to search for"
@@ -118,7 +123,7 @@ def search_private(query: str, limit: int = DEFAULT_LIMIT, *,
                            "encrypted shards cannot be read on this account")
         return report
     width = _snippet_chars()
-    for index, (shard_id, stamp, title, body) in _encrypted_rows(tag, report["skipped"]):
+    for index, (shard_id, stamp, title, body) in _encrypted_rows(tag, report["skipped"], domain):
         report["scanned"] += 1
         try:
             text = pv.decrypt_text(body, key)
@@ -142,21 +147,33 @@ def search_private(query: str, limit: int = DEFAULT_LIMIT, *,
     return report
 
 
+def _exit_code(report: Dict[str, Any]) -> int:
+    """0 = searched everything (hits or a true miss); 1 = could not search;
+    2 = nothing found but some database could not be searched, so the miss is
+    not trustworthy (a script must not read it as 'absent')."""
+    if report["error"]:
+        return 1
+    return 2 if report["skipped"] and not report["matches"] else 0
+
+
 def run_cli(args) -> int:
     """``nougen search --private <words>``."""
     limit = getattr(args, "limit", None)
-    report = search_private(args.query, limit if isinstance(limit, int) else DEFAULT_LIMIT)
+    domain = getattr(args, "domain", None)
+    report = search_private(args.query, limit if isinstance(limit, int) else DEFAULT_LIMIT,
+                            domain=domain if isinstance(domain, str) and domain else None)
     if getattr(args, "json", False) is True:
         # stderr, so the JSON on stdout stays machine-readable.
         print("WARNING: this output contains DECRYPTED text; redirecting it to a file "
               "writes plaintext to disk.", file=sys.stderr)
         print(json.dumps(report, indent=2, default=str))
-        return 0 if not report["error"] else 1
+        return _exit_code(report)
     if report["error"]:
         print(f"Private search failed: {report['error']}")
-        return 1
+        return _exit_code(report)
     shown, total = len(report["matches"]), report.get("total_matches", 0)
-    print(f"{total} match(es) in {report['scanned']} encrypted shard(s) "
+    scope = f" in domain '{report['domain']}'" if report.get("domain") else ""
+    print(f"{total} match(es){scope} in {report['scanned']} encrypted shard(s) "
           "(decrypted in memory on this machine; nothing stored or sent).")
     if report["unreadable"]:
         print(f"WARNING: {report['unreadable']} shard(s) could not be decrypted with this key.")
@@ -169,4 +186,4 @@ def run_cli(args) -> int:
         print(f"    {m['snippet']}")
     if total > shown:
         print(f"... {total - shown} more; use --limit to see them.")
-    return 0
+    return _exit_code(report)

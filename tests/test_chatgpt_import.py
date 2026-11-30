@@ -336,3 +336,41 @@ def test_later_parts_repeat_the_title_line(tmp_path, monkeypatch):
     assert rec.calls[0]["content"].startswith("# Trip budget")
     assert all(c["content"].startswith("# Trip budget (continued)") for c in rec.calls[1:])
     assert all(len(c["content"]) <= 600 for c in rec.calls)
+
+
+# --- the streaming parser is as strict as json.loads ------------------------
+
+@pytest.mark.parametrize("label,text", [
+    ("array never closed", "[" + json.dumps(_conv("a"))),
+    ("closed bracket missing after a comma", "[" + json.dumps(_conv("a")) + ","),
+    ("missing comma between conversations", "[" + json.dumps(_conv("a")) + json.dumps(_conv("b")) + "]"),
+    ("trailing comma", "[" + json.dumps(_conv("a")) + ",]"),
+    ("content after the closing bracket", "[" + json.dumps(_conv("a")) + "] garbage"),
+    ("a second array after the first", "[" + json.dumps(_conv("a")) + "][]"),
+    ("empty file", ""),
+    ("opening bracket only", "["),
+])
+def test_malformed_or_truncated_exports_are_errors(tmp_path, label, text):
+    p = tmp_path / "conversations.json"
+    p.write_text(text, encoding="utf-8")
+    with pytest.raises(ValueError):
+        ci.load_export(p)
+
+
+def test_a_truncated_export_is_reported_as_failed_not_as_a_shorter_success(tmp_path, capsys):
+    import argparse
+    p = tmp_path / "conversations.json"
+    p.write_text("[" + json.dumps(_conv("a")) + "," + json.dumps(_conv("b")), encoding="utf-8")
+    stats = ci.import_export(p, dry_run=True)
+    assert "truncated" in stats["error"] and stats["conversations"] == 2
+    ns = argparse.Namespace(export=str(p), sensitivity="private", keep_titles=False,
+                            dry_run=True, limit=None)
+    assert ci.main_args(ns) == 1
+    out = capsys.readouterr().out
+    assert "Import failed" in out and "truncated" in out
+    assert "Wrote" not in out and "Would write" not in out
+
+
+def test_a_complete_export_has_no_error_key(tmp_path):
+    stats = ci.import_export(_write(tmp_path, [_conv("a")]), dry_run=True)
+    assert "error" not in stats
