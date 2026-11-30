@@ -97,13 +97,36 @@ def test_test_scope_adds_the_file_that_runs_next(gate):
     assert gate.test_scope(["tests/test_zzz.py"], names) == []
 
 
-def test_changed_symbols_collects_defs_classes_and_env_names(gate):
-    added = [("src/mod.py", 1, "def helper_fn(x):"), ("src/mod.py", 2, "class Widget:"),
-             ("src/mod.py", 3, "    def __init__(self):"), ("src/mod.py", 4, 'FLAG = "NOUGEN_DEMO_ONLY"'),
-             ("tests/test_x.py", 5, "def test_thing():")]
-    assert gate.changed_symbols(added) == {"helper_fn": ["src/mod.py"], "Widget": ["src/mod.py"],
-                                           "NOUGEN_DEMO_ONLY": ["src/mod.py"]}
-    assert gate.changed_symbols(added, new_files=["src/mod.py"]) == {}   # a new file has no other callers
+def test_changed_symbols_maps_body_only_edits_to_the_enclosing_definition(gate, tmp_path):
+    source = "\n".join([
+        "LIMIT = 3",                       # 1  module level
+        "",                                # 2
+        "def helper_fn(x):",               # 3
+        "    y = x + 1",                   # 4  body only
+        "    return y",                    # 5
+        "",                                # 6
+        "class Widget:",                   # 7
+        "    size = 2",                    # 8  class body
+        "    def __init__(self):",         # 9  dunder: skipped
+        "        self.n = 0",              # 10
+        "    def grow(self):",             # 11
+        "        return self.n + 1",       # 12 innermost = the method
+        "",
+    ])
+    _write(tmp_path, "src/mod.py", source)
+    _write(tmp_path, "tests/test_x.py", source)
+    def lines(path, *nums):
+        return [(path, n, source.splitlines()[n - 1]) for n in nums]
+
+    got = gate.changed_symbols(tmp_path, lines("src/mod.py", 4))
+    assert got == {"helper_fn": ["src/mod.py"]}                       # no `def` line in the diff
+    assert gate.changed_symbols(tmp_path, lines("src/mod.py", 8, 12)) == {
+        "Widget": ["src/mod.py"], "grow": ["src/mod.py"]}               # class body vs innermost method
+    assert gate.changed_symbols(tmp_path, lines("src/mod.py", 1, 10)) == {}   # module level, dunder
+    env = [("src/mod.py", 1, 'FLAG = "NOUGEN_DEMO_ONLY"')]
+    assert gate.changed_symbols(tmp_path, env) == {"NOUGEN_DEMO_ONLY": ["src/mod.py"]}
+    assert gate.changed_symbols(tmp_path, lines("tests/test_x.py", 4)) == {}  # tests are not callers' concern
+    assert gate.changed_symbols(tmp_path, lines("src/mod.py", 4), new_files=["src/mod.py"]) == {}
 
 
 def test_unresolved_threads_summary(gate):
@@ -112,7 +135,8 @@ def test_unresolved_threads_summary(gate):
         {"isResolved": False, "path": "b.py", "line": 7, "comments": {"nodes": [{"body": "Fix\nthis  please"}]}},
     ]}}}}}
     assert gate.unresolved_threads(payload) == ["b.py:7 Fix this please"]
-    assert gate.unresolved_threads({}) == []
+    assert gate.unresolved_threads({}) is None            # unreadable is not the same as "none"
+    assert gate.unresolved_threads({"errors": [{"message": "x"}]}) is None
 
 
 # --- the whole gate on a real git repo --------------------------------------
@@ -173,6 +197,37 @@ def test_a_name_used_everywhere_is_summarised_not_listed(gate, repo, capsys):
     assert "common: referenced from 31 files, too generic to list" in out and "user_3.py" not in out
 
 
+def test_a_body_only_change_still_lists_its_callers(gate, repo, capsys):
+    _write(repo, "src/mod.py", "def old_fn():\n    return 2\n")     # the def line is unchanged
+    _commit(repo)
+    assert gate.main(["--base", "main", "--no-gh", "--no-pytest"], cwd=repo) == 0
+    assert "[INFO] callers: old_fn: also used in src/other.py" in capsys.readouterr().out
+
+
+def test_nested_test_files_are_in_scope_with_their_neighbour(gate, repo, capsys):
+    _write(repo, "tests/decision/test_plane.py", "def test_plane():\n    assert True\n")
+    _write(repo, "tests/wake/test_wake.py", "def test_wake():\n    assert True\n")
+    _commit(repo, "nested tests")
+    _write(repo, "tests/decision/test_plane.py", "def test_plane():\n    assert 2 > 1\n")
+    _commit(repo)
+    assert gate.main(["--base", "HEAD~1", "--no-gh", "--no-pytest"], cwd=repo) == 0
+    out = capsys.readouterr().out
+    # sorted order: tests/decision/test_plane.py, tests/test_a.py, ... so the next file is test_a
+    assert "[INFO] test-scope: would run 2 file(s): tests/decision/test_plane.py, tests/test_a.py" in out
+    assert "no test file changed" not in out
+
+
+def test_uncommitted_changes_stop_the_gate_unless_allowed(gate, repo, capsys):
+    """A committed violation plus an uncommitted fix would otherwise read as PASS."""
+    _write(repo, "tests/test_b.py", "def test_ok():\n    targets = {'node'}\n" + BAD_URL_LINE + "\n")
+    _commit(repo)
+    _write(repo, "tests/test_b.py", "def test_ok():\n    assert True\n")        # the uncommitted "fix"
+    assert gate.main(["--base", "main", "--no-gh", "--no-pytest"], cwd=repo) == 2
+    err = capsys.readouterr().err
+    assert "uncommitted changes" in err and "tests/test_b.py" in err
+    assert gate.main(["--base", "main", "--no-gh", "--no-pytest", "--allow-dirty"], cwd=repo) == 0
+
+
 def test_no_changes_and_bad_base(gate, repo, capsys):
     assert gate.main(["--base", "main", "--no-gh"], cwd=repo) == 0
     assert "nothing to check" in capsys.readouterr().out
@@ -212,6 +267,56 @@ def test_the_same_findings_fail_once_the_pr_head_is_this_commit(gate, monkeypatc
     unknown = gate.Report()                      # local head unknown: never fail on stale data
     gate.check_pr(Path("."), unknown)
     assert not unknown.failed
+
+
+def test_an_unreadable_pr_is_never_reported_as_clear(gate, monkeypatch):
+    """A failed lookup used to leave empty lists, which printed PASS for threads and checks."""
+    before = gate.Report()
+    monkeypatch.setattr(gate, "pr_state", lambda cwd: {
+        "number": 9, "head": "oldhead1", "threads": None, "failing": None, "pending": 0})
+    gate.check_pr(Path("."), before, local_head="newhead2")
+    assert [i["level"] for i in before.items] == ["INFO", "INFO"] and not before.failed
+    assert all("NOT confirmed clear" in i["detail"] for i in before.items)
+    assert not any(i["level"] == "PASS" for i in before.items)
+    after = gate.Report()                                  # PR head is this commit: cannot confirm, so FAIL
+    gate.check_pr(Path("."), after, local_head="oldhead1")
+    assert [i["level"] for i in after.items] == ["FAIL", "FAIL"] and after.failed
+
+
+def _fake_gh(gate, monkeypatch, graphql_rc=0, graphql_out="{}", checks_rc=0, checks_out="[]"):
+    def fake_run(cmd, cwd, timeout=None):
+        class P:
+            returncode = 0
+            stdout = ""
+            stderr = ""
+        p = P()
+        text = " ".join(cmd)
+        if "pr view" in text:
+            p.stdout = json.dumps({"number": 9, "headRefOid": "abc"})
+        elif "repo view" in text:
+            p.stdout = "owner/name"
+        elif "graphql" in text:
+            p.returncode, p.stdout = graphql_rc, graphql_out
+        elif "pr checks" in text:
+            p.returncode, p.stdout = checks_rc, checks_out
+        return p
+    monkeypatch.setattr(gate, "run", fake_run)
+    monkeypatch.setattr(gate.shutil, "which", lambda name: "/usr/bin/gh")
+
+
+def test_pr_state_marks_failed_api_calls_as_unreadable(gate, monkeypatch):
+    _fake_gh(gate, monkeypatch, graphql_rc=1, graphql_out="", checks_rc=1, checks_out="")
+    state = gate.pr_state(Path("."))
+    assert state["threads"] is None and state["failing"] is None
+    _fake_gh(gate, monkeypatch, graphql_out="not json", checks_out="not json")
+    state = gate.pr_state(Path("."))
+    assert state["threads"] is None and state["failing"] is None
+    ok_threads = json.dumps({"data": {"repository": {"pullRequest": {"reviewThreads": {"nodes": []}}}}})
+    _fake_gh(gate, monkeypatch, graphql_out=ok_threads,
+             checks_out=json.dumps([{"name": "CodeQL", "bucket": "fail"}, {"name": "py", "bucket": "pending"}]))
+    state = gate.pr_state(Path("."))
+    assert state["threads"] == [] and state["failing"] == ["CodeQL"] and state["pending"] == 1
+    assert state["head"] == "abc"
 
 
 def test_clean_pr_and_no_pr(gate, monkeypatch):

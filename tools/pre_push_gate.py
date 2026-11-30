@@ -29,8 +29,9 @@ The gate cannot catch a failure that only appears under CI's timing.
 Usage (from the repo root, on the branch you are about to push):
     python tools/pre_push_gate.py [--base origin/main] [--no-pytest] [--no-gh] [--json]
 
-Exit 0 = nothing to fix, 1 = at least one FAIL, 2 = git could not be read
-(for example an unknown --base). Stdlib only.
+Exit 0 = nothing to fix, 1 = at least one FAIL, 2 = could not run (git could not
+be read, for example an unknown --base, or tracked files have uncommitted changes;
+the gate checks what you would push). Stdlib only.
 """
 from __future__ import annotations
 
@@ -54,7 +55,6 @@ _MAX_FILES_PER_NAME = 5
 _TOO_GENERIC = 30   # referenced from more files than this: listing them helps nobody
 
 _URL_START = re.compile(r"https?://")
-_DEF = re.compile(r"^\s*(?:async\s+)?(?:def|class)\s+([A-Za-z_]\w*)")
 _ENV_NAME = re.compile(r"\bNOUGEN_[A-Z0-9_]+\b")
 
 
@@ -153,23 +153,51 @@ def test_scope(touched: Sequence[str], all_tests: Sequence[str]) -> List[str]:
     return [t for t in ordered if t in wanted]
 
 
-def changed_symbols(added: Sequence[Tuple[str, int, str]],
+def enclosing_symbols(source: str, lines: Sequence[int]) -> List[str]:
+    """Innermost function or class around each line number, by name.
+
+    A body-only edit leaves the `def` line untouched, so the declaration is not
+    in the diff; mapping the changed line to its enclosing definition is what
+    finds the callers of a function whose behaviour changed.
+    """
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return []
+    spans = [(n.lineno, getattr(n, "end_lineno", n.lineno), n.name) for n in ast.walk(tree)
+             if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))]
+    names: List[str] = []
+    for ln in lines:
+        inside = [s for s in spans if s[0] <= ln <= s[1]]
+        if not inside:
+            continue
+        name = min(inside, key=lambda s: s[1] - s[0])[2]
+        if not name.startswith("__") and name not in names:
+            names.append(name)
+    return names
+
+
+def changed_symbols(cwd: Path, added: Sequence[Tuple[str, int, str]],
                     new_files: Sequence[str] = ()) -> Dict[str, List[str]]:
-    """{symbol or NOUGEN_ name: [defining files]} from added source lines.
+    """{symbol or NOUGEN_ name: [defining files]} touched by the added source lines.
 
     Symbols in files this branch ADDS are skipped: nothing else can call a
     function that did not exist, and a same-named hit elsewhere is a collision.
     """
     found: Dict[str, List[str]] = {}
     fresh = set(new_files)
-    for path, _n, text in added:
-        if not (path.endswith(".py") and not path.startswith("tests/")) or path in fresh:
-            continue
+    by_file: Dict[str, List[Tuple[int, str]]] = {}
+    for path, n, text in added:
+        if path.endswith(".py") and not path.startswith("tests/") and path not in fresh:
+            by_file.setdefault(path, []).append((n, text))
+    for path, lines in by_file.items():
         names = []
-        m = _DEF.match(text)
-        if m and not m.group(1).startswith("__"):
-            names.append(m.group(1))
-        names += _ENV_NAME.findall(text)
+        target = cwd / path
+        if target.is_file():
+            names += enclosing_symbols(target.read_text(encoding="utf-8", errors="replace"),
+                                       [n for n, _t in lines])
+        for _n, text in lines:
+            names += _ENV_NAME.findall(text)
         for name in names:
             files = found.setdefault(name, [])
             if path not in files:
@@ -185,12 +213,12 @@ def other_references(cwd: Path, name: str, defining: Sequence[str]) -> List[str]
     return [f for f in proc.stdout.splitlines() if f and f not in skip and not f.startswith("tests/")]
 
 
-def unresolved_threads(graphql: Dict[str, Any]) -> List[str]:
-    """'path:line first words' for each unresolved review thread."""
+def unresolved_threads(graphql: Dict[str, Any]) -> Optional[List[str]]:
+    """'path:line first words' per unresolved review thread; None if the reply is unreadable."""
     try:
         nodes = graphql["data"]["repository"]["pullRequest"]["reviewThreads"]["nodes"]
     except (KeyError, TypeError):
-        return []
+        return None
     out = []
     for node in nodes:
         if node.get("isResolved"):
@@ -218,24 +246,30 @@ def pr_state(cwd: Path) -> Optional[Dict[str, Any]]:
     number = info["number"]
     repo = run(["gh", "repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner"], cwd, timeout=60)
     owner, _, name = repo.stdout.strip().partition("/")
-    threads: List[str] = []
+    # None means "could not read it", which is NOT the same as "nothing found".
+    threads: Optional[List[str]] = None
     if owner and name:
         gql = run(["gh", "api", "graphql", "-f", f"query={_THREADS_QUERY}", "-F", f"o={owner}",
                    "-F", f"n={name}", "-F", f"p={number}"], cwd, timeout=60)
         if gql.returncode == 0:
-            threads = unresolved_threads(json.loads(gql.stdout))
+            try:
+                threads = unresolved_threads(json.loads(gql.stdout))
+            except ValueError:
+                threads = None
     checks = run(["gh", "pr", "checks", str(number), "--json", "name,bucket"], cwd, timeout=60)
-    failing: List[str] = []
+    failing: Optional[List[str]] = None
     pending = 0
-    if checks.stdout.strip():
-        try:
-            for c in json.loads(checks.stdout):
-                if c.get("bucket") == "fail":
-                    failing.append(str(c.get("name")))
-                elif c.get("bucket") == "pending":
-                    pending += 1
-        except ValueError:
-            pass
+    try:
+        parsed = json.loads(checks.stdout) if checks.stdout.strip() else None
+    except ValueError:
+        parsed = None
+    if isinstance(parsed, list):
+        failing = []
+        for c in parsed:
+            if c.get("bucket") == "fail":
+                failing.append(str(c.get("name")))
+            elif c.get("bucket") == "pending":
+                pending += 1
     return {"number": number, "head": info.get("headRefOid"), "threads": threads,
             "failing": failing, "pending": pending}
 
@@ -260,13 +294,13 @@ def _test_timeout() -> int:
 
 
 def check_tests(cwd: Path, files: Sequence[str], report: Report, use_pytest: bool) -> None:
-    touched = [f for f in files if re.fullmatch(r"tests/test_[^/]+\.py", f) and (cwd / f).exists()]
+    touched = [f for f in files if re.fullmatch(r"tests/(?:.+/)?test_[^/]+\.py", f) and (cwd / f).exists()]
     if not touched:
         src = [f for f in files if f.endswith(".py") and not f.startswith("tests/")]
         report.add("INFO", "test-scope", "no test file changed" + (
             f" although {len(src)} source file(s) did; consider adding one" if src else ""))
         return
-    all_tests = sorted(p.relative_to(cwd).as_posix() for p in (cwd / "tests").glob("test_*.py"))
+    all_tests = sorted(p.relative_to(cwd).as_posix() for p in (cwd / "tests").rglob("test_*.py"))
     scope = test_scope(touched, all_tests)
     if not use_pytest:
         report.add("INFO", "test-scope", f"would run {len(scope)} file(s): {', '.join(scope)} (--no-pytest)")
@@ -302,7 +336,7 @@ def check_urls(cwd: Path, added: Sequence[Tuple[str, int, str]], report: Report)
 
 def check_callers(cwd: Path, added: Sequence[Tuple[str, int, str]], new_files: Sequence[str],
                   report: Report) -> None:
-    symbols = changed_symbols(added, new_files)
+    symbols = changed_symbols(cwd, added, new_files)
     if not symbols:
         report.add("INFO", "callers", "no changed function, class or NOUGEN_ name in source files")
         return
@@ -345,14 +379,20 @@ def check_pr(cwd: Path, report: Report, local_head: Optional[str] = None) -> Non
     level = "FAIL" if current else "INFO"
     note = "" if current else (f" [PR head {str(state.get('head'))[:7]} is not this commit "
                                f"{str(local_head)[:7]}; this push supersedes it]")
-    if state["threads"]:
+    if state["threads"] is None:
+        report.add(level, "pr-threads", f"PR #{state['number']}: could not read the review threads; "
+                                        f"the PR is NOT confirmed clear{note}")
+    elif state["threads"]:
         for t in state["threads"]:
             report.add(level, "pr-threads", f"PR #{state['number']} unresolved review thread: {t}{note}")
     else:
         report.add("PASS", "pr-threads", f"PR #{state['number']}: no unresolved review threads")
-    for name in state["failing"]:
+    if state["failing"] is None:
+        report.add(level, "pr-checks", f"PR #{state['number']}: could not read the check results; "
+                                       f"the PR is NOT confirmed clear{note}")
+    for name in state["failing"] or []:
         report.add(level, "pr-checks", f"PR #{state['number']} check failing: {name}{note}")
-    if not state["failing"]:
+    if state["failing"] == []:
         pend = f", {state['pending']} pending" if state["pending"] else ""
         report.add("PASS", "pr-checks", f"PR #{state['number']}: no failing checks{pend}")
 
@@ -364,6 +404,9 @@ def main(argv: Optional[Sequence[str]] = None, cwd: Optional[Path] = None) -> in
     ap.add_argument("--no-pytest", action="store_true", help="list the test scope but do not run it")
     ap.add_argument("--no-gh", action="store_true", help="skip the PR thread and check lookup")
     ap.add_argument("--json", action="store_true", help="print the report as JSON")
+    ap.add_argument("--allow-dirty", action="store_true",
+                    help="run even though tracked files have uncommitted changes (results then "
+                         "describe your disk, not what you push)")
     args = ap.parse_args(argv)
     root = Path(cwd) if cwd else Path.cwd()
     report = Report()
@@ -372,8 +415,17 @@ def main(argv: Optional[Sequence[str]] = None, cwd: Optional[Path] = None) -> in
         added = added_lines(root, args.base)
         new_files = new_files_in(root, args.base)
         local_head = git(root, "rev-parse", "HEAD").strip()
+        dirty = git(root, "status", "--porcelain", "--untracked-files=no").strip()
     except GateError as exc:
         print(f"pre_push_gate: {exc}", file=sys.stderr)
+        return 2
+    if dirty and not args.allow_dirty:
+        # The diff describes commits but the checks read files on disk, so a dirty
+        # tree could hide a committed violation behind an uncommitted fix.
+        print("pre_push_gate: tracked files have uncommitted changes:\n  "
+              + "\n  ".join(dirty.splitlines()[:8])
+              + "\nThe gate checks what you would push. Commit or stash them, or pass --allow-dirty.",
+              file=sys.stderr)
         return 2
     if not files:
         print(f"pre_push_gate: no changes against {args.base}; nothing to check")
