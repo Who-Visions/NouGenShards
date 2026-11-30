@@ -99,3 +99,47 @@ def test_overlapping_cold_builds_do_not_duplicate_fts_rows(tmp_path, monkeypatch
     # A follow-up query completes the index and finds every message.
     final = NouGenMsgBus.search_messages("overlap phrase", target="codex", limit=40, timeout_s=10, as_contract=True)
     assert len(final["results"]) == 40
+
+
+def test_forced_overlap_cannot_duplicate_fts_rows(tmp_path, monkeypatch):
+    """Deterministic overlap check. Both builders are held right AFTER they read messages_meta (the stale
+    snapshot) and BEFORE either writes, so without the write lock both always decide the same files are new
+    and both INSERT their FTS rows. With the lock, the second builder is refused the write lock, falls back
+    to the existing index, and cannot duplicate. (A barrier before the snapshot is not enough: one builder
+    could finish and commit before the other reads. The unsynchronised two-thread test above cannot catch it.)"""
+    import threading
+    inbox = tmp_path / "codex"
+    monkeypatch.setenv("NOUGEN_CODEX_INBOX", str(inbox))
+    monkeypatch.setenv("NOUGEN_ROOT", str(tmp_path / "nougen-home"))
+    for i in range(10):
+        _write_message(inbox / f"m{i}.json", f"cold-{i}", "overlap phrase alpha")
+
+    both_snapshotted = threading.Barrier(2, timeout=5)
+    real_connect = sqlite3.connect
+
+    class Gated(sqlite3.Connection):
+        def execute(self, sql, *args):
+            cur = super().execute(sql, *args)
+            if "FROM messages_meta" in sql and sql.lstrip().upper().startswith("SELECT FILE_PATH, MTIME"):
+                rows = cur.fetchall()  # the snapshot is now taken
+                try:
+                    both_snapshotted.wait()
+                except threading.BrokenBarrierError:
+                    pass  # the other builder never reached the snapshot (locked out), which is correct
+                return rows
+            return cur
+
+    monkeypatch.setattr(sqlite3, "connect", lambda *a, **k: real_connect(*a, factory=Gated, **k))
+    threads = [threading.Thread(target=lambda: NouGenMsgBus.search_messages(
+        "overlap phrase", target="codex", limit=10, timeout_s=10, as_contract=True)) for _ in range(2)]
+    for th in threads:
+        th.start()
+    for th in threads:
+        th.join()
+    monkeypatch.undo()
+
+    db = tmp_path / "nougen-home" / "cache" / "nougenmsg_index.db"
+    with real_connect(db) as conn:
+        fts = conn.execute("SELECT COUNT(*) FROM messages_fts").fetchone()[0]
+        distinct = conn.execute("SELECT COUNT(DISTINCT file_path) FROM messages_fts").fetchone()[0]
+    assert fts == distinct, f"{fts} FTS rows for {distinct} files: overlapping builds duplicated rows"
