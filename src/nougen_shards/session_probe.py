@@ -260,9 +260,11 @@ def publish_bye_leg(goal: str, body: str, agent: str,
             fh.write(stamped)
 
         relay_main = _cli._import_relay_main(registry)
-        argv = ["relay", "create", "-g", goal, "-M", path]
+        # `--opt=value` keeps a goal such as "-wip" or "--force" bound to its
+        # option; as a separate token argparse reads it as a flag and exits 2.
+        argv = ["relay", "create", f"--goal={goal}", f"--message-file={path}"]
         if target_agent:
-            argv += ["--target-agent", target_agent]
+            argv.append(f"--target-agent={target_agent}")
         buf = io.StringIO()
         prev_cwd, prev_argv = os.getcwd(), sys.argv
         os.chdir(registry)
