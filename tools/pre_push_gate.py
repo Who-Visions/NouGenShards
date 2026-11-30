@@ -10,8 +10,10 @@ repeat are mechanical, so this script checks them locally:
                   state behind passes alone and breaks its neighbour in CI.
   2. URL LITERAL  No `"https://..." in <thing>` in tests: CodeQL reads it as
                   incomplete URL sanitization and fails a required check.
-  3. CALLERS      For every function or class you changed and every NOUGEN_*
-                  name you touched, list the other files that reference it, so a
+                  Found by parsing the file, so a URL inside a string is fine.
+  3. CALLERS      For every function or class you changed in an existing file and
+                  every NOUGEN_* name you touched, list the other files that
+                  reference it (new files are skipped), so a
                   "nothing leaves the box" style switch is applied everywhere,
                   not only where the symptom showed. Informational.
   4. THREADS      If the branch already has a PR, unresolved review threads and
@@ -25,6 +27,7 @@ Exit 0 = nothing to fix, 1 = at least one FAIL. Stdlib only.
 from __future__ import annotations
 
 import argparse
+import ast
 import json
 import os
 import re
@@ -40,9 +43,9 @@ TEST_TIMEOUT_ENV = "NOUGEN_GATE_TEST_TIMEOUT_S"
 _DEFAULT_TEST_TIMEOUT_S = 900
 _MAX_NAMES = 12
 _MAX_FILES_PER_NAME = 5
+_TOO_GENERIC = 30   # referenced from more files than this: listing them helps nobody
 
-# A URL string literal on the LEFT of `in`: the shape CodeQL flags.
-URL_LITERAL_IN = re.compile(r"""["']https?://[^"']*["']\s+in\s""")
+_URL_START = re.compile(r"https?://")
 _DEF = re.compile(r"^\s*(?:async\s+)?(?:def|class)\s+([A-Za-z_]\w*)")
 _ENV_NAME = re.compile(r"\bNOUGEN_[A-Z0-9_]+\b")
 
@@ -61,6 +64,11 @@ def git(cwd: Path, *args: str) -> str:
     if proc.returncode != 0:
         raise GateError(f"git {' '.join(args)} failed: {proc.stderr.strip()[:200]}")
     return proc.stdout
+
+
+def new_files_in(cwd: Path, base: str) -> List[str]:
+    out = git(cwd, "diff", "--name-only", "--diff-filter=A", f"{base}...HEAD")
+    return [line.strip() for line in out.splitlines() if line.strip()]
 
 
 def changed_files(cwd: Path, base: str) -> List[str]:
@@ -89,9 +97,39 @@ def added_lines(cwd: Path, base: str) -> List[Tuple[str, int, str]]:
     return parse_added(git(cwd, "diff", "-U0", "--no-color", f"{base}...HEAD"))
 
 
-def find_url_literal_in(added: Sequence[Tuple[str, int, str]]) -> List[Tuple[str, int, str]]:
-    return [(p, n, t.strip()) for p, n, t in added
-            if p.startswith("tests/") and p.endswith(".py") and URL_LITERAL_IN.search(t)]
+def _url_compare_lines(source: str) -> List[int]:
+    """Lines of real `"https://..." in x` / `not in` comparisons (the shape CodeQL flags).
+
+    Parsed, not pattern-matched, so a URL inside a string or comment is not a hit.
+    """
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return []
+    hits = []
+    for node in ast.walk(tree):
+        if (isinstance(node, ast.Compare) and isinstance(node.left, ast.Constant)
+                and isinstance(node.left.value, str) and _URL_START.match(node.left.value)
+                and any(isinstance(op, (ast.In, ast.NotIn)) for op in node.ops)):
+            hits.append(node.lineno)
+    return hits
+
+
+def find_url_literal_in(cwd: Path, added: Sequence[Tuple[str, int, str]]) -> List[Tuple[str, int, str]]:
+    """Added lines in tests/*.py that are a URL-literal `in` comparison."""
+    by_file: Dict[str, Dict[int, str]] = {}
+    for path, n, text in added:
+        if path.startswith("tests/") and path.endswith(".py"):
+            by_file.setdefault(path, {})[n] = text
+    hits: List[Tuple[str, int, str]] = []
+    for path, lines in sorted(by_file.items()):
+        target = cwd / path
+        if not target.is_file():
+            continue
+        for ln in _url_compare_lines(target.read_text(encoding="utf-8", errors="replace")):
+            if ln in lines:
+                hits.append((path, ln, lines[ln].strip()))
+    return hits
 
 
 def test_scope(touched: Sequence[str], all_tests: Sequence[str]) -> List[str]:
@@ -107,11 +145,17 @@ def test_scope(touched: Sequence[str], all_tests: Sequence[str]) -> List[str]:
     return [t for t in ordered if t in wanted]
 
 
-def changed_symbols(added: Sequence[Tuple[str, int, str]]) -> Dict[str, List[str]]:
-    """{symbol or NOUGEN_ name: [defining files]} from added source lines."""
+def changed_symbols(added: Sequence[Tuple[str, int, str]],
+                    new_files: Sequence[str] = ()) -> Dict[str, List[str]]:
+    """{symbol or NOUGEN_ name: [defining files]} from added source lines.
+
+    Symbols in files this branch ADDS are skipped: nothing else can call a
+    function that did not exist, and a same-named hit elsewhere is a collision.
+    """
     found: Dict[str, List[str]] = {}
+    fresh = set(new_files)
     for path, _n, text in added:
-        if not (path.endswith(".py") and not path.startswith("tests/")):
+        if not (path.endswith(".py") and not path.startswith("tests/")) or path in fresh:
             continue
         names = []
         m = _DEF.match(text)
@@ -235,8 +279,8 @@ def check_tests(cwd: Path, files: Sequence[str], report: Report, use_pytest: boo
         report.add("FAIL", "test-scope", f"{tail} | " + " | ".join(failed or ["see pytest output"]))
 
 
-def check_urls(added: Sequence[Tuple[str, int, str]], report: Report) -> None:
-    hits = find_url_literal_in(added)
+def check_urls(cwd: Path, added: Sequence[Tuple[str, int, str]], report: Report) -> None:
+    hits = find_url_literal_in(cwd, added)
     if not hits:
         report.add("PASS", "url-literal", "no URL literal on the left of `in` in changed tests")
         return
@@ -246,8 +290,9 @@ def check_urls(added: Sequence[Tuple[str, int, str]], report: Report) -> None:
                    "compare the whole value instead, e.g. == a constant)")
 
 
-def check_callers(cwd: Path, added: Sequence[Tuple[str, int, str]], report: Report) -> None:
-    symbols = changed_symbols(added)
+def check_callers(cwd: Path, added: Sequence[Tuple[str, int, str]], new_files: Sequence[str],
+                  report: Report) -> None:
+    symbols = changed_symbols(added, new_files)
     if not symbols:
         report.add("INFO", "callers", "no changed function, class or NOUGEN_ name in source files")
         return
@@ -260,6 +305,9 @@ def check_callers(cwd: Path, added: Sequence[Tuple[str, int, str]], report: Repo
         if shown > _MAX_NAMES:
             report.add("INFO", "callers", "... more names omitted")
             break
+        if len(refs) > _TOO_GENERIC:
+            report.add("INFO", "callers", f"{name}: referenced from {len(refs)} files, too generic to list")
+            continue
         extra = "" if len(refs) <= _MAX_FILES_PER_NAME else f" (+{len(refs) - _MAX_FILES_PER_NAME} more)"
         report.add("INFO", "callers", f"{name}: also used in {', '.join(refs[:_MAX_FILES_PER_NAME])}{extra}; "
                                       "is the change applied there too?")
@@ -307,8 +355,8 @@ def main(argv: Optional[Sequence[str]] = None, cwd: Optional[Path] = None) -> in
     if not files:
         print(f"pre_push_gate: no changes against {args.base}; nothing to check")
         return 0
-    check_urls(added, report)
-    check_callers(root, added, report)
+    check_urls(root, added, report)
+    check_callers(root, added, new_files_in(root, args.base), report)
     check_tests(root, files, report, use_pytest=not args.no_pytest)
     if not args.no_gh:
         check_pr(root, report)
