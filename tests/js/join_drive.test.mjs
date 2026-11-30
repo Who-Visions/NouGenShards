@@ -43,31 +43,31 @@ test("driveJoin provisions and writes a gateway-shaped tenant record", async () 
   const e = env();
   let sent;
   const pf = async (url, init) => { sent = { url, init }; return Response.json({ tenant_id: "pat-ab12", token: "t".repeat(64), node_url: "https://drive.example/t/pat-ab12" }); };
-  const res = await driveJoin(e, req, "pat@gmail.com", grant, pf);
+  const res = await driveJoin(e, req, "pat@example.com", grant, pf);
   assert.match(await res.text(), /shards\.nougenai\.com\/mcp/);
   assert.equal(sent.url, "https://drive.example/provision");
   assert.equal(sent.init.headers["x-provision-secret"], "prov");
-  const rec = JSON.parse(e.TENANTS.m.get("tenant:pat@gmail.com"));
+  const rec = JSON.parse(e.TENANTS.m.get("tenant:pat@example.com"));
   assert.deepEqual(rec, { tenant_id: "pat-ab12", token: "t".repeat(64), node_url: "https://drive.example/t/pat-ab12", kind: "drive" });
 });
 
 test("driveJoin refuses when Drive access was not granted", async () => {
   const e = env();
-  const res = await driveJoin(e, req, "pat@gmail.com", { refresh_token: "", scopes: ["openid", "email"] }, async () => { throw new Error("must not call"); });
+  const res = await driveJoin(e, req, "pat@example.com", { refresh_token: "", scopes: ["openid", "email"] }, async () => { throw new Error("must not call"); });
   assert.match(await res.text(), /Drive access was not granted/);
   assert.equal(e.TENANTS.m.size, 0);
 });
 
 test("driveJoin never overwrites an existing computer node", async () => {
-  const e = env({ "tenant:pat@gmail.com": JSON.stringify({ token: "x", node_url: "https://pat-1.nougenai.com" }) });
-  const res = await driveJoin(e, req, "pat@gmail.com", grant, async () => { throw new Error("must not call"); });
+  const e = env({ "tenant:pat@example.com": JSON.stringify({ token: "x", node_url: "https://pat-1.nougenai.com" }) });
+  const res = await driveJoin(e, req, "pat@example.com", grant, async () => { throw new Error("must not call"); });
   assert.match(await res.text(), /already has a NouGen node/);
-  assert.equal(JSON.parse(e.TENANTS.m.get("tenant:pat@gmail.com")).node_url, "https://pat-1.nougenai.com");
+  assert.equal(JSON.parse(e.TENANTS.m.get("tenant:pat@example.com")).node_url, "https://pat-1.nougenai.com");
 });
 
 test("driveJoin rejects a provision answer without an https node_url", async () => {
   const e = env();
   const pf = async () => Response.json({ tenant_id: "x", token: "t", node_url: "http://evil" });
-  await assert.rejects(driveJoin(e, req, "pat@gmail.com", grant, pf), /could not set up/);
+  await assert.rejects(driveJoin(e, req, "pat@example.com", grant, pf), /could not set up/);
   assert.equal(e.TENANTS.m.size, 0);
 });
