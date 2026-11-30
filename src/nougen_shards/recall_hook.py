@@ -44,7 +44,20 @@ MAX_QUERY_CHARS = 500
 DEFAULT_NODE_URL = "http://127.0.0.1:4444"
 
 
+# Same switch as federation.LOCAL_ONLY_ENV, read here without importing
+# federation (it pulls in core, which this hook's budget cannot afford).
+LOCAL_ONLY_ENV = "NOUGEN_LOCAL_ONLY"
+
+
+def _local_only() -> bool:
+    """Recall must stay in this process: the prompt text is sent to neither the
+    node (which federates unless it was started local-only) nor the gateway."""
+    return os.environ.get(LOCAL_ONLY_ENV, "").strip().lower() in ("1", "true", "yes", "on")
+
+
 def _node_enabled() -> bool:
+    if _local_only():
+        return False
     return os.environ.get("NOUGEN_RECALL_HOOK_NODE", "1").strip().lower() not in ("0", "false", "no", "off")
 
 
@@ -60,6 +73,8 @@ def _node_token() -> Optional[str]:
 
 
 def _gateway_enabled() -> bool:
+    if _local_only():
+        return False
     return os.environ.get("NOUGEN_RECALL_HOOK_GATEWAY", "1").strip().lower() not in ("0", "false", "no", "off")
 
 
