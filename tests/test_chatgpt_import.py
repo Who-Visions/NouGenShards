@@ -66,7 +66,8 @@ def test_import_defaults_private_and_hides_title(tmp_path, as_zip):
     assert "Trip budget" not in call["title"]          # title stays out of plaintext
     assert "Trip budget" in call["content"]            # ...and inside the encrypted body
     assert call["original_timestamp"].startswith("2023-11-14")
-    assert call["source_uri"] == "chatgpt://conversation/c1#part1"
+    assert call["source_uri"].startswith("chatgpt://conversation/")
+    assert call["source_uri"].endswith("#part1") and "c1#" not in call["source_uri"]
 
 
 def test_folder_input_and_keep_titles(tmp_path):
@@ -237,3 +238,139 @@ def test_tool_output_kept_other_tool_messages_dropped():
     conv["current_node"] = "t2"
     body = ci.transcript(conv)
     assert "**Output:** ```\n42\n```" in body and "plumbing" not in body
+
+
+# --- streaming, limits, progress, privacy of the stored reference -----------
+
+def _zip_of(tmp_path, convs, name="conversations.json"):
+    p = tmp_path / "e.zip"
+    with zipfile.ZipFile(p, "w") as zf:
+        zf.writestr(name, json.dumps(convs))
+    return p
+
+
+def test_iter_export_is_lazy_and_matches_load_export(tmp_path):
+    path = _zip_of(tmp_path, [_conv("a"), _conv("b"), _conv("c")])
+    it = ci.iter_export(path)
+    assert next(it)["conversation_id"] == "a"          # yields before reading the rest
+    assert [c["conversation_id"] for c in ci.load_export(path)] == ["a", "b", "c"]
+
+
+def test_streaming_parser_handles_awkward_json(tmp_path):
+    awkward = 'a, ] [ {x} "quoted" ' + chr(92) + ' done'
+    tricky = _conv("t", title=awkward)
+    text = '  [ \n' + json.dumps(tricky) + ' ,\n 5, null, ' + json.dumps(_conv("u")) + ' \n ] '
+    p = tmp_path / "conversations.json"
+    p.write_text(text, encoding="utf-8")
+    got = list(ci.iter_export(p))
+    assert [c["conversation_id"] for c in got] == ["t", "u"]   # non-dicts skipped
+    assert got[0]["title"] == awkward
+    empty = tmp_path / "empty" / "conversations.json"
+    empty.parent.mkdir()
+    empty.write_text(" [ ] ", encoding="utf-8")
+    assert list(ci.iter_export(empty)) == []
+
+
+def _big_conv(mb=1.2):
+    conv = _conv("big", extra_branch=False)
+    conv["mapping"]["a1"]["message"]["content"]["parts"] = ["x" * int(mb * 1024 * 1024)]
+    return conv
+
+
+@pytest.mark.parametrize("kind", ["file", "zip", "folder"])
+def test_size_cap_refuses_instead_of_skipping(tmp_path, monkeypatch, kind):
+    monkeypatch.setenv("NOUGEN_CHATGPT_MAX_MB", "1")
+    if kind == "file":
+        path = tmp_path / "conversations.json"
+        path.write_text(json.dumps([_big_conv()]), encoding="utf-8")
+    elif kind == "zip":
+        path = _zip_of(tmp_path, [_big_conv()], name="chats/one.json")   # a non-official member
+    else:
+        path = tmp_path / "d"
+        path.mkdir()
+        (path / "one.json").write_text(json.dumps(_big_conv()), encoding="utf-8")
+    with pytest.raises(ci.ExportTooLarge) as err:
+        ci.load_export(path)
+    assert "NOUGEN_CHATGPT_MAX_MB" in str(err.value)
+
+
+def test_size_cap_default_allows_normal_files_and_bad_env_falls_back(tmp_path, monkeypatch):
+    path = tmp_path / "conversations.json"
+    path.write_text(json.dumps([_big_conv()]), encoding="utf-8")
+    monkeypatch.setenv("NOUGEN_CHATGPT_MAX_MB", "not-a-number")
+    assert len(ci.load_export(path)) == 1
+    monkeypatch.setenv("NOUGEN_CHATGPT_MAX_MB", "0")
+    assert len(ci.load_export(path)) == 1
+
+
+def test_progress_callback_every_n_conversations(tmp_path, monkeypatch):
+    monkeypatch.setenv("NOUGEN_CHATGPT_PROGRESS_EVERY", "2")
+    seen = []
+    ci.import_export(_write(tmp_path, [_conv(f"c{i}") for i in range(5)]),
+                     capture=Recorder(), progress=lambda st: seen.append(st["conversations"]))
+    assert seen == [2, 4]
+
+
+def test_source_uri_hides_the_real_conversation_id(tmp_path):
+    rec = Recorder()
+    ci.import_export(_write(tmp_path, [_conv("real-id-123")]), capture=rec)
+    uri = rec.calls[0]["source_uri"]
+    assert "real-id-123" not in uri and uri.endswith("#part1")
+    rec2 = Recorder()
+    ci.import_export(_write(tmp_path, [_conv("real-id-123")]), capture=rec2)
+    assert rec2.calls[0]["source_uri"] == uri                      # stable across runs
+    no_id = _conv("x")
+    no_id.pop("conversation_id")
+    rec3 = Recorder()
+    ci.import_export(_write(tmp_path, [no_id]), capture=rec3)
+    assert rec3.calls[0]["source_uri"] is None
+
+
+def test_later_parts_repeat_the_title_line(tmp_path, monkeypatch):
+    monkeypatch.setenv("NOUGEN_CHATGPT_CHUNK_CHARS", "600")
+    conv = _conv(extra_branch=False)
+    conv["mapping"]["a1"]["message"]["content"]["parts"] = ["\n\n".join(["word " * 40] * 10)]
+    rec = Recorder()
+    ci.import_export(_write(tmp_path, [conv]), capture=rec)
+    assert len(rec.calls) > 2
+    assert rec.calls[0]["content"].startswith("# Trip budget")
+    assert all(c["content"].startswith("# Trip budget (continued)") for c in rec.calls[1:])
+    assert all(len(c["content"]) <= 600 for c in rec.calls)
+
+
+# --- the streaming parser is as strict as json.loads ------------------------
+
+@pytest.mark.parametrize("label,text", [
+    ("array never closed", "[" + json.dumps(_conv("a"))),
+    ("closed bracket missing after a comma", "[" + json.dumps(_conv("a")) + ","),
+    ("missing comma between conversations", "[" + json.dumps(_conv("a")) + json.dumps(_conv("b")) + "]"),
+    ("trailing comma", "[" + json.dumps(_conv("a")) + ",]"),
+    ("content after the closing bracket", "[" + json.dumps(_conv("a")) + "] garbage"),
+    ("a second array after the first", "[" + json.dumps(_conv("a")) + "][]"),
+    ("empty file", ""),
+    ("opening bracket only", "["),
+])
+def test_malformed_or_truncated_exports_are_errors(tmp_path, label, text):
+    p = tmp_path / "conversations.json"
+    p.write_text(text, encoding="utf-8")
+    with pytest.raises(ValueError):
+        ci.load_export(p)
+
+
+def test_a_truncated_export_is_reported_as_failed_not_as_a_shorter_success(tmp_path, capsys):
+    import argparse
+    p = tmp_path / "conversations.json"
+    p.write_text("[" + json.dumps(_conv("a")) + "," + json.dumps(_conv("b")), encoding="utf-8")
+    stats = ci.import_export(p, dry_run=True)
+    assert "truncated" in stats["error"] and stats["conversations"] == 2
+    ns = argparse.Namespace(export=str(p), sensitivity="private", keep_titles=False,
+                            dry_run=True, limit=None)
+    assert ci.main_args(ns) == 1
+    out = capsys.readouterr().out
+    assert "Import failed" in out and "truncated" in out
+    assert "Wrote" not in out and "Would write" not in out
+
+
+def test_a_complete_export_has_no_error_key(tmp_path):
+    stats = ci.import_export(_write(tmp_path, [_conv("a")]), dry_run=True)
+    assert "error" not in stats
