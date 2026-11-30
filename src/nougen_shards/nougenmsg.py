@@ -2150,13 +2150,10 @@ class NouGenMsgBus:
         if not message_id or target not in ("antigravity", "codex"):
             raise ValueError("message_id is required and target must be antigravity or codex")
 
-        inbox_dirs = (
-            [
-                os.path.expanduser(os.path.join("~", ".gemini", "config", "inbox")),
-                os.path.expanduser(os.path.join("~", ".nougen", "agy_inbox")),
-            ] if target == "antigravity"
-            else [os.path.expanduser(os.path.join("~", ".codex", "inbox"))]
-        )
+        # Same identity-scoped resolution read_inbox uses, so an id shown by the
+        # reader is acked in the inbox it was read from (tenant root, or an
+        # owner override such as NOUGEN_CODEX_INBOX), never a hardcoded path.
+        inbox_dirs = _agy_inbox_dirs() if target == "antigravity" else _codex_inbox_dirs()
 
         archived = 0
         for inbox_dir in inbox_dirs:

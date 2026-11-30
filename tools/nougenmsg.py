@@ -576,6 +576,9 @@ def main():
                 dom = f" [{m.get('domain')}]" if m.get('domain') else ""
                 print(f"  • [{ts_str}] From: @{src}{dom}")
                 print(f"    └─ {m.get('text')}")
+                # --ack-message needs this id; rows written before ids existed have none.
+                if m.get('message_id'):
+                    print(f"       id: {m.get('message_id')}")
         print(f"{border}\n")
         return
 

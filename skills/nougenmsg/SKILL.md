@@ -64,7 +64,8 @@ Messages are addressed using universal URI-style destination tokens:
 
 - Probe local peers and active agent pipes: `nougenmsg --peers`
 - Read inbox messages: `nougenmsg --inbox --target antigravity`
-- Clear/archive inbox messages: `nougenmsg --clear-inbox --target antigravity`
+- Archive one message by the id the inbox reader prints: `nougenmsg --ack-message <id> --target antigravity`
+- Archive the whole inbox (refused without the confirmation flag): `nougenmsg --clear-inbox --confirm-clear --target antigravity`
 - Health check remote node: `curl -s http://<node-ip>:8766/health`
 
 ---
