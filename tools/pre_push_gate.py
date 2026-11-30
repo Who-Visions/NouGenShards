@@ -16,13 +16,21 @@ repeat are mechanical, so this script checks them locally:
                   reference it (new files are skipped), so a
                   "nothing leaves the box" style switch is applied everywhere,
                   not only where the symptom showed. Informational.
-  4. THREADS      If the branch already has a PR, unresolved review threads and
-                  failing checks (the merge gate reads both) fail the run.
+  4. PR STATE     If the branch already has a PR, its unresolved review threads and
+                  failing checks (the merge gate reads both) are reported. Before
+                  a push they belong to the head you are replacing, so they are
+                  INFO; once the PR head equals your HEAD (pushed, about to ask
+                  for approval or merge) they FAIL.
+
+The test scope assumes pytest's default order (files sorted by name); a repo that
+randomises or parallelises collection gets an approximation, not a guarantee.
+The gate cannot catch a failure that only appears under CI's timing.
 
 Usage (from the repo root, on the branch you are about to push):
     python tools/pre_push_gate.py [--base origin/main] [--no-pytest] [--no-gh] [--json]
 
-Exit 0 = nothing to fix, 1 = at least one FAIL. Stdlib only.
+Exit 0 = nothing to fix, 1 = at least one FAIL, 2 = git could not be read
+(for example an unknown --base). Stdlib only.
 """
 from __future__ import annotations
 
@@ -203,10 +211,11 @@ def pr_state(cwd: Path) -> Optional[Dict[str, Any]]:
     """Open PR for this branch: number, unresolved thread summaries, failing checks."""
     if not shutil.which("gh"):
         return None
-    view = run(["gh", "pr", "view", "--json", "number"], cwd, timeout=60)
+    view = run(["gh", "pr", "view", "--json", "number,headRefOid"], cwd, timeout=60)
     if view.returncode != 0:
         return None
-    number = json.loads(view.stdout)["number"]
+    info = json.loads(view.stdout)
+    number = info["number"]
     repo = run(["gh", "repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner"], cwd, timeout=60)
     owner, _, name = repo.stdout.strip().partition("/")
     threads: List[str] = []
@@ -227,7 +236,8 @@ def pr_state(cwd: Path) -> Optional[Dict[str, Any]]:
                     pending += 1
         except ValueError:
             pass
-    return {"number": number, "threads": threads, "failing": failing, "pending": pending}
+    return {"number": number, "head": info.get("headRefOid"), "threads": threads,
+            "failing": failing, "pending": pending}
 
 
 class Report:
@@ -315,7 +325,14 @@ def check_callers(cwd: Path, added: Sequence[Tuple[str, int, str]], new_files: S
         report.add("INFO", "callers", "changed names are not referenced from other source files")
 
 
-def check_pr(cwd: Path, report: Report) -> None:
+def check_pr(cwd: Path, report: Report, local_head: Optional[str] = None) -> None:
+    """PR threads and checks. They FAIL only when the PR head IS this commit.
+
+    Before a push, a red check or an open thread belongs to the head you are
+    about to replace; failing on it would block the very push that fixes it, so
+    it is reported as INFO. Once the PR head equals your HEAD (you pushed and are
+    about to ask for approval or a merge) the same findings FAIL.
+    """
     try:
         state = pr_state(cwd)
     except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
@@ -324,13 +341,17 @@ def check_pr(cwd: Path, report: Report) -> None:
     if state is None:
         report.add("INFO", "pr", "no PR for this branch yet (or gh unavailable); re-run after the first push")
         return
+    current = bool(local_head) and state.get("head") == local_head
+    level = "FAIL" if current else "INFO"
+    note = "" if current else (f" [PR head {str(state.get('head'))[:7]} is not this commit "
+                               f"{str(local_head)[:7]}; this push supersedes it]")
     if state["threads"]:
         for t in state["threads"]:
-            report.add("FAIL", "pr-threads", f"PR #{state['number']} unresolved review thread: {t}")
+            report.add(level, "pr-threads", f"PR #{state['number']} unresolved review thread: {t}{note}")
     else:
         report.add("PASS", "pr-threads", f"PR #{state['number']}: no unresolved review threads")
     for name in state["failing"]:
-        report.add("FAIL", "pr-checks", f"PR #{state['number']} check failing: {name}")
+        report.add(level, "pr-checks", f"PR #{state['number']} check failing: {name}{note}")
     if not state["failing"]:
         pend = f", {state['pending']} pending" if state["pending"] else ""
         report.add("PASS", "pr-checks", f"PR #{state['number']}: no failing checks{pend}")
@@ -349,6 +370,8 @@ def main(argv: Optional[Sequence[str]] = None, cwd: Optional[Path] = None) -> in
     try:
         files = changed_files(root, args.base)
         added = added_lines(root, args.base)
+        new_files = new_files_in(root, args.base)
+        local_head = git(root, "rev-parse", "HEAD").strip()
     except GateError as exc:
         print(f"pre_push_gate: {exc}", file=sys.stderr)
         return 2
@@ -356,10 +379,10 @@ def main(argv: Optional[Sequence[str]] = None, cwd: Optional[Path] = None) -> in
         print(f"pre_push_gate: no changes against {args.base}; nothing to check")
         return 0
     check_urls(root, added, report)
-    check_callers(root, added, new_files_in(root, args.base), report)
+    check_callers(root, added, new_files, report)
     check_tests(root, files, report, use_pytest=not args.no_pytest)
     if not args.no_gh:
-        check_pr(root, report)
+        check_pr(root, report, local_head)
     if args.json:
         print(json.dumps({"base": args.base, "failed": report.failed, "items": report.items}, indent=2))
     else:

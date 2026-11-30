@@ -187,19 +187,49 @@ def test_json_output(gate, repo, capsys):
     assert data["failed"] is False and any(i["check"] == "callers" for i in data["items"])
 
 
-def test_pr_threads_and_failing_checks_fail_the_gate(gate, monkeypatch):
+def _pr(head, threads=(), failing=(), pending=0):
+    return lambda cwd: {"number": 9, "head": head, "threads": list(threads),
+                        "failing": list(failing), "pending": pending}
+
+
+def test_red_checks_and_threads_on_the_old_head_do_not_block_the_fixing_push(gate, monkeypatch):
+    """The PR is red because of the head you are about to replace: pushing the fix must be allowed."""
     report = gate.Report()
-    monkeypatch.setattr(gate, "pr_state", lambda cwd: {
-        "number": 9, "threads": ["a.py:3 Fix"], "failing": ["CodeQL"], "pending": 2})
-    gate.check_pr(Path("."), report)
+    monkeypatch.setattr(gate, "pr_state", _pr("oldhead1", ["a.py:3 Fix"], ["CodeQL"], 2))
+    gate.check_pr(Path("."), report, local_head="newhead2")
+    levels = {(i["check"], i["level"]) for i in report.items}
+    assert ("pr-threads", "INFO") in levels and ("pr-checks", "INFO") in levels
+    assert not report.failed
+    assert "this push supersedes it" in report.items[0]["detail"]
+
+
+def test_the_same_findings_fail_once_the_pr_head_is_this_commit(gate, monkeypatch):
+    report = gate.Report()
+    monkeypatch.setattr(gate, "pr_state", _pr("samehead", ["a.py:3 Fix"], ["CodeQL"], 2))
+    gate.check_pr(Path("."), report, local_head="samehead")
     levels = {(i["check"], i["level"]) for i in report.items}
     assert ("pr-threads", "FAIL") in levels and ("pr-checks", "FAIL") in levels and report.failed
+    unknown = gate.Report()                      # local head unknown: never fail on stale data
+    gate.check_pr(Path("."), unknown)
+    assert not unknown.failed
+
+
+def test_clean_pr_and_no_pr(gate, monkeypatch):
     clean = gate.Report()
-    monkeypatch.setattr(gate, "pr_state", lambda cwd: {
-        "number": 9, "threads": [], "failing": [], "pending": 1})
-    gate.check_pr(Path("."), clean)
+    monkeypatch.setattr(gate, "pr_state", _pr("samehead", pending=1))
+    gate.check_pr(Path("."), clean, local_head="samehead")
     assert not clean.failed and "1 pending" in clean.items[-1]["detail"]
     none = gate.Report()
     monkeypatch.setattr(gate, "pr_state", lambda cwd: None)
-    gate.check_pr(Path("."), none)
+    gate.check_pr(Path("."), none, local_head="samehead")
     assert none.items[0]["level"] == "INFO" and not none.failed
+
+
+def test_a_git_failure_anywhere_in_the_setup_exits_2(gate, repo, monkeypatch, capsys):
+    def boom(cwd, base):
+        raise gate.GateError("git diff --diff-filter=A failed: simulated")
+    monkeypatch.setattr(gate, "new_files_in", boom)
+    _write(repo, "src/mod.py", "def old_fn(x=0):\n    return x\n")
+    _commit(repo)
+    assert gate.main(["--base", "main", "--no-gh", "--no-pytest"], cwd=repo) == 2
+    assert "simulated" in capsys.readouterr().err
