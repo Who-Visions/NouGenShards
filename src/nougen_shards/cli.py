@@ -1247,6 +1247,9 @@ def _search_via_node(query: str, limit: int, fast: bool):
 
 def cmd_search(args):
     """Search for shards across local substrate and external DBs."""
+    if getattr(args, "private", False) is True:
+        from . import private_search  # pylint: disable=import-outside-toplevel
+        sys.exit(private_search.run_cli(args))
     domain_key = getattr(args, 'domain', None)
     if domain_key is not None and type(domain_key).__name__ in ('MagicMock', 'Mock'):
         domain_key = None
@@ -2495,6 +2498,11 @@ def get_parser():
     p_search.add_argument("--no-window", action="store_true", help="Treat a time-looking query ('march') as plain text")
     p_search.add_argument("--local", action="store_true",
                           help="Search in this process only; skip the warm NGS node (NOUGEN_SEARCH_VIA_NODE=0 does the same)")
+    p_search.add_argument("--private", action="store_true",
+                          help="Search INSIDE encrypted (private/secret) shards: decrypted in memory on "
+                               "this machine at query time, nothing stored or sent")
+    p_search.add_argument("--limit", type=int, default=None,
+                          help="With --private: how many matches to show (default 10)")
     p_search.add_argument("--local-only", action="store_true",
                           help="Search the active vault only: no sibling vaults, external DBs or cloud nodes "
                                "(NOUGEN_LOCAL_ONLY=1 does the same)")
