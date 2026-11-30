@@ -2250,8 +2250,22 @@ class NouGenMsgBus:
             conn = sqlite3.connect(cls._get_msg_index_db(), timeout=1.0)
             conn.execute("PRAGMA busy_timeout=1000")
             cls._init_msg_fts5(conn)
+            # Take the write lock BEFORE snapshotting what is indexed. Without it two overlapping
+            # cold builds both see a file as new and both INSERT its FTS row (messages_fts has no
+            # unique key), so duplicates crowd the LIMIT and searches return fewer than asked for.
+            # If another builder holds the lock, search what is already indexed and report the
+            # index as incomplete; the next query resumes.
+            have_lock = True
+            try:
+                if conn.in_transaction:
+                    conn.commit()
+                conn.execute("BEGIN IMMEDIATE")
+            except sqlite3.OperationalError:
+                have_lock = False
+                index_complete = False
+                timed_out_sources.update(checked_sources)
             indexed = {str(path): float(mtime) for path, mtime in conn.execute("SELECT file_path, mtime FROM messages_meta")}
-            pending = [(path, mtime) for path, mtime in all_files if indexed.get(path) != mtime]
+            pending = [(path, mtime) for path, mtime in all_files if indexed.get(path) != mtime] if have_lock else []
             for offset, (fpath, mtime) in enumerate(pending):
                 if time.monotonic() - t_start >= max(0.05, timeout_s):
                     index_complete = False
@@ -2267,7 +2281,11 @@ class NouGenMsgBus:
                     source = str(data.get("source") or data.get("origin") or "")
                     sender = str(data.get("sender") or data.get("agent") or "")
                     body = raw.decode("utf-8", errors="replace")
-                    conn.execute("DELETE FROM messages_fts WHERE file_path = ?", (fpath,))
+                    # file_path is UNINDEXED in the FTS table, so this DELETE is a full scan.
+                    # Only pay it when the file was indexed before (a changed mtime);
+                    # a cold build over ~100k files would otherwise be O(n^2).
+                    if fpath in indexed:
+                        conn.execute("DELETE FROM messages_fts WHERE file_path = ?", (fpath,))
                     conn.execute("INSERT OR REPLACE INTO messages_meta (file_path, mtime, message_id, source, sender, timestamp) VALUES (?, ?, ?, ?, ?, ?)",
                                  (fpath, mtime, message_id, source, sender, data.get("timestamp")))
                     conn.execute("INSERT INTO messages_fts (file_path, message_id, source, sender, text) VALUES (?, ?, ?, ?, ?)",
