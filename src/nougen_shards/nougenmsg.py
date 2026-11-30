@@ -160,6 +160,17 @@ def _agy_live_socket_glob() -> str:
     return os.path.join(base, "*.sock")
 
 
+def _ping_file_name() -> str:
+    """Unique inbox file name for one ping.
+
+    The millisecond prefix keeps names roughly time-ordered for humans; readers
+    order by mtime. The random suffix matters: time.time() can return the same
+    value twice (coarse clocks, back-to-back sends), and these files are opened
+    with "w", so a bare ``ping_<ms>.json`` let a second ping overwrite the
+    first and silently lose a message."""
+    return f"ping_{int(time.time() * 1000)}_{uuid.uuid4().hex[:12]}.json"
+
+
 def _tenant_scope() -> bool:
     """True when serving a tenant: file inboxes under its own root only, no machine pipes."""
     from . import core
@@ -750,7 +761,7 @@ class AgentPinger:
         if _tenant_scope():
             inbox_dir = AgentPinger._claude_inbox_dir()
             os.makedirs(inbox_dir, exist_ok=True)
-            fp = os.path.join(inbox_dir, f"ping_{int(time.time() * 1000)}.json")
+            fp = os.path.join(inbox_dir, _ping_file_name())
             with open(fp, "w", encoding="utf-8") as f:
                 json.dump({"prompt": prompt, "origin": origin or {}, "tenant_scope": "file-inbox-only"}, f, indent=2)
             return {"status": "saved", "file": fp, "pipe_delivered": False,
@@ -866,7 +877,7 @@ class AgentPinger:
             try:
                 inbox_dir = AgentPinger._claude_inbox_dir()
                 os.makedirs(inbox_dir, exist_ok=True)
-                inbox_file = os.path.join(inbox_dir, f"ping_{int(time.time() * 1000)}.json")
+                inbox_file = os.path.join(inbox_dir, _ping_file_name())
                 with open(inbox_file, "w", encoding="utf-8") as f:
                     _msg_session = resolve_session()
                     _msg_host = resolve_origin_host()
@@ -899,7 +910,7 @@ class AgentPinger:
     ) -> Dict[str, Any]:
         """Drops live event notification into Antigravity session inbox across both locations and notifies local AgyMsg bus."""
         inboxes = _agy_inbox_dirs()
-        filename = f"ping_{int(time.time() * 1000)}.json"
+        filename = _ping_file_name()
         written_files = []
 
         _msg_session = resolve_session()
@@ -995,7 +1006,7 @@ class AgentPinger:
 
         inbox_dir = _codex_inbox_dirs()[0]
         os.makedirs(inbox_dir, exist_ok=True)
-        filename = f"ping_{int(time.time() * 1000)}.json"
+        filename = _ping_file_name()
         filepath = os.path.join(inbox_dir, filename)
 
         _msg_session = resolve_session()
