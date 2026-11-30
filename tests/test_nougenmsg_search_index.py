@@ -67,3 +67,35 @@ def test_search_reindexes_changed_messages(tmp_path, monkeypatch):
                                            timeout_s=10, as_contract=True)
     assert [item["message_id"] for item in updated["results"]] == ["mutable-1"]
     assert updated["complete"] is True
+
+
+def test_overlapping_cold_builds_do_not_duplicate_fts_rows(tmp_path, monkeypatch):
+    import threading
+    inbox = tmp_path / "codex"
+    monkeypatch.setenv("NOUGEN_CODEX_INBOX", str(inbox))
+    monkeypatch.setenv("NOUGEN_ROOT", str(tmp_path / "nougen-home"))
+    for i in range(40):
+        _write_message(inbox / f"m{i}.json", f"cold-{i}", "overlap phrase alpha")
+
+    start = threading.Barrier(2)
+    results = []
+
+    def run():
+        start.wait()
+        results.append(NouGenMsgBus.search_messages("overlap phrase", target="codex", limit=40,
+                                                    timeout_s=10, as_contract=True))
+
+    threads = [threading.Thread(target=run) for _ in range(2)]
+    for th in threads:
+        th.start()
+    for th in threads:
+        th.join()
+
+    db = tmp_path / "nougen-home" / "cache" / "nougenmsg_index.db"
+    with sqlite3.connect(db) as conn:
+        fts = conn.execute("SELECT COUNT(*) FROM messages_fts").fetchone()[0]
+        distinct = conn.execute("SELECT COUNT(DISTINCT file_path) FROM messages_fts").fetchone()[0]
+    assert fts == distinct, f"{fts} FTS rows for {distinct} files: overlapping builds duplicated rows"
+    # A follow-up query completes the index and finds every message.
+    final = NouGenMsgBus.search_messages("overlap phrase", target="codex", limit=40, timeout_s=10, as_contract=True)
+    assert len(final["results"]) == 40
