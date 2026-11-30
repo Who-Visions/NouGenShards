@@ -133,3 +133,107 @@ def test_capture_result_truthiness_drives_counts(tmp_path, result, key):
     stats = ci.import_export(_write(tmp_path, [_conv()]), capture=lambda *a, **k: result)
     assert stats[key] == 1
     assert sum(stats[k] for k in ("shards", "duplicates", "failed")) == 1
+
+
+# --- shapes and content types written by third-party exporters -------------
+
+def test_single_conversation_json_and_wrapped_list(tmp_path):
+    one = tmp_path / "chat.json"
+    one.write_text(json.dumps(_conv()), encoding="utf-8")
+    assert len(ci.load_export(one)) == 1
+    wrapped = tmp_path / "w.json"
+    wrapped.write_text(json.dumps({"conversations": [_conv(), _conv("c2")]}), encoding="utf-8")
+    assert len(ci.load_export(wrapped)) == 2
+
+
+def test_folder_of_mixed_files_skips_strangers(tmp_path):
+    (tmp_path / "a.json").write_text(json.dumps(_conv("a")), encoding="utf-8")
+    (tmp_path / "sub").mkdir()
+    (tmp_path / "sub" / "b.md").write_text(
+        "# Plan\n\n#### You:\nhi\n\n#### ChatGPT:\nhello\n", encoding="utf-8")
+    (tmp_path / "notes.md").write_text("# Groceries\n- milk\n", encoding="utf-8")
+    (tmp_path / "settings.json").write_text('{"theme": "dark"}', encoding="utf-8")
+    rec = Recorder()
+    stats = ci.import_export(tmp_path, capture=rec)
+    assert stats["conversations"] == 2 and stats["failed"] == 0
+    assert all("milk" not in c["content"] for c in rec.calls)
+
+
+def test_zip_of_per_conversation_files(tmp_path):
+    p = tmp_path / "bundle.zip"
+    with zipfile.ZipFile(p, "w") as zf:
+        zf.writestr("json/a.json", json.dumps(_conv("a")))
+        zf.writestr("md/b.md", "**You:**\nq\n\n**ChatGPT:**\na\n")
+    assert len(ci.load_export(p)) == 2
+
+
+def test_folder_with_nothing_usable_raises(tmp_path):
+    (tmp_path / "notes.md").write_text("# Groceries\n", encoding="utf-8")
+    with pytest.raises(ValueError):
+        ci.load_export(tmp_path)
+
+
+@pytest.mark.parametrize("md", [
+    "#### You:\nfirst\n\n#### ChatGPT:\nsecond\n",
+    "**You:**\n\nfirst\n\n**ChatGPT:**\n\nsecond\n",
+    "**You**:\nfirst\n**ChatGPT**:\nsecond\n",
+    "## User\nfirst\n## Assistant\nsecond\n",
+    "---\ntitle: x\n---\n\n#### You said:\nfirst\n#### ChatGPT said:\nsecond\n",
+])
+def test_markdown_speaker_styles(md):
+    conv = ci.parse_markdown(md, "file")
+    assert [(m["role"], m["text"]) for m in conv["_messages"]] == [
+        ("user", "first"), ("assistant", "second")]
+
+
+def test_markdown_title_fences_and_non_transcripts():
+    conv = ci.parse_markdown("# My chat\n\n#### You:\n```\n#### ChatGPT:\n```\nend\n", "f")
+    assert conv["title"] == "My chat" and len(conv["_messages"]) == 1
+    assert "#### ChatGPT:" in conv["_messages"][0]["text"]   # inside a fence: not a turn
+    # A bare word on its own line is prose, not a speaker label.
+    assert ci.parse_markdown("# Just notes\nYou\nUser: hello\n", "f") is None
+    conv = ci.parse_markdown("#### You:\nline one\nAssistant\nline three\n", "f")
+    assert len(conv["_messages"]) == 1 and "Assistant" in conv["_messages"][0]["text"]
+
+
+def test_markdown_import_is_private_and_hides_title(tmp_path):
+    p = tmp_path / "chat.md"
+    p.write_text("# Secret plan\n\n#### You:\nhi\n", encoding="utf-8")
+    rec = Recorder()
+    ci.import_export(p, capture=rec)
+    call = rec.calls[0]
+    assert call["sensitivity"] == "private" and "Secret plan" not in call["title"]
+    assert "Secret plan" in call["content"] and call["source_uri"] is None
+
+
+def _msg(role, content):
+    return {"author": {"role": role}, "content": content}
+
+
+@pytest.mark.parametrize("content,expected", [
+    ({"content_type": "code", "language": "python", "text": "print(1)"},
+     "```python\nprint(1)\n```"),
+    ({"content_type": "code", "language": "unknown", "text": "x"}, "```\nx\n```"),
+    ({"content_type": "execution_output", "text": "1"}, "```\n1\n```"),
+    ({"content_type": "tether_quote", "text": "a\nb", "title": "Src"}, "> a\n> b\n> (Src)"),
+    ({"content_type": "multimodal_text", "parts": [
+        "see", {"content_type": "image_asset_pointer", "asset_pointer": "file://x"},
+        {"content_type": "audio_transcription", "text": "spoken"}]}, "see\n[image]\nspoken"),
+    ({"content_type": "user_editable_context", "user_profile": "bio", "parts": ["bio"]}, ""),
+    ({"content_type": "thoughts", "thoughts": [{"content": "hidden"}]}, ""),
+])
+def test_content_types(content, expected):
+    assert ci._text_of(_msg("assistant", content)) == expected
+
+
+def test_tool_output_kept_other_tool_messages_dropped():
+    conv = _conv(extra_branch=False)
+    m = conv["mapping"]
+    m["a1"]["children"] = ["t1"]
+    m["t1"] = {"message": _msg("tool", {"content_type": "execution_output", "text": "42"}),
+               "parent": "a1", "children": ["t2"]}
+    m["t2"] = {"message": _msg("tool", {"content_type": "text", "parts": ["plumbing"]}),
+               "parent": "t1", "children": []}
+    conv["current_node"] = "t2"
+    body = ci.transcript(conv)
+    assert "**Output:** ```\n42\n```" in body and "plumbing" not in body
