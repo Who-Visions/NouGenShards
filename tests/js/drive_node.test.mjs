@@ -1,0 +1,170 @@
+// nougen-drive worker: the Drive-backed memory node for people with no computer.
+// Runs against a real SQLite (node:sqlite) behind a D1-shaped wrapper, and a
+// fake Google Drive, so isolation and encryption are proven on actual rows.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
+import worker, { provisionTenant, words, DRIVE_SCOPE } from "../../workers/drive/worker.js";
+
+const SCHEMA = readFileSync(new URL("../../workers/drive/schema.sql", import.meta.url), "utf8");
+
+function d1() {
+  const db = new DatabaseSync(":memory:");
+  db.exec(SCHEMA);
+  const stmt = (sql, args = []) => ({
+    bind: (...a) => stmt(sql, a),
+    first: async () => db.prepare(sql).get(...args) ?? null,
+    all: async () => ({ results: db.prepare(sql).all(...args) }),
+    run: async () => { const r = db.prepare(sql).run(...args); return { meta: { changes: Number(r.changes) } }; },
+  });
+  return { raw: db, prepare: (sql) => stmt(sql) };
+}
+
+// Fake Google: token endpoint + Drive appDataFolder, per refresh token.
+function fakeGoogle() {
+  const drives = new Map(); // access token -> Map(fileId -> content)
+  let seq = 0, down = false;
+  const real = globalThis.fetch;
+  globalThis.fetch = async (input, init = {}) => {
+    const url = new URL(typeof input === "string" ? input : input.url);
+    const auth = (init.headers && (init.headers.authorization || init.headers.Authorization)) || "";
+    const tok = auth.replace("Bearer ", "");
+    if (url.href.startsWith("https://oauth2.googleapis.com/token")) {
+      const rt = new URLSearchParams(init.body).get("refresh_token");
+      return Response.json({ access_token: "at-" + rt });
+    }
+    if (down) return new Response("unavailable", { status: 503 });
+    if (!drives.has(tok)) drives.set(tok, new Map());
+    const files = drives.get(tok);
+    if (url.pathname.startsWith("/upload/drive/v3/files")) {
+      const body = String(init.body);
+      const parts = body.split(/--ngs[0-9a-f]+/);
+      const content = parts[2].split("\r\n\r\n").slice(1).join("\r\n\r\n").replace(/\r\n$/, "");
+      const id = "f" + ++seq;
+      files.set(id, content);
+      return Response.json({ id });
+    }
+    if (url.pathname === "/drive/v3/files") return Response.json({ files: [...files.keys()].map((id) => ({ id, name: "shard-" + id })) });
+    const m = url.pathname.match(/^\/drive\/v3\/files\/(.+)$/);
+    if (m) return files.has(m[1]) ? new Response(files.get(m[1])) : new Response("nf", { status: 404 });
+    return real(input, init);
+  };
+  return { drives, setDown: (v) => { down = v; }, restore: () => { globalThis.fetch = real; } };
+}
+
+const baseEnv = () => ({ DB: d1(), DRIVE_MASTER_KEY: "master-test-key", DRIVE_PROVISION_SECRET: "prov-secret",
+  GOOGLE_CLIENT_ID: "cid", GOOGLE_CLIENT_SECRET: "csec" });
+
+async function mcp(env, tenantId, token, method, params = {}) {
+  const r = await worker.fetch(new Request(`https://drive.example/t/${tenantId}/mcp/`, { method: "POST",
+    headers: { "content-type": "application/json", "x-ngs-token": token },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) }), env);
+  return { status: r.status, body: r.status === 200 ? await r.json() : await r.text() };
+}
+const call = async (env, t, name, args) => (await mcp(env, t.tenant_id, t.token, "tools/call", { name, arguments: args })).body.result.content[0].text;
+
+test("scope is drive.appdata only (no access to the rest of the person's Drive)", () => {
+  assert.equal(DRIVE_SCOPE, "https://www.googleapis.com/auth/drive.appdata");
+});
+
+test("provision requires the shared secret and returns a node_url the gateway can route to", async () => {
+  const env = baseEnv();
+  const bad = await worker.fetch(new Request("https://drive.example/provision", { method: "POST",
+    headers: { "x-provision-secret": "nope" }, body: JSON.stringify({ email: "a@x.com", refresh_token: "r" }) }), env);
+  assert.equal(bad.status, 403);
+  const ok = await worker.fetch(new Request("https://drive.example/provision", { method: "POST",
+    headers: { "x-provision-secret": "prov-secret" }, body: JSON.stringify({ email: "A@X.com", refresh_token: "r" }) }), env);
+  const j = await ok.json();
+  assert.match(j.node_url, new RegExp(`^https://drive.example/t/${j.tenant_id}$`));
+  assert.equal(j.token.length, 64);
+});
+
+test("initialize and tools/list answer the gateway's probe; bad token is 401", async () => {
+  const env = baseEnv();
+  const t = await provisionTenant(env, "a@x.com", "rt-a");
+  const init = await mcp(env, t.tenant_id, t.token, "initialize", { protocolVersion: "2025-06-18" });
+  assert.equal(init.status, 200);
+  assert.equal(init.body.result.serverInfo.name, "nougen-drive");
+  const list = await mcp(env, t.tenant_id, t.token, "tools/list");
+  assert.ok(list.body.result.tools.some((x) => x.name === "capture_experience"));
+  assert.equal((await mcp(env, t.tenant_id, "wrong", "tools/list")).status, 401);
+});
+
+test("capture saves to Drive and D1 holds no readable text", async () => {
+  const g = fakeGoogle();
+  try {
+    const env = baseEnv();
+    const t = await provisionTenant(env, "a@x.com", "rt-a");
+    const out = await call(env, t, "capture_experience", { title: "Grandma's lasagna", content: "Use ricotta and fresh basil", tags: ["recipe"] });
+    assert.match(out, /saved to your Google Drive/);
+    const dump = JSON.stringify(env.DB.raw.prepare("SELECT * FROM shards").all()) + JSON.stringify(env.DB.raw.prepare("SELECT * FROM terms").all())
+      + JSON.stringify(env.DB.raw.prepare("SELECT * FROM tenants").all());
+    for (const w of ["lasagna", "ricotta", "basil", "recipe", "rt-a"]) assert.ok(!dump.toLowerCase().includes(w), `${w} leaked into D1`);
+    const driveFile = [...g.drives.get("at-rt-a").values()][0];
+    assert.ok(!driveFile.includes("ricotta"), "the Drive copy is encrypted too");
+    assert.match(await call(env, t, "recall_memory", { query: "ricotta" }), /lasagna/);
+  } finally { g.restore(); }
+});
+
+test("one tenant can never read another tenant's memory", async () => {
+  const g = fakeGoogle();
+  try {
+    const env = baseEnv();
+    const a = await provisionTenant(env, "a@x.com", "rt-a");
+    const b = await provisionTenant(env, "b@y.com", "rt-b");
+    await call(env, a, "capture_experience", { title: "secret plan", content: "alpha bravo charlie" });
+    assert.equal(await call(env, b, "recall_memory", { query: "alpha bravo" }), "No matching memories.");
+    assert.equal(await call(env, b, "recall_window", {}), "No memories yet.");
+    assert.match(await call(env, b, "mark_utility", { shard_id: 1, worked: true }), /No shard 1/);
+    // A's token cannot open B's path, and B's token cannot open A's.
+    assert.equal((await mcp(env, b.tenant_id, a.token, "tools/list")).status, 401);
+    assert.equal((await mcp(env, a.tenant_id, b.token, "tools/list")).status, 401);
+    // Same words hash differently per tenant, so the blind index cannot be correlated across people.
+    await call(env, b, "capture_experience", { title: "other", content: "alpha bravo charlie" });
+    const rows = env.DB.raw.prepare("SELECT tenant_id, h FROM terms").all();
+    const ha = new Set(rows.filter((r) => r.tenant_id === a.tenant_id).map((r) => r.h));
+    assert.ok(rows.filter((r) => r.tenant_id === b.tenant_id).every((r) => !ha.has(r.h)));
+  } finally { g.restore(); }
+});
+
+test("Drive down: shard still saved and searchable; sync_drive copies it later", async () => {
+  const g = fakeGoogle();
+  try {
+    const env = baseEnv();
+    const t = await provisionTenant(env, "a@x.com", "rt-a");
+    g.setDown(true);
+    assert.match(await call(env, t, "capture_experience", { title: "offline note", content: "delta echo" }), /Drive copy pending/);
+    assert.match(await call(env, t, "recall_memory", { query: "echo" }), /offline note/);
+    g.setDown(false);
+    assert.match(await call(env, t, "sync_drive", {}), /Copied 1 shard/);
+    assert.match(await call(env, t, "get_memory_stats", {}), /In your Drive: 1/);
+  } finally { g.restore(); }
+});
+
+test("restore_from_drive rebuilds a wiped index from the person's Drive", async () => {
+  const g = fakeGoogle();
+  try {
+    const env = baseEnv();
+    const t = await provisionTenant(env, "a@x.com", "rt-a");
+    await call(env, t, "capture_experience", { title: "one", content: "first memory foxtrot" });
+    await call(env, t, "capture_experience", { title: "two", content: "second memory golf" });
+    env.DB.raw.exec("DELETE FROM shards; DELETE FROM terms;");
+    assert.equal(await call(env, t, "recall_window", {}), "No memories yet.");
+    assert.match(await call(env, t, "restore_from_drive", {}), /Restored 2 shard/);
+    assert.match(await call(env, t, "recall_memory", { query: "golf" }), /two/);
+  } finally { g.restore(); }
+});
+
+test("re-provisioning the same email keeps the tenant and rotates the token", async () => {
+  const env = baseEnv();
+  const t1 = await provisionTenant(env, "a@x.com", "rt-a");
+  const t2 = await provisionTenant(env, "a@x.com", "rt-a2");
+  assert.equal(t1.tenant_id, t2.tenant_id);
+  assert.equal((await mcp(env, t1.tenant_id, t1.token, "tools/list")).status, 401);
+  assert.equal((await mcp(env, t2.tenant_id, t2.token, "tools/list")).status, 200);
+});
+
+test("words() lowercases and dedupes", () => {
+  assert.deepEqual(words("Hello hello WORLD a"), ["hello", "world"]);
+});
