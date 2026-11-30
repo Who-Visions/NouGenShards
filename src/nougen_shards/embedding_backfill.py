@@ -171,9 +171,12 @@ def count_pending(vault_dir: str) -> dict:
 
 
 #: Encrypted (private/secret) rows are never embedded: core.capture keeps their
-#: vector NULL on purpose, and their stored content is ciphertext ("ngenc1:..."),
+#: vector NULL on purpose, and their stored content is ciphertext (private_vault.ENC_PREFIX, "ngenc1:..."),
 #: so embedding it would only make junk vectors. NULL content still counts as plain.
-_PLAIN_ONLY = "(content IS NULL OR substr(content, 1, 7) != 'ngenc1:')"
+from .private_vault import ENC_PREFIX as _ENC_PREFIX  # noqa: E402  pylint: disable=wrong-import-position
+
+_PLAIN_ONLY = (f"(content IS NULL OR substr(content, 1, {len(_ENC_PREFIX)}) != "
+               f"'{_ENC_PREFIX}')")
 
 
 def backfill_db(db: str, model: str, execute: bool, batch: int = 64, probe: bool = True,
