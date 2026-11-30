@@ -109,7 +109,13 @@ def test_weights_change_bm25_scores(vault, monkeypatch):
     flat = core._keyword_retrieve("relay leg claim", limit=5,
                                   domain_key="global")
     assert flat, "seed shard must be found with flat weights"
-    assert default[0]["bm25_score"] != flat[0]["bm25_score"]
+    # Compare the SAME shard under both weightings. Position [0] is not stable: retrieval
+    # re-ranks after bm25, and on Windows a different seed shard can land first, one whose
+    # title does not match the query and so cannot react to the title weight.
+    title = "relay leg claim protocol"
+    default_hit = next(r for r in default if r["title"] == title)
+    flat_hit = next(r for r in flat if r["title"] == title)
+    assert default_hit["bm25_score"] != flat_hit["bm25_score"]
 
 
 def test_recall_metrics_math():
