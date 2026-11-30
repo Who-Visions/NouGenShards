@@ -191,6 +191,11 @@ def outbound(monkeypatch):
         calls.append((base_url, query))
         return []
 
+    # These tests are about where the prompt is SENT. Stub the in-process
+    # lanes so no straggler thread outlives the test and logs ACCESSED rows
+    # into whichever test runs next.
+    monkeypatch.setattr(core, "retrieve", lambda *a, **k: [])
+    monkeypatch.setattr(core, "_keyword_retrieve", lambda *a, **k: [])
     monkeypatch.setattr(recall_hook, "_http_search", fake_http)
     monkeypatch.setattr(recall_hook, "_node_search",
                         lambda query, *a, **k: calls.append(("node", query)) or [])
