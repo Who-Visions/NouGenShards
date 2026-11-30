@@ -163,11 +163,17 @@ def count_pending(vault_dir: str) -> dict:
             if not conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='shards'").fetchone():
                 continue  # archive/side DBs in the vault dir carry no shards table
             total = conn.execute("SELECT COUNT(*) FROM shards").fetchone()[0]
-            pending = conn.execute("SELECT COUNT(*) FROM shards WHERE embedding IS NULL").fetchone()[0]
+            pending = conn.execute("SELECT COUNT(*) FROM shards WHERE embedding IS NULL AND " + _PLAIN_ONLY).fetchone()[0]
             out[os.path.basename(db)] = (pending, total)
         finally:
             conn.close()
     return out
+
+
+#: Encrypted (private/secret) rows are never embedded: core.capture keeps their
+#: vector NULL on purpose, and their stored content is ciphertext ("ngenc1:..."),
+#: so embedding it would only make junk vectors. NULL content still counts as plain.
+_PLAIN_ONLY = "(content IS NULL OR substr(content, 1, 7) != 'ngenc1:')"
 
 
 def backfill_db(db: str, model: str, execute: bool, batch: int = 64, probe: bool = True,
@@ -201,7 +207,7 @@ def backfill_db(db: str, model: str, execute: bool, batch: int = 64, probe: bool
         from . import embed_providers  # pylint: disable=import-outside-toplevel
         _embed_one = lambda text: embed_providers.embed_text(text, model)          # noqa: E731
         _embed_batch = lambda texts: embed_providers.embed_texts(texts, model)     # noqa: E731
-        where = "embedding IS NULL"
+        where = "embedding IS NULL AND " + _PLAIN_ONLY
         params: tuple = ()
         dim = None
         if probe or reembed:
@@ -209,7 +215,7 @@ def backfill_db(db: str, model: str, execute: bool, batch: int = 64, probe: bool
             # length is the provider's dimension, which --reembed needs to know
             # which stored rows are stale.
             sample = conn.execute("SELECT title, content FROM shards WHERE " + where + " LIMIT 1").fetchone() \
-                or conn.execute("SELECT title, content FROM shards LIMIT 1").fetchone()
+                or conn.execute("SELECT title, content FROM shards WHERE " + _PLAIN_ONLY + " LIMIT 1").fetchone()
             if sample:
                 test = _embed_one((sample[0] or "") + "\n" + (sample[1] or "")[:512])
                 if not test:
@@ -217,7 +223,7 @@ def backfill_db(db: str, model: str, execute: bool, batch: int = 64, probe: bool
                             "error": "no embedding provider answered: " + embed_providers.describe_unavailable(model)}
                 dim = len(test)
         if reembed and dim:
-            where = "(embedding IS NULL OR length(embedding) != ?)"
+            where = "(embedding IS NULL OR length(embedding) != ?) AND " + _PLAIN_ONLY
             params = (dim * 4,)
         rows = conn.execute(
             "SELECT id, title, content FROM shards WHERE " + where, params
