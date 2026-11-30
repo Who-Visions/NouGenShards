@@ -2689,7 +2689,10 @@ def get_parser():
     p_ingest.add_argument("file")
     p_ingest.add_argument("--domain", help="Explicit domain boundary key override")
 
-    p_db = subparsers.add_parser("db", help="Link external databases")
+    from . import chatgpt_import as _chatgpt_import  # pylint: disable=import-outside-toplevel
+    _chatgpt_import.add_parser(subparsers)
+
+    p_db =subparsers.add_parser("db", help="Link external databases")
     p_db.add_argument("action", choices=["link", "list"])
     p_db.add_argument("uri", nargs="?", help="Database connection URI")
     p_db.add_argument("--table", help="Table name")
@@ -4848,6 +4851,7 @@ def main():
         "init": cmd_init, "setup": cmd_setup, "add": cmd_add, "get": cmd_get, "search": cmd_search, "window": cmd_window, "assure": cmd_assure, "rd-accel": cmd_rd_accel, "subscribe": cmd_subscribe, "chat": cmd_chat,
         "auth": cmd_auth, "mark": cmd_mark, "recall-rate": cmd_recall_rate, "forget": cmd_forget, "recall-hook": cmd_recall_hook, "embed": cmd_embed, "transport": cmd_transport, "status": cmd_status, "models": cmd_models, "ctx": cmd_ctx,
         "config": cmd_config, "connect": cmd_connect, "hook": cmd_hook, "ingest": cmd_ingest,
+        "import-chatgpt": lambda a: sys.exit(a.func(a)),
         "hi": cmd_hi, "bye": cmd_bye, "hijack": cmd_hijack, "time": cmd_time,
         "db": cmd_db, "node": cmd_node, "stats": cmd_stats, "router": cmd_router,
         "doctor": cmd_doctor, "vault-unify": cmd_vault_unify, "agent-permissions": cmd_agent_permissions, "wishlist": cmd_wishlist, "brain": cmd_brain, "dream": cmd_dream, "evolve": cmd_evolve, "rsi": cmd_rsi,
