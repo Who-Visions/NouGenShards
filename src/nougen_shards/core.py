@@ -1797,7 +1797,13 @@ def capture(event_type: str, title: str, content: str,
         target_idx = get_write_index(fhash)
 
         # Born recallable: if the caller did not supply a vector, make one now.
-        if embedding is None and _embed_at_capture_enabled():
+        # Never for private/secret bodies: the embedder sees plaintext (and may be a
+        # remote endpoint), and the vector is stored unencrypted and leaks what the
+        # encrypted body says. Such shards are recallable by title/tags only. A
+        # caller-supplied vector is dropped too, so no importer can bypass this.
+        if _pv.should_encrypt(sensitivity):
+            embedding = None
+        elif embedding is None and _embed_at_capture_enabled():
             embedding = _embed_for_capture(title, content)
 
         emb_blob = None
