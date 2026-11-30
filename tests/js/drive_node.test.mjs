@@ -156,6 +156,38 @@ test("restore_from_drive rebuilds a wiped index from the person's Drive", async 
   } finally { g.restore(); }
 });
 
+test("restore_from_drive keeps memories that never reached Drive (Codex P1)", async () => {
+  const g = fakeGoogle();
+  try {
+    const env = baseEnv();
+    const t = await provisionTenant(env, "a@x.com", "rt-a");
+    await call(env, t, "capture_experience", { title: "synced", content: "hotel india" });
+    g.setDown(true);
+    await call(env, t, "capture_experience", { title: "pending", content: "juliet kilo" });
+    g.setDown(false);
+    assert.match(await call(env, t, "restore_from_drive", {}), /Restored 1 shard/);
+    assert.match(await call(env, t, "recall_memory", { query: "juliet" }), /pending/, "the only copy must survive");
+    assert.match(await call(env, t, "recall_memory", { query: "hotel" }), /synced/);
+    assert.match(await call(env, t, "get_memory_stats", {}), /Shards: 2/);
+  } finally { g.restore(); }
+});
+
+test("overlapping captures in one JSON-RPC batch all get saved with distinct ids (Codex P2)", async () => {
+  const g = fakeGoogle();
+  try {
+    const env = baseEnv();
+    const t = await provisionTenant(env, "a@x.com", "rt-a");
+    const batch = Array.from({ length: 6 }, (_, i) => ({ jsonrpc: "2.0", id: i, method: "tools/call",
+      params: { name: "capture_experience", arguments: { title: "n" + i, content: "batch item " + i } } }));
+    const r = await worker.fetch(new Request(`https://drive.example/t/${t.tenant_id}/mcp/`, { method: "POST",
+      headers: { "content-type": "application/json", "x-ngs-token": t.token }, body: JSON.stringify(batch) }), env);
+    const out = await r.json();
+    assert.ok(out.every((m) => /captured successfully/.test(m.result.content[0].text)), JSON.stringify(out));
+    const ids = env.DB.raw.prepare("SELECT id FROM shards").all().map((x) => x.id);
+    assert.equal(new Set(ids).size, 6);
+  } finally { g.restore(); }
+});
+
 test("re-provisioning the same email keeps the tenant and rotates the token", async () => {
   const env = baseEnv();
   const t1 = await provisionTenant(env, "a@x.com", "rt-a");

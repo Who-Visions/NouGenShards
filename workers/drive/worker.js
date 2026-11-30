@@ -151,16 +151,19 @@ async function tenantFor(env, id, token) {
 }
 
 // ------------------------------------------------------------------ memory ops
-async function nextId(env, tenantId) {
-  const row = await env.DB.prepare("SELECT COALESCE(MAX(id), 0) + 1 AS n FROM shards WHERE tenant_id = ?").bind(tenantId).first();
-  return Number(row.n);
-}
-
+// Inserts the shard and returns its id. With s.id unset, the id is allocated
+// inside the INSERT itself (one statement, so overlapping captures, including
+// a JSON-RPC batch, cannot both take the same MAX(id) + 1).
 async function store(env, tenant, keys, s) {
-  await env.DB.prepare(`INSERT INTO shards (tenant_id, id, event_type, title_enc, tags_enc, body_enc, created_at, utility, drive_id)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(tenant.id, s.id, s.event_type, await seal(keys.aes, s.title),
-    await seal(keys.aes, JSON.stringify(s.tags || [])), await seal(keys.aes, s.content), s.created_at, s.utility || 0,
-    s.drive_id || null).run();
+  const vals = [s.event_type, await seal(keys.aes, s.title), await seal(keys.aes, JSON.stringify(s.tags || [])),
+    await seal(keys.aes, s.content), s.created_at, s.utility || 0, s.drive_id || null];
+  const row = s.id == null
+    ? await env.DB.prepare(`INSERT INTO shards (tenant_id, id, event_type, title_enc, tags_enc, body_enc, created_at, utility, drive_id)
+        SELECT ?1, COALESCE(MAX(id), 0) + 1, ?2, ?3, ?4, ?5, ?6, ?7, ?8 FROM shards WHERE tenant_id = ?1 RETURNING id`)
+        .bind(tenant.id, ...vals).first()
+    : await env.DB.prepare(`INSERT INTO shards (tenant_id, id, event_type, title_enc, tags_enc, body_enc, created_at, utility, drive_id)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`).bind(tenant.id, s.id, ...vals).first();
+  s.id = Number(row.id);
   const hs = await termHashes(keys.mac, `${s.title} ${(s.tags || []).join(" ")} ${s.content}`);
   for (const h of hs) await env.DB.prepare("INSERT INTO terms (tenant_id, shard_id, h) VALUES (?, ?, ?)").bind(tenant.id, s.id, h).run();
 }
@@ -169,7 +172,7 @@ export async function capture(env, tenant, args, deps = {}) {
   const title = String(args.title || "").trim(), content = String(args.content || "").trim();
   if (!title || !content) return "Shard NOT captured: title and content are required";
   const keys = await tenantKeys(env, tenant.id);
-  const s = { id: await nextId(env, tenant.id), event_type: String(args.event_type || "NOTE").slice(0, 64), title, content,
+  const s = { id: null, event_type: String(args.event_type || "NOTE").slice(0, 64), title, content,
     tags: Array.isArray(args.tags) ? args.tags.map(String).slice(0, 32) : [], created_at: new Date().toISOString() };
   await store(env, tenant, keys, s);
   // The Drive copy is the one the person owns. If Drive is down the shard is
@@ -243,10 +246,24 @@ export async function restoreFromDrive(env, tenant, deps = {}) {
       rows.push({ ...JSON.parse(await open(keys.aes, env1.sealed)), drive_id: f.id });
     } catch { unreadable++; }
   }
-  await env.DB.prepare("DELETE FROM terms WHERE tenant_id = ?").bind(tenant.id).run();
-  await env.DB.prepare("DELETE FROM shards WHERE tenant_id = ?").bind(tenant.id).run();
-  for (const s of rows) { await store(env, tenant, keys, s); restored++; }
-  return `Restored ${restored} shard(s) from your Google Drive${unreadable ? `; ${unreadable} file(s) could not be read` : ""}.`;
+  // Only rows whose Drive copy was just read back are replaced. Kept as-is:
+  // memories not yet in Drive (drive_id IS NULL: their only copy is here) and
+  // rows whose Drive file could not be read this time.
+  const { results: existing } = await env.DB.prepare("SELECT id, drive_id FROM shards WHERE tenant_id = ?").bind(tenant.id).all();
+  const readBack = new Set(rows.map((r) => r.drive_id));
+  for (const e of existing) {
+    if (e.drive_id && readBack.has(e.drive_id)) {
+      await env.DB.prepare("DELETE FROM terms WHERE tenant_id = ? AND shard_id = ?").bind(tenant.id, e.id).run();
+      await env.DB.prepare("DELETE FROM shards WHERE tenant_id = ? AND id = ?").bind(tenant.id, e.id).run();
+    }
+  }
+  const kept = new Set((await env.DB.prepare("SELECT id FROM shards WHERE tenant_id = ?").bind(tenant.id).all()).results.map((r) => r.id));
+  for (const s of rows) {
+    if (kept.has(s.id)) s.id = null; // a kept local memory holds this id; give the Drive copy a new one
+    await store(env, tenant, keys, s);
+    restored++;
+  }
+  return `Restored ${restored} shard(s) from your Google Drive${unreadable ? `; ${unreadable} file(s) could not be read and were left as they were` : ""}.`;
 }
 
 // ------------------------------------------------------------------ MCP

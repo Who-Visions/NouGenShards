@@ -49,6 +49,7 @@ test("driveJoin provisions and writes a gateway-shaped tenant record", async () 
   assert.equal(sent.init.headers["x-provision-secret"], "prov");
   const rec = JSON.parse(e.TENANTS.m.get("tenant:pat@example.com"));
   assert.deepEqual(rec, { tenant_id: "pat-ab12", token: "t".repeat(64), node_url: "https://drive.example/t/pat-ab12", kind: "drive" });
+  assert.equal(e.TENANTS.m.get("allow:pat@example.com"), "1", "the gateway admits the Google sign-in (Codex P1)");
 });
 
 test("driveJoin refuses when Drive access was not granted", async () => {

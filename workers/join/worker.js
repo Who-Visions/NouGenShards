@@ -902,6 +902,9 @@ export async function driveJoin(env, req, email, g, provisionFetch = fetch) {
   const j = await r.json().catch(() => ({}));
   if (!r.ok || !j.token || !/^https:\/\//.test(j.node_url || "")) throw new Error("could not set up your Drive memory; try again");
   await env.TENANTS.put("tenant:" + email, JSON.stringify({ tenant_id: j.tenant_id, token: j.token, node_url: j.node_url, kind: "drive" }));
+  // The gateway admits a Google sign-in only with an allow:<email> entry
+  // (same value fleet-mcp's own enrollment writes).
+  await env.TENANTS.put("allow:" + email, "1");
   return shell("You're set up", DRIVE_DONE(email));
 }
 
