@@ -81,6 +81,21 @@ def get_fleet_nodes(home_dir: Optional[Path] = None) -> Dict[str, Dict[str, Any]
 FLEET_NODES: Dict[str, Dict[str, Any]] = get_fleet_nodes()
 
 
+def _paths_with_mtime(paths) -> List[tuple]:
+    """Return (path, mtime) pairs, skipping files that vanish before stat.
+
+    Inbox pings and relay legs are archived/acked by other processes; a file
+    that disappears between glob and stat must not abort the whole listing.
+    """
+    pairs = []
+    for path in paths:
+        try:
+            pairs.append((path, path.stat().st_mtime))
+        except OSError:
+            continue
+    return pairs
+
+
 class LiveControlPlane:
     """The central unified /live command processor & multi-node control plane."""
 
@@ -352,22 +367,22 @@ class LiveControlPlane:
         all_files = []
         for target, inbox_dir in inboxes:
             if inbox_dir.exists():
-                for p in inbox_dir.glob("ping_*.json"):
-                    all_files.append((target, p))
+                for p, mtime in _paths_with_mtime(inbox_dir.glob("ping_*.json")):
+                    all_files.append((mtime, target, p))
 
-        # Sort newest first by mtime
-        all_files.sort(key=lambda item: item[1].stat().st_mtime, reverse=True)
+        # Sort newest first by mtime (stat once; a file acked mid-read is skipped)
+        all_files.sort(key=lambda item: item[0], reverse=True)
         messages = []
         seen = set()
         total_retained = 0
 
-        for target, path in all_files:
+        for mtime, target, path in all_files:
             try:
                 data = json.loads(path.read_text(encoding="utf-8"))
             except (OSError, ValueError):
                 continue
             msg_id = data.get("message_id")
-            dedup_key = msg_id or f"{path.name}:{path.stat().st_mtime}"
+            dedup_key = msg_id or f"{path.name}:{mtime}"
             if dedup_key in seen:
                 continue
             seen.add(dedup_key)
@@ -390,8 +405,9 @@ class LiveControlPlane:
         handoffs = self.relay_root / ".handoffs" if self.relay_root else None
         open_items = []
         if handoffs is not None and handoffs.exists():
-            files = sorted(handoffs.glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True)
-            for path in files:
+            files = sorted(_paths_with_mtime(handoffs.glob("*.json")),
+                           key=lambda item: item[1], reverse=True)
+            for path, _mtime in files:
                 try:
                     data = json.loads(path.read_text(encoding="utf-8"))
                 except (OSError, ValueError):
