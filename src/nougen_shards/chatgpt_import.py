@@ -150,7 +150,7 @@ def import_export(
     convs = load_export(path)
     if limit is not None:
         convs = convs[: max(0, limit)]
-    stats = {"conversations": 0, "skipped_empty": 0, "shards": 0, "failed": 0}
+    stats = {"conversations": 0, "skipped_empty": 0, "shards": 0, "duplicates": 0, "failed": 0}
     for conv in convs:
         body = transcript(conv)
         if not active_branch(conv):
@@ -174,7 +174,12 @@ def import_export(
                 original_timestamp=when,
                 source_uri=f"chatgpt://conversation/{conv_id}#part{i}" if conv_id else None,
             )
-            stats["shards" if ok is not False else "failed"] += 1
+            if ok:
+                stats["shards"] += 1
+            elif isinstance(ok, dict) and ok.get("reason") == "duplicate":
+                stats["duplicates"] += 1  # re-import of a chat already in the vault
+            else:
+                stats["failed"] += 1
     return stats
 
 
@@ -195,9 +200,11 @@ def main_args(args) -> int:
     print(
         f"{verb} {stats['shards']} shard(s) from {stats['conversations']} conversation(s) "
         f"(sensitivity={args.sensitivity}; skipped {stats['skipped_empty']} empty; "
-        f"failed {stats['failed']})."
+        f"already in vault {stats['duplicates']}; failed {stats['failed']})."
     )
-    if args.sensitivity != "normal":
+    if args.sensitivity == "normal":
+        print("WARNING: --sensitivity normal stores chat bodies UNENCRYPTED on disk.")
+    else:
         print("Bodies are encrypted at rest, so search matches these shards by title "
               "and tags only. Use --keep-titles to search by ChatGPT title (titles are "
               "stored unencrypted).")

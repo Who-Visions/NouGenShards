@@ -59,7 +59,8 @@ def test_active_branch_only_and_roles():
 def test_import_defaults_private_and_hides_title(tmp_path, as_zip):
     rec = Recorder()
     stats = ci.import_export(_write(tmp_path, [_conv()], as_zip), capture=rec)
-    assert stats == {"conversations": 1, "skipped_empty": 0, "shards": 1, "failed": 0}
+    assert stats == {"conversations": 1, "skipped_empty": 0, "shards": 1,
+                     "duplicates": 0, "failed": 0}
     call = rec.calls[0]
     assert call["sensitivity"] == "private"
     assert "Trip budget" not in call["title"]          # title stays out of plaintext
@@ -114,3 +115,21 @@ def test_bad_inputs(tmp_path):
 def test_failed_capture_is_counted(tmp_path):
     stats = ci.import_export(_write(tmp_path, [_conv()]), capture=lambda *a, **k: False)
     assert stats["failed"] == 1 and stats["shards"] == 0
+
+
+class _Falsy(dict):
+    """Stands in for core.CaptureResult: a dict whose truth is `captured`."""
+    def __bool__(self):
+        return bool(self.get("captured"))
+
+
+@pytest.mark.parametrize("result,key", [
+    (_Falsy(captured=False, reason="duplicate"), "duplicates"),
+    (_Falsy(captured=False, reason="error"), "failed"),
+    (None, "failed"),
+    (_Falsy(captured=True, reason="written"), "shards"),
+])
+def test_capture_result_truthiness_drives_counts(tmp_path, result, key):
+    stats = ci.import_export(_write(tmp_path, [_conv()]), capture=lambda *a, **k: result)
+    assert stats[key] == 1
+    assert sum(stats[k] for k in ("shards", "duplicates", "failed")) == 1
