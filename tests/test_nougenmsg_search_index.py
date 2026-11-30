@@ -102,9 +102,11 @@ def test_overlapping_cold_builds_do_not_duplicate_fts_rows(tmp_path, monkeypatch
 
 
 def test_forced_overlap_cannot_duplicate_fts_rows(tmp_path, monkeypatch):
-    """Deterministic version of the overlap check: both builders are held just before the snapshot of
-    messages_meta, so the interleaving that duplicated FTS rows without the write lock always happens.
-    (The unsynchronised two-thread test above passes even on the unlocked code, so it cannot catch it.)"""
+    """Deterministic overlap check. Both builders are held right AFTER they read messages_meta (the stale
+    snapshot) and BEFORE either writes, so without the write lock both always decide the same files are new
+    and both INSERT their FTS rows. With the lock, the second builder is refused the write lock, falls back
+    to the existing index, and cannot duplicate. (A barrier before the snapshot is not enough: one builder
+    could finish and commit before the other reads. The unsynchronised two-thread test above cannot catch it.)"""
     import threading
     inbox = tmp_path / "codex"
     monkeypatch.setenv("NOUGEN_CODEX_INBOX", str(inbox))
@@ -112,26 +114,32 @@ def test_forced_overlap_cannot_duplicate_fts_rows(tmp_path, monkeypatch):
     for i in range(10):
         _write_message(inbox / f"m{i}.json", f"cold-{i}", "overlap phrase alpha")
 
-    both_here = threading.Barrier(2, timeout=5)
-    real_init = NouGenMsgBus._init_msg_fts5.__func__
+    both_snapshotted = threading.Barrier(2, timeout=5)
+    real_connect = sqlite3.connect
 
-    def gated(cls, conn):
-        real_init(cls, conn)
-        try:
-            both_here.wait()
-        except threading.BrokenBarrierError:
-            pass  # the lock holder is ahead of us, which is the correct behaviour
+    class Gated(sqlite3.Connection):
+        def execute(self, sql, *args):
+            cur = super().execute(sql, *args)
+            if "FROM messages_meta" in sql and sql.lstrip().upper().startswith("SELECT FILE_PATH, MTIME"):
+                rows = cur.fetchall()  # the snapshot is now taken
+                try:
+                    both_snapshotted.wait()
+                except threading.BrokenBarrierError:
+                    pass  # the other builder never reached the snapshot (locked out), which is correct
+                return rows
+            return cur
 
-    monkeypatch.setattr(NouGenMsgBus, "_init_msg_fts5", classmethod(gated))
+    monkeypatch.setattr(sqlite3, "connect", lambda *a, **k: real_connect(*a, factory=Gated, **k))
     threads = [threading.Thread(target=lambda: NouGenMsgBus.search_messages(
         "overlap phrase", target="codex", limit=10, timeout_s=10, as_contract=True)) for _ in range(2)]
     for th in threads:
         th.start()
     for th in threads:
         th.join()
+    monkeypatch.undo()
 
     db = tmp_path / "nougen-home" / "cache" / "nougenmsg_index.db"
-    with sqlite3.connect(db) as conn:
+    with real_connect(db) as conn:
         fts = conn.execute("SELECT COUNT(*) FROM messages_fts").fetchone()[0]
         distinct = conn.execute("SELECT COUNT(DISTINCT file_path) FROM messages_fts").fetchone()[0]
     assert fts == distinct, f"{fts} FTS rows for {distinct} files: overlapping builds duplicated rows"
