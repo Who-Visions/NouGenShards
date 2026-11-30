@@ -1,0 +1,325 @@
+#!/usr/bin/env python3
+"""Pre-push self-gate: catch, before you push, what costs reviewers extra rounds.
+
+Every new head on a PR makes earlier approvals stale, so each avoidable miss
+found AFTER the first approval costs another full review round. The misses that
+repeat are mechanical, so this script checks them locally:
+
+  1. TEST SCOPE   Run the test files you touched AND the file that runs right
+                  after each one. A test that leaves threads, env or patched
+                  state behind passes alone and breaks its neighbour in CI.
+  2. URL LITERAL  No `"https://..." in <thing>` in tests: CodeQL reads it as
+                  incomplete URL sanitization and fails a required check.
+  3. CALLERS      For every function or class you changed and every NOUGEN_*
+                  name you touched, list the other files that reference it, so a
+                  "nothing leaves the box" style switch is applied everywhere,
+                  not only where the symptom showed. Informational.
+  4. THREADS      If the branch already has a PR, unresolved review threads and
+                  failing checks (the merge gate reads both) fail the run.
+
+Usage (from the repo root, on the branch you are about to push):
+    python tools/pre_push_gate.py [--base origin/main] [--no-pytest] [--no-gh] [--json]
+
+Exit 0 = nothing to fix, 1 = at least one FAIL. Stdlib only.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Sequence, Tuple
+
+DEFAULT_BASE = "origin/main"
+BASE_ENV = "NOUGEN_GATE_BASE"
+TEST_TIMEOUT_ENV = "NOUGEN_GATE_TEST_TIMEOUT_S"
+_DEFAULT_TEST_TIMEOUT_S = 900
+_MAX_NAMES = 12
+_MAX_FILES_PER_NAME = 5
+
+# A URL string literal on the LEFT of `in`: the shape CodeQL flags.
+URL_LITERAL_IN = re.compile(r"""["']https?://[^"']*["']\s+in\s""")
+_DEF = re.compile(r"^\s*(?:async\s+)?(?:def|class)\s+([A-Za-z_]\w*)")
+_ENV_NAME = re.compile(r"\bNOUGEN_[A-Z0-9_]+\b")
+
+
+class GateError(RuntimeError):
+    """A git or gh call the gate depends on failed."""
+
+
+def run(cmd: Sequence[str], cwd: Path, timeout: Optional[float] = None) -> subprocess.CompletedProcess:
+    return subprocess.run(list(cmd), cwd=str(cwd), capture_output=True, text=True,
+                          encoding="utf-8", errors="replace", timeout=timeout, check=False)
+
+
+def git(cwd: Path, *args: str) -> str:
+    proc = run(["git", *args], cwd)
+    if proc.returncode != 0:
+        raise GateError(f"git {' '.join(args)} failed: {proc.stderr.strip()[:200]}")
+    return proc.stdout
+
+
+def changed_files(cwd: Path, base: str) -> List[str]:
+    out = git(cwd, "diff", "--name-only", f"{base}...HEAD")
+    return [line.strip() for line in out.splitlines() if line.strip()]
+
+
+def parse_added(diff_text: str) -> List[Tuple[str, int, str]]:
+    """(path, line number, text) for every added line of a `git diff -U0`."""
+    out: List[Tuple[str, int, str]] = []
+    path: Optional[str] = None
+    lineno = 0
+    for line in diff_text.splitlines():
+        if line.startswith("+++ "):
+            path = line[6:] if line.startswith("+++ b/") else None
+        elif line.startswith("@@"):
+            m = re.search(r"\+(\d+)", line)
+            lineno = int(m.group(1)) if m else 0
+        elif line.startswith("+") and path:
+            out.append((path, lineno, line[1:]))
+            lineno += 1
+    return out
+
+
+def added_lines(cwd: Path, base: str) -> List[Tuple[str, int, str]]:
+    return parse_added(git(cwd, "diff", "-U0", "--no-color", f"{base}...HEAD"))
+
+
+def find_url_literal_in(added: Sequence[Tuple[str, int, str]]) -> List[Tuple[str, int, str]]:
+    return [(p, n, t.strip()) for p, n, t in added
+            if p.startswith("tests/") and p.endswith(".py") and URL_LITERAL_IN.search(t)]
+
+
+def test_scope(touched: Sequence[str], all_tests: Sequence[str]) -> List[str]:
+    """Touched test files plus the one that runs right after each (sorted order)."""
+    ordered = sorted(all_tests)
+    wanted = set()
+    for name in touched:
+        if name in ordered:
+            wanted.add(name)
+            i = ordered.index(name)
+            if i + 1 < len(ordered):
+                wanted.add(ordered[i + 1])
+    return [t for t in ordered if t in wanted]
+
+
+def changed_symbols(added: Sequence[Tuple[str, int, str]]) -> Dict[str, List[str]]:
+    """{symbol or NOUGEN_ name: [defining files]} from added source lines."""
+    found: Dict[str, List[str]] = {}
+    for path, _n, text in added:
+        if not (path.endswith(".py") and not path.startswith("tests/")):
+            continue
+        names = []
+        m = _DEF.match(text)
+        if m and not m.group(1).startswith("__"):
+            names.append(m.group(1))
+        names += _ENV_NAME.findall(text)
+        for name in names:
+            files = found.setdefault(name, [])
+            if path not in files:
+                files.append(path)
+    return found
+
+
+def other_references(cwd: Path, name: str, defining: Sequence[str]) -> List[str]:
+    proc = run(["git", "grep", "-l", "-w", "-e", name, "--", "*.py"], cwd)
+    if proc.returncode not in (0, 1):
+        return []
+    skip = set(defining)
+    return [f for f in proc.stdout.splitlines() if f and f not in skip and not f.startswith("tests/")]
+
+
+def unresolved_threads(graphql: Dict[str, Any]) -> List[str]:
+    """'path:line first words' for each unresolved review thread."""
+    try:
+        nodes = graphql["data"]["repository"]["pullRequest"]["reviewThreads"]["nodes"]
+    except (KeyError, TypeError):
+        return []
+    out = []
+    for node in nodes:
+        if node.get("isResolved"):
+            continue
+        comments = (node.get("comments") or {}).get("nodes") or [{}]
+        first = " ".join(str(comments[0].get("body", "")).split())[:80]
+        out.append(f"{node.get('path')}:{node.get('line')} {first}")
+    return out
+
+
+_THREADS_QUERY = (
+    "query($o:String!,$n:String!,$p:Int!){repository(owner:$o,name:$n){pullRequest(number:$p)"
+    "{reviewThreads(first:100){nodes{isResolved path line comments(first:1){nodes{body}}}}}}}"
+)
+
+
+def pr_state(cwd: Path) -> Optional[Dict[str, Any]]:
+    """Open PR for this branch: number, unresolved thread summaries, failing checks."""
+    if not shutil.which("gh"):
+        return None
+    view = run(["gh", "pr", "view", "--json", "number"], cwd, timeout=60)
+    if view.returncode != 0:
+        return None
+    number = json.loads(view.stdout)["number"]
+    repo = run(["gh", "repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner"], cwd, timeout=60)
+    owner, _, name = repo.stdout.strip().partition("/")
+    threads: List[str] = []
+    if owner and name:
+        gql = run(["gh", "api", "graphql", "-f", f"query={_THREADS_QUERY}", "-F", f"o={owner}",
+                   "-F", f"n={name}", "-F", f"p={number}"], cwd, timeout=60)
+        if gql.returncode == 0:
+            threads = unresolved_threads(json.loads(gql.stdout))
+    checks = run(["gh", "pr", "checks", str(number), "--json", "name,bucket"], cwd, timeout=60)
+    failing: List[str] = []
+    pending = 0
+    if checks.stdout.strip():
+        try:
+            for c in json.loads(checks.stdout):
+                if c.get("bucket") == "fail":
+                    failing.append(str(c.get("name")))
+                elif c.get("bucket") == "pending":
+                    pending += 1
+        except ValueError:
+            pass
+    return {"number": number, "threads": threads, "failing": failing, "pending": pending}
+
+
+class Report:
+    def __init__(self) -> None:
+        self.items: List[Dict[str, str]] = []
+
+    def add(self, level: str, check: str, detail: str) -> None:
+        self.items.append({"level": level, "check": check, "detail": detail})
+
+    @property
+    def failed(self) -> bool:
+        return any(i["level"] == "FAIL" for i in self.items)
+
+
+def _test_timeout() -> int:
+    try:
+        return max(30, int(os.environ.get(TEST_TIMEOUT_ENV, "")))
+    except ValueError:
+        return _DEFAULT_TEST_TIMEOUT_S
+
+
+def check_tests(cwd: Path, files: Sequence[str], report: Report, use_pytest: bool) -> None:
+    touched = [f for f in files if re.fullmatch(r"tests/test_[^/]+\.py", f) and (cwd / f).exists()]
+    if not touched:
+        src = [f for f in files if f.endswith(".py") and not f.startswith("tests/")]
+        report.add("INFO", "test-scope", "no test file changed" + (
+            f" although {len(src)} source file(s) did; consider adding one" if src else ""))
+        return
+    all_tests = sorted(p.relative_to(cwd).as_posix() for p in (cwd / "tests").glob("test_*.py"))
+    scope = test_scope(touched, all_tests)
+    if not use_pytest:
+        report.add("INFO", "test-scope", f"would run {len(scope)} file(s): {', '.join(scope)} (--no-pytest)")
+        return
+    env = dict(os.environ)
+    if (cwd / "src").is_dir():
+        env["PYTHONPATH"] = str(cwd / "src") + os.pathsep + env.get("PYTHONPATH", "")
+    cmd = [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", *scope]
+    try:
+        proc = subprocess.run(cmd, cwd=str(cwd), env=env, capture_output=True, text=True,
+                              encoding="utf-8", errors="replace", timeout=_test_timeout(), check=False)
+    except subprocess.TimeoutExpired:
+        report.add("FAIL", "test-scope", f"timed out after {_test_timeout()} s running {', '.join(scope)}")
+        return
+    tail = (proc.stdout.strip().splitlines() or ["(no output)"])[-1]
+    if proc.returncode == 0:
+        report.add("PASS", "test-scope", f"{', '.join(scope)}: {tail}")
+    else:
+        failed = [ln for ln in proc.stdout.splitlines() if ln.startswith("FAILED ")][:5]
+        report.add("FAIL", "test-scope", f"{tail} | " + " | ".join(failed or ["see pytest output"]))
+
+
+def check_urls(added: Sequence[Tuple[str, int, str]], report: Report) -> None:
+    hits = find_url_literal_in(added)
+    if not hits:
+        report.add("PASS", "url-literal", "no URL literal on the left of `in` in changed tests")
+        return
+    for path, n, text in hits:
+        report.add("FAIL", "url-literal",
+                   f"{path}:{n}: {text[:90]} (CodeQL: incomplete URL substring sanitization; "
+                   "compare the whole value instead, e.g. == a constant)")
+
+
+def check_callers(cwd: Path, added: Sequence[Tuple[str, int, str]], report: Report) -> None:
+    symbols = changed_symbols(added)
+    if not symbols:
+        report.add("INFO", "callers", "no changed function, class or NOUGEN_ name in source files")
+        return
+    shown = 0
+    for name, defining in sorted(symbols.items()):
+        refs = other_references(cwd, name, defining)
+        if not refs:
+            continue
+        shown += 1
+        if shown > _MAX_NAMES:
+            report.add("INFO", "callers", "... more names omitted")
+            break
+        extra = "" if len(refs) <= _MAX_FILES_PER_NAME else f" (+{len(refs) - _MAX_FILES_PER_NAME} more)"
+        report.add("INFO", "callers", f"{name}: also used in {', '.join(refs[:_MAX_FILES_PER_NAME])}{extra}; "
+                                      "is the change applied there too?")
+    if not shown:
+        report.add("INFO", "callers", "changed names are not referenced from other source files")
+
+
+def check_pr(cwd: Path, report: Report) -> None:
+    try:
+        state = pr_state(cwd)
+    except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
+        report.add("INFO", "pr", f"could not read the PR ({type(exc).__name__}); skipped")
+        return
+    if state is None:
+        report.add("INFO", "pr", "no PR for this branch yet (or gh unavailable); re-run after the first push")
+        return
+    if state["threads"]:
+        for t in state["threads"]:
+            report.add("FAIL", "pr-threads", f"PR #{state['number']} unresolved review thread: {t}")
+    else:
+        report.add("PASS", "pr-threads", f"PR #{state['number']}: no unresolved review threads")
+    for name in state["failing"]:
+        report.add("FAIL", "pr-checks", f"PR #{state['number']} check failing: {name}")
+    if not state["failing"]:
+        pend = f", {state['pending']} pending" if state["pending"] else ""
+        report.add("PASS", "pr-checks", f"PR #{state['number']}: no failing checks{pend}")
+
+
+def main(argv: Optional[Sequence[str]] = None, cwd: Optional[Path] = None) -> int:
+    ap = argparse.ArgumentParser(description="Pre-push self-gate for a PR branch.")
+    ap.add_argument("--base", default=os.environ.get(BASE_ENV, DEFAULT_BASE),
+                    help=f"base ref to diff against (default ${BASE_ENV} or {DEFAULT_BASE})")
+    ap.add_argument("--no-pytest", action="store_true", help="list the test scope but do not run it")
+    ap.add_argument("--no-gh", action="store_true", help="skip the PR thread and check lookup")
+    ap.add_argument("--json", action="store_true", help="print the report as JSON")
+    args = ap.parse_args(argv)
+    root = Path(cwd) if cwd else Path.cwd()
+    report = Report()
+    try:
+        files = changed_files(root, args.base)
+        added = added_lines(root, args.base)
+    except GateError as exc:
+        print(f"pre_push_gate: {exc}", file=sys.stderr)
+        return 2
+    if not files:
+        print(f"pre_push_gate: no changes against {args.base}; nothing to check")
+        return 0
+    check_urls(added, report)
+    check_callers(root, added, report)
+    check_tests(root, files, report, use_pytest=not args.no_pytest)
+    if not args.no_gh:
+        check_pr(root, report)
+    if args.json:
+        print(json.dumps({"base": args.base, "failed": report.failed, "items": report.items}, indent=2))
+    else:
+        for item in report.items:
+            print(f"[{item['level']}] {item['check']}: {item['detail']}")
+        print("RESULT: " + ("FAIL, fix before pushing" if report.failed else "ok to push"))
+    return 1 if report.failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
