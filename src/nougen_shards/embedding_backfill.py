@@ -42,7 +42,9 @@ def _normalize_host(h: str) -> str:
     h = h.replace("0.0.0.0", "127.0.0.1")  # bind-all is not a connectable target
     if not urlparse(h).port:
         h = h.rstrip("/") + ":" + _discover_port(h.rstrip("/"))
-    return h.rstrip("/")
+    # An explicit port is a claim, not proof: verify it, else fall back to discovery.
+    from .ollama_host import live_url
+    return live_url(h.rstrip("/"), timeout=1.5)
 
 
 def _discover_port(base: str) -> str:

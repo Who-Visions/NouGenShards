@@ -177,6 +177,37 @@ def probe_url(url: str, *, timeout: float | None = None) -> bool:
         return False
 
 
+def _published_url() -> str | None:
+    """URL a launcher published to the file named by ``NOUGEN_OLLAMA_URL_FILE``, if any."""
+    path = os.environ.get("NOUGEN_OLLAMA_URL_FILE", "").strip()
+    if not path:
+        return None
+    try:
+        with open(path, encoding="utf-8") as fh:
+            raw = fh.read().strip()
+    except OSError:
+        return None
+    return sanitize_ollama_url(raw) if raw else None
+
+
+def live_url(url: str, *, timeout: float | None = None) -> str:
+    """``url`` if a daemon answers there, else the discovered live URL, else ``url``.
+
+    An explicit port in ``OLLAMA_HOST`` is a claim, not proof: the Windows
+    excluded-port ranges move on reboot and the daemon moves with them. Callers
+    that trust the port keep dialing a dead socket, so verify first and fall back
+    to discovery. When nothing answers, return ``url`` unchanged so the caller
+    still produces its own honest connection error.
+    """
+    if probe_url(url, timeout=timeout):
+        return url
+    found = discover_ollama_url(timeout=timeout)
+    if found:
+        logger.warning("ollama did not answer at %s; using live daemon at %s", url, found)
+        return found
+    return url
+
+
 def discover_ollama_url(*, timeout: float | None = None) -> str | None:
     """Return the first ollama base URL that actually answers, else ``None``.
 
@@ -186,7 +217,9 @@ def discover_ollama_url(*, timeout: float | None = None) -> str | None:
     """
     seen: list[str] = []
     resolved = resolve_ollama_url(log=False)
-    for url in [resolved] + [f"http://{DEFAULT_CLIENT_HOST}:{p}" for p in candidate_ports()]:
+    published = _published_url()
+    for url in [resolved] + ([published] if published else []) + [
+            f"http://{DEFAULT_CLIENT_HOST}:{p}" for p in candidate_ports()]:
         if url in seen:
             continue
         seen.append(url)
