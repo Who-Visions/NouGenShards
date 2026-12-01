@@ -136,3 +136,16 @@ def test_token_count_options_are_not_credentials(cfg, key):
 def test_whole_word_token_keys_are_still_refused(cfg, key):
     with pytest.raises(uc.ConfigError):
         uc.validate_key(key)
+
+@pytest.mark.parametrize("key", ["access_key", "signing_key", "encryption.key", "auth.key", "bearer_value", "db-passphrase", "secretKey"])
+def test_other_credential_shapes_are_refused_too(cfg, key):
+    """A false negative stores a secret in a plaintext file; these slipped past the first guard."""
+    with pytest.raises(uc.ConfigError, match="keymaker"):
+        uc.set_value(key, "x")
+    assert not cfg.exists()
+
+
+@pytest.mark.parametrize("key", ["sort_key", "keyboard_layout", "monkey", "context_window_tokens", "num_tokens"])
+def test_widening_the_guard_does_not_refuse_ordinary_names(cfg, key):
+    uc.set_value(key, 1)
+    assert uc.get(key) == 1
