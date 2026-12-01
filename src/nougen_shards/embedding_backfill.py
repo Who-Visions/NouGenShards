@@ -63,7 +63,13 @@ def _discover_port(base: str) -> str:
 @functools.lru_cache(maxsize=1)
 def ollama_host() -> str:
     """Resolved once per process, on first use, so importing this module never probes the network."""
-    return _normalize_host(os.environ.get("OLLAMA_HOST"))
+    # Explicit client overrides (NOUGEN_OLLAMA_URL/HOST) beat OLLAMA_HOST, which is the
+    # daemon's bind address: a node launched with OLLAMA_HOST=0.0.0.0 and the live URL
+    # in NOUGEN_OLLAMA_URL must dial the latter (blade 2026-11-30: every shard was
+    # written without an embedding because only OLLAMA_HOST was read).
+    return _normalize_host(os.environ.get("NOUGEN_OLLAMA_URL")
+                           or os.environ.get("NOUGEN_OLLAMA_HOST")
+                           or os.environ.get("OLLAMA_HOST"))
 
 
 def _keep_alive():

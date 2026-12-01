@@ -86,3 +86,26 @@ def test_darwin_gate_residents_reach_moved_daemon(monkeypatch, live_port):
     port, dead = live_port
     monkeypatch.setattr(darwin_gate, "OLLAMA_HOST", f"http://127.0.0.1:{dead}")
     assert darwin_gate._ollama_residents() == [{"name": "live-model"}]
+
+
+def test_embedding_backfill_prefers_nougen_ollama_url(monkeypatch, live_port):
+    port, _dead = live_port
+    monkeypatch.setenv("OLLAMA_HOST", "0.0.0.0")
+    monkeypatch.setenv("NOUGEN_OLLAMA_URL", f"http://127.0.0.1:{port}")
+    embedding_backfill.ollama_host.cache_clear()
+    try:
+        assert embedding_backfill.ollama_host() == f"http://127.0.0.1:{port}"
+    finally:
+        embedding_backfill.ollama_host.cache_clear()
+
+
+def test_none_provider_expires_and_recovers(monkeypatch, live_port):
+    from nougen_shards import embed_providers
+    monkeypatch.setattr(embed_providers, "_RESOLVED", None)
+    monkeypatch.setattr(embed_providers, "_ollama_reachable", lambda *a, **k: False)
+    monkeypatch.setattr(embed_providers, "onnx_deps_present", lambda: False)
+    monkeypatch.delenv("NOUGEN_EMBED_PROVIDER", raising=False)
+    monkeypatch.setenv("NOUGEN_EMBED_NONE_TTL_S", "0")
+    assert embed_providers.resolve()[0] == "none"
+    monkeypatch.setattr(embed_providers, "_ollama_reachable", lambda *a, **k: True)
+    assert embed_providers.resolve()[0] == "ollama"  # recovered without a restart
