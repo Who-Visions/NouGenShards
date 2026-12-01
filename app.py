@@ -3563,17 +3563,38 @@ def _relay_handoffs_dir() -> "Path":
 def _relay_registry_root() -> "Optional[Path]":
     """The owner's NouGenRelay git clone, so legs land where the fleet reads them.
 
-    ``NOUGEN_RELAY_REGISTRY`` names it explicitly; otherwise ``~/NouGen/nougenrelay``
-    is used when it is a git checkout. None means no registry clone on this box, and
-    legs fall back to the unpublished ``active_home()/relay`` board.
+    ``NOUGEN_RELAY_REGISTRY`` names it explicitly. Otherwise the canonical discovery in
+    ``relay_registry.find_relay_registry`` decides (``NOUGEN_RELAY_DIR`` / ``FLEET_RELAY_DIR``,
+    then the standard clone locations), so this tool and the relay CLI agree on one board.
+    Only a git checkout qualifies, because legs are committed and pushed. None means no
+    registry clone on this box, and legs fall back to the unpublished ``active_home()/relay`` board.
     """
     from pathlib import Path
     explicit = os.environ.get("NOUGEN_RELAY_REGISTRY", "").strip()
-    candidates = [Path(explicit).expanduser()] if explicit else [Path.home() / "NouGen" / "nougenrelay"]
-    for root in candidates:
-        if (root / ".git").exists():
-            return root
-    return None
+    if explicit:
+        root = Path(explicit).expanduser()
+        return root if (root / ".git").exists() else None
+    try:
+        from nougen_shards.relay_registry import find_relay_registry
+        root = find_relay_registry()
+    except Exception:
+        root = None
+    if root is None:
+        legacy = Path.home() / "NouGen" / "nougenrelay"
+        root = legacy if legacy.is_dir() else None
+    return root if root is not None and (root / ".git").exists() else None
+
+
+def _relay_board() -> "tuple[Path, Optional[Path]]":
+    """(handoffs dir, registry clone or None) for the active identity.
+
+    The owner with a registry clone reads and publishes legs on that clone's ``.handoffs``;
+    a tenant, or a box with no clone, uses its own ``active_home()/relay`` board. Creation
+    and listing both go through here so a published leg is visible to the lane that wrote it.
+    """
+    registry = None if core.is_tenant_context() else _relay_registry_root()
+    board = registry / ".handoffs" if registry is not None else _relay_handoffs_dir()
+    return board, registry
 
 
 def _relay_identity(agent: str = "") -> "tuple[str, str]":
@@ -3629,7 +3650,7 @@ def _relay_publish(root: "Path", files: "list", message: str, attempts: int = 3)
 def relay_open_legs(limit: int = 15) -> list:
     """List open cross-node handoff legs from the NouGenRelay board."""
     from pathlib import Path
-    handoffs_dir = _relay_handoffs_dir()
+    handoffs_dir, _registry = _relay_board()
     if not handoffs_dir.exists():
         return []
     legs = []
@@ -3701,8 +3722,8 @@ def relay_create_leg(
     machine, agent = _relay_identity(agent)
     leg_id = f"{stamp}__{machine}__{agent}"
     # Owner legs go into the registry clone the fleet pulls; tenants keep their own vault board.
-    registry = None if core.is_tenant_context() else _relay_registry_root()
-    handoffs_dir = registry / ".handoffs" if (registry is not None and publish) else _relay_handoffs_dir()
+    board, registry = _relay_board()
+    handoffs_dir = board if publish else _relay_handoffs_dir()
     handoffs_dir.mkdir(parents=True, exist_ok=True)
     md_content = f"""# 🤝 Git Handoff — {machine} / {agent}
 
@@ -3742,8 +3763,10 @@ Verified and acknowledged by target nodes.
 
     if not publish:
         result["published"] = False
+    elif registry is None and core.is_tenant_context():
+        result["published"] = False  # a tenant's board is its own vault by design, not a misconfiguration
     elif registry is None:
-        result.update(published=False, error="no NouGenRelay git clone (set NOUGEN_RELAY_REGISTRY); leg is local only")
+        result.update(published=False, error="no NouGenRelay git clone (set NOUGEN_RELAY_REGISTRY or NOUGEN_RELAY_DIR); leg is local only")
     else:
         result.update(_relay_publish(registry, [leg_file, meta_file], f"handoff({machine}): {goal}"[:200]))
     return result

@@ -92,3 +92,32 @@ def test_claim_and_ack_default_to_this_lane(tmp_path, monkeypatch):
     leg = "20261119T000000Z__other__agent"
     assert node.relay_claim_leg.fn(leg)["claim"]["claimed_by"] == "testbox/claude-cli"
     assert node.relay_ack_leg.fn(leg, "artifact", "pass")["proof"]["closed_by"] == "testbox"
+
+
+def test_open_legs_lists_the_board_the_leg_was_published_to(registry):
+    """Creation writes to the registry clone, so listing must read that same board."""
+    out = node.relay_create_leg.fn("listed goal", agent="claude-cli")
+    assert out["published"] is True, out
+    assert out["leg_id"] in {leg["leg_id"] for leg in node.relay_open_legs.fn()}
+
+
+def test_registry_found_through_the_canonical_env_vars(registry, monkeypatch):
+    """A box configured with NOUGEN_RELAY_DIR (not NOUGEN_RELAY_REGISTRY) still publishes."""
+    clone, origin = registry
+    (clone / "src" / "nougen_relay").mkdir(parents=True)  # find_relay_registry requires the package dir
+    monkeypatch.delenv("NOUGEN_RELAY_REGISTRY")
+    monkeypatch.setenv("NOUGEN_RELAY_DIR", str(clone))
+    out = node.relay_create_leg.fn("canonical discovery", agent="claude-cli")
+    assert out["published"] is True, out
+    assert Path(out["file"]).parent == clone / ".handoffs"
+
+
+def test_tenant_default_publish_is_local_without_a_misconfiguration_error(registry, monkeypatch, tmp_path):
+    """A tenant keeps its own board by design; it must not be told to set a registry."""
+    monkeypatch.setattr(node.core, "is_tenant_context", lambda: True)
+    monkeypatch.setattr(node, "_relay_handoffs_dir", lambda: tmp_path / "tenant" / ".handoffs")
+    out = node.relay_create_leg.fn("tenant goal", agent="claude-cli")
+    assert out["published"] is False
+    assert "error" not in out, out
+    assert Path(out["file"]).parent == tmp_path / "tenant" / ".handoffs"
+    assert registry[0] not in Path(out["file"]).parents
