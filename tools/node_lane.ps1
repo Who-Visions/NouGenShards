@@ -245,7 +245,7 @@ switch ($Action) {
         # shard is written without an embedding. Env wins; the file is the discovered value.
         $ollamaUrlFile = if ($env:NOUGEN_OLLAMA_URL_FILE) { $env:NOUGEN_OLLAMA_URL_FILE } else { Join-Path $env:USERPROFILE '.nougen\state\ollama_url' }
         $env:NOUGEN_OLLAMA_URL_FILE = $ollamaUrlFile
-        if (-not $env:NOUGEN_OLLAMA_URL -and (Test-Path $ollamaUrlFile)) {
+        if (-not $env:NOUGEN_OLLAMA_URL -and -not $env:NOUGEN_OLLAMA_HOST -and (Test-Path $ollamaUrlFile)) {
             $u = (Get-Content -Path $ollamaUrlFile -Raw).Trim()
             if ($u) { $env:NOUGEN_OLLAMA_URL = $u; "ollama url from $ollamaUrlFile -> $u" }
         }
