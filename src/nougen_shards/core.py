@@ -5407,11 +5407,42 @@ def process_rss_bytes() -> Optional[int]:
         return None
 
 
+def process_private_bytes() -> Optional[int]:
+    """Anonymous (non file-backed) memory this process holds, or None. Never raises.
+
+    ``rss_bytes`` counts memory-mapped SQLite file pages, which are reclaimable
+    and grow toward the on-disk size as the vault is read (measured on blade
+    2026-12-01: rss swung 2.8 to 4.0 GB inside four minutes while private bytes
+    moved 25 MB). A watchdog that restarts on rss restarts a healthy node.
+
+    Windows: private bytes (psutil ``private``). Linux: ``RssAnon`` from
+    /proc/self/status; USS is not used there because it counts a file mapped by
+    one process as private. Elsewhere (macOS) there is no counter that leaves out
+    mapped files, so this returns None rather than a misleading number.
+    """
+    try:
+        import psutil
+        private = getattr(psutil.Process().memory_info(), "private", None)  # Windows
+        if private is not None:
+            return int(private)
+    except Exception:
+        pass
+    try:
+        with open("/proc/self/status", encoding="ascii", errors="replace") as fh:
+            for line in fh:
+                if line.startswith("RssAnon:"):
+                    return int(line.split()[1]) * 1024
+    except Exception:
+        pass
+    return None
+
+
 def recall_memory_stats() -> dict:
     """What recall holds in memory, for the health payload and a watchdog. Never raises."""
     stats = {
         "guard": recall_memory_guard_enabled(),
         "rss_bytes": process_rss_bytes(),
+        "private_bytes": process_private_bytes(),
         "ro_pool_connections": len(_RO_CONN_POOL),
         "ro_cache_kb": ro_cache_kb(),
         "vector_matrix_bytes": 0,
