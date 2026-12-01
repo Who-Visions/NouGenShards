@@ -97,3 +97,9 @@ def test_a_flag_name_on_an_unrelated_command_does_not_count():
 def test_skill_reload_is_measured_by_behaviour_not_declared():
     row = {r["id"]: r for r in _real_rows()}["E2"]
     assert row["status"] == "PASS" and "invalidate_cache" in row["detail"]
+
+
+def test_config_row_is_measured_by_a_real_round_trip_not_by_subcommand_names():
+    """`nougen config set` used to print success and save nothing; names alone must not score PASS."""
+    row = {r["id"]: r for r in _real_rows()}["C1"]
+    assert row["status"] == "PASS" and "persists to disk" in row["detail"]

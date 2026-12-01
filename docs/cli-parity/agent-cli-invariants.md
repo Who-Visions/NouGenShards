@@ -4,7 +4,7 @@
 
 Source studied: Antigravity CLI command reference (public docs). We take the ideas (the behavioural contract), not the expression: every statement is written in our own words.
 
-**Coverage: 42%** over 26 in-scope invariants (PASS 8, PARTIAL 6, GAP 12); 4 out of scope by design, 1 manual.
+**Coverage: 44%** over 26 in-scope invariants (PASS 9, PARTIAL 5, GAP 12); 4 out of scope by design, 1 manual.
 Coverage counts PASS as 1 and PARTIAL as 0.5. Run `python tools/cli_parity.py` to re-measure against the live CLI.
 
 
@@ -40,7 +40,7 @@ Coverage counts PASS as 1 and PARTIAL as 0.5. Run `python tools/cli_parity.py` t
 
 | id | invariant | native | status | measured |
 | --- | --- | --- | --- | --- |
-| C1 | One JSON settings file holds every option; an absent key means its documented default; flags override it for one session. | nougen config set | PARTIAL | config offers ['set']; missing ['get', 'list', 'unset'] |
+| C1 | One JSON settings file holds every option; an absent key means its documented default; flags override it for one session. | nougen config set | PASS | config set/get/list/unset; a value persists to disk and an unset key falls back to absent |
 | C2 | The settings file has a published JSON schema so editors can validate and autocomplete it. | none | GAP | no schema file shipped for the nougen config file |
 | C3 | An interactive settings editor and a keybinding editor are reachable from the prompt. | TUI only | N/A | no TUI by design |
 
