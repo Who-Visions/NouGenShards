@@ -5,6 +5,7 @@
 #include "ngs_internal.h"
 
 #if !defined(_WIN32)
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
@@ -25,8 +26,8 @@ static int px_err(void) {
   }
 }
 
-static int px_open(const char *path, int create, ngs__file **out) {
-  int fl = O_RDWR | O_CLOEXEC | (create ? O_CREAT : 0);
+static int px_open(const char *path, int mode, ngs__file **out) {
+  int fl = (mode == 2 ? O_RDONLY : O_RDWR) | O_CLOEXEC | (mode == 1 ? O_CREAT : 0);
   int fd;
   ngs__file *f;
   *out = NULL;
@@ -133,9 +134,21 @@ static int px_random(void *buf, size_t n) {
   return NGS_OK;
 }
 
+static int px_list(const char *dir, int (*cb)(const char *name, void *ctx), void *ctx) {
+  DIR *d = opendir(dir);
+  struct dirent *e;
+  int rc = NGS_OK;
+  if (!d) return errno == ENOENT ? NGS_NOTFOUND : NGS_IOERR;
+  while ((e = readdir(d)) != NULL) {
+    if ((rc = cb(e->d_name, ctx)) != 0) break;
+  }
+  closedir(d);
+  return rc;
+}
+
 static const ngs__vfs px_vfs = {
   px_open, px_close, px_pread, px_pwrite, px_sync, px_truncate, px_size,
-  px_mkdir, px_sync_dir, px_exists, px_lock, px_random
+  px_mkdir, px_sync_dir, px_exists, px_lock, px_random, px_list
 };
 const ngs__vfs *ngs__vfs_posix(void) { return &px_vfs; }
 

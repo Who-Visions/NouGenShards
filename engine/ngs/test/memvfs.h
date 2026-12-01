@@ -70,12 +70,14 @@ static void mv_reserve(mv_node *n, size_t need) {
   }
 }
 
+static long mv_open_modes[3];      /* opens seen per mode: 0 read-write, 1 create, 2 read-only */
 static int mv_open_u(const char *path, int create, ngs__file **out) {
   mv_node *n = mv_find(path);
   *out = NULL;
+  if (create >= 0 && create <= 2) mv_open_modes[create]++;
   if (!n) {
     int rc;
-    if (!create) return NGS_NOTFOUND;
+    if (create != 1) return NGS_NOTFOUND;   /* mode 0 and 2 open existing files only */
     if ((rc = mv_tick())) return rc;
     n = mv_new(path, 0);
     if (!n) return NGS_IOERR;
@@ -202,8 +204,24 @@ static int mv_exists(const char *p, int *out) { int r; pthread_mutex_lock(&mv_mu
 static int mv_lock(ngs__file *f) { int r; pthread_mutex_lock(&mv_mu); r = mv_lock_u(f); pthread_mutex_unlock(&mv_mu); return r; }
 static int mv_random(void *buf, size_t n) { int r; pthread_mutex_lock(&mv_mu); r = mv_random_u(buf, n); pthread_mutex_unlock(&mv_mu); return r; }
 
+/* directory listing: direct children of dir that exist now (the callback must
+** not call back into the VFS, which would deadlock on mv_mu) */
+static int mv_list(const char *dir, int (*cb)(const char *name, void *ctx), void *ctx) {
+  size_t dl = strlen(dir);
+  int i, rc = NGS_OK;
+  pthread_mutex_lock(&mv_mu);
+  for (i = 0; i < MV_MAX_FILES && rc == NGS_OK; i++) {
+    const mv_node *x = &mv_nodes[i];
+    if (!x->used || x->is_dir || strncmp(x->path, dir, dl) != 0 || x->path[dl] != '/') continue;
+    if (strchr(x->path + dl + 1, '/')) continue;
+    rc = cb(x->path + dl + 1, ctx);
+  }
+  pthread_mutex_unlock(&mv_mu);
+  return rc;
+}
+
 static const ngs__vfs mv_vfs = { mv_open, mv_close, mv_pread, mv_pwrite, mv_sync, mv_truncate, mv_size,
-                                 mv_mkdir, mv_sync_dir, mv_exists, mv_lock, mv_random };
+                                 mv_mkdir, mv_sync_dir, mv_exists, mv_lock, mv_random, mv_list };
 
 /* Power loss: rebuild every file from its durable image plus a random subset
 ** of its queued ops (possibly torn at a 512-byte boundary). */

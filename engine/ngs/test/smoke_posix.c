@@ -6,6 +6,8 @@
 #include "ngs.h"
 #include <stdio.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 static int fails;
 #define CHECK(c) do { if (!(c)) { fails++; fprintf(stderr, "FAIL line %d: %s\n", __LINE__, #c); } } while (0)
@@ -77,6 +79,37 @@ int main(int argc, char **argv) {
   CHECK(ngs_get(db, &ids[38], &f) == NGS_OK);
   ngs_free(f);
   ngs_close(db);
-  printf("posix smoke: %s\n", fails ? "FAILED" : "ok (40 facts, reopen, lock, torn tail)");
+  /* read-only open on files the caller cannot write: 0444 files, 0555
+  ** directories (a read-only mount behaves the same). Skipped as root, which
+  ** can write regardless of mode. */
+  if (geteuid() != 0) {
+    ngs_open_opts ro = NGS_OPEN_OPTS_INIT;
+    char p[512];
+    int nseg;
+    for (nseg = 1;; nseg++) {
+      snprintf(p, sizeof p, "%s/log/%06d.seg", argv[1], nseg);
+      if (chmod(p, 0444) != 0) break;
+    }
+    snprintf(p, sizeof p, "%s/KEY", argv[1]); chmod(p, 0444);
+    snprintf(p, sizeof p, "%s/LOCK", argv[1]); chmod(p, 0444);
+    snprintf(p, sizeof p, "%s/log", argv[1]); chmod(p, 0555);
+    chmod(argv[1], 0555);
+    ro.flags = NGS_OPEN_READONLY;
+    db = NULL;
+    CHECK(ngs_open(argv[1], &ro, &db) == NGS_OK);
+    if (db) {
+      CHECK(ngs_verify(db, NULL, 0) == NGS_OK);
+      CHECK(ngs_stats(db, &st) == NGS_OK && st.facts == 39);
+      CHECK(ngs_get(db, &ids[38], &f) == NGS_OK);
+      ngs_free(f);
+    }
+    ngs_close(db);
+    chmod(argv[1], 0700);
+    snprintf(p, sizeof p, "%s/log", argv[1]); chmod(p, 0700);
+    for (i = 1; i < nseg; i++) { snprintf(p, sizeof p, "%s/log/%06d.seg", argv[1], i); chmod(p, 0600); }
+    snprintf(p, sizeof p, "%s/KEY", argv[1]); chmod(p, 0600);
+    snprintf(p, sizeof p, "%s/LOCK", argv[1]); chmod(p, 0600);
+  }
+  printf("posix smoke: %s\n", fails ? "FAILED" : "ok (40 facts, reopen, lock, torn tail, read-only 0444)");
   return fails ? 1 : 0;
 }

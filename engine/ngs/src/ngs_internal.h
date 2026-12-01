@@ -27,7 +27,10 @@
 ** whole table, which is how the crash harness injects at every function. */
 typedef struct ngs__file ngs__file;
 typedef struct ngs__vfs {
-  int  (*open)(const char *path, int create, ngs__file **out);
+  /* mode: 0 open an existing file read-write, 1 create it if absent (read-write),
+  ** 2 open an existing file read-only (O_RDONLY: works on 0444 files and
+  ** read-only filesystems) */
+  int  (*open)(const char *path, int mode, ngs__file **out);
   int  (*close)(ngs__file *f);
   int  (*pread)(ngs__file *f, void *buf, size_t n, uint64_t off, size_t *got);
   int  (*pwrite)(ngs__file *f, const void *buf, size_t n, uint64_t off);
@@ -39,6 +42,10 @@ typedef struct ngs__vfs {
   int  (*exists)(const char *path, int *out);
   int  (*lock)(ngs__file *f);                /* NGS_BUSY if held elsewhere */
   int  (*random)(void *buf, size_t n);
+  /* optional (may be NULL): call cb(name, ctx) for each entry of dir; stop and
+  ** return cb's nonzero result if it returns one. Lets open see every segment
+  ** file instead of probing for the next name. */
+  int  (*list)(const char *dir, int (*cb)(const char *name, void *ctx), void *ctx);
 } ngs__vfs;
 
 const ngs__vfs *ngs__vfs_posix(void);

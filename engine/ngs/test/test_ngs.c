@@ -3,9 +3,11 @@
 ** live corruption, threads, and the crash / power-loss suite over memvfs.
 ** Build: cc -std=c11 -Iinclude test/test_ngs.c src/<each>.c -lpthread
 */
+#define _POSIX_C_SOURCE 200809L          /* nanosleep under -std=c11 */
 #include "memvfs.h"
 #include <pthread.h>
 #include <math.h>
+#include <time.h>
 
 static int checks, failures;
 static int quick;   /* NGS_TEST_QUICK=1: fewer trials (sanitizer runs), same paths */
@@ -294,6 +296,129 @@ static void test_live_corruption(void) {
   }
 }
 
+/* Regression: segment discovery must see every segment file, not probe one
+** name ahead. Two consecutive missing segments used to end discovery early:
+** a read-write reopen returned OK with an empty history, verify passed, and a
+** later rotation overwrote the surviving segments. */
+static void write_n_segments(int *n_files) {
+  ngs *db;
+  char body[2000];
+  int i, k = 0;
+  char p[64];
+  mv_reset();
+  db = open_db("/db", NGS_OPEN_READWRITE | NGS_OPEN_CREATE);
+  if (!db) { CHECK(0); *n_files = 0; return; }
+  memset(body, 'b', sizeof body - 1); body[sizeof body - 1] = 0;
+  for (i = 0; i < 18; i++) { ngs_fact_in x = fact("heron", "seg", body); CHECK(ngs_remember(db, &x, 0, NULL) == NGS_OK); }
+  ngs_close(db);
+  for (i = 1; i <= 9; i++) { snprintf(p, sizeof p, "/db/log/%06d.seg", i); if (mv_find(p)) k = i; }
+  *n_files = k;
+}
+static void drop_seg(int no) {
+  char p[64];
+  mv_node *n;
+  snprintf(p, sizeof p, "/db/log/%06d.seg", no);
+  n = mv_find(p);
+  if (n) n->used = 0;
+}
+static void test_missing_segments(void) {
+  int n_files = 0, flags[2] = { NGS_OPEN_READWRITE, NGS_OPEN_READONLY }, k;
+  /* exact repro: 000001 and 000002 gone, 000003.. survive */
+  write_n_segments(&n_files);
+  CHECK(n_files >= 4);
+  drop_seg(1); drop_seg(2);
+  for (k = 0; k < 2; k++) {
+    ngs_open_opts o = NGS_OPEN_OPTS_INIT;
+    ngs *db = NULL;
+    o.flags = flags[k];
+    CHECK(ngs_open("/db", &o, &db) == NGS_CORRUPT);
+    ngs_close(db);
+  }
+  /* a hole in the middle: two consecutive segments gone between survivors */
+  write_n_segments(&n_files);
+  CHECK(n_files >= 5);
+  drop_seg(2); drop_seg(3);
+  for (k = 0; k < 2; k++) {
+    ngs_open_opts o = NGS_OPEN_OPTS_INIT;
+    ngs *db = NULL;
+    o.flags = flags[k];
+    CHECK(ngs_open("/db", &o, &db) == NGS_CORRUPT);
+    ngs_close(db);
+  }
+  /* control: an intact multi-segment log still opens, both ways */
+  write_n_segments(&n_files);
+  CHECK(n_files >= 4);
+  for (k = 0; k < 2; k++) {
+    ngs *db = open_db("/db", flags[k]);
+    CHECK(db != NULL);
+    if (db) { CHECK(ngs_verify(db, NULL, 0) == NGS_OK); ngs_close(db); }
+  }
+}
+
+/* Regression: a read-only open must ask the platform layer for read-only
+** handles (O_RDONLY), or it fails on a 0444 file or a read-only filesystem. */
+static void test_readonly_open_mode(void) {
+  ngs *db;
+  int n_files = 0;
+  write_n_segments(&n_files);
+  mv_open_modes[0] = mv_open_modes[1] = mv_open_modes[2] = 0;
+  db = open_db("/db", NGS_OPEN_READONLY);
+  CHECK(db != NULL);
+  if (db) { CHECK(ngs_verify(db, NULL, 0) == NGS_OK); ngs_close(db); }
+  CHECK(mv_open_modes[2] >= 2);                 /* KEY + at least one segment */
+  CHECK(mv_open_modes[0] == 0 && mv_open_modes[1] == 0);
+  /* and a writer still asks for read-write handles */
+  mv_open_modes[0] = mv_open_modes[1] = mv_open_modes[2] = 0;
+  db = open_db("/db", NGS_OPEN_READWRITE);
+  CHECK(db != NULL);
+  if (db) ngs_close(db);
+  CHECK(mv_open_modes[2] == 0 && mv_open_modes[0] >= 1);
+}
+
+/* Regression: ngs_verify racing a writer must not fail a healthy database.
+** ngs_remember_many reserves its bytes before it signs (lock released) and
+** writes them afterwards; verify reads the written prefix, not the reserved
+** size, so it never reads past end of file. */
+typedef struct { ngs *db; int t; int ok; } vw_arg;
+static int vw_running;
+static void *vw_writer(void *p) {
+  vw_arg *a = (vw_arg *)p;
+  int b, i;
+  char ns[16], body[300];
+  snprintf(ns, sizeof ns, "vw%d", a->t);
+  memset(body, 'v', sizeof body - 1); body[sizeof body - 1] = 0;
+  for (b = 0; b < 6; b++) {
+    ngs_fact_in in[5];
+    for (i = 0; i < 5; i++) in[i] = fact(ns, "vw", body);
+    if (ngs_remember_many(a->db, in, 5, NGS_WRITE_NO_SYNC, NULL) == NGS_OK) a->ok++;
+  }
+  __atomic_fetch_sub(&vw_running, 1, __ATOMIC_SEQ_CST);
+  return NULL;
+}
+static void test_verify_during_writes(void) {
+  ngs *db;
+  pthread_t th[3];
+  vw_arg args[3];
+  int i, bad = 0, runs = 0;
+  mv_reset();
+  db = open_db("/db", NGS_OPEN_READWRITE | NGS_OPEN_CREATE);
+  if (!db) { CHECK(0); return; }
+  vw_running = 3;
+  for (i = 0; i < 3; i++) { memset(&args[i], 0, sizeof args[i]); args[i].db = db; args[i].t = i; pthread_create(&th[i], NULL, vw_writer, &args[i]); }
+  /* verify re-checks every signature with the lock held, so yield between
+  ** rounds or it starves the writers it is meant to race */
+  while (__atomic_load_n(&vw_running, __ATOMIC_SEQ_CST) > 0 && runs < 400) {
+    runs++;
+    if (ngs_verify(db, NULL, 0) != NGS_OK) bad++;
+    { struct timespec ts = { 0, 2000000 }; nanosleep(&ts, NULL); }
+  }
+  for (i = 0; i < 3; i++) { pthread_join(th[i], NULL); CHECK(args[i].ok == 6); }
+  CHECK(runs > 0);
+  CHECK(bad == 0);
+  CHECK(ngs_verify(db, NULL, 0) == NGS_OK);
+  ngs_close(db);
+}
+
 /* ------------------------------ threads ------------------------------ */
 typedef struct { ngs *db; int t; ngs_id ids[50]; int ok; } thr_arg;
 static void *writer_thread(void *p) {
@@ -460,6 +585,9 @@ int main(void) {
   test_batch_scan_and_segments();
   test_misuse();
   test_live_corruption();
+  test_missing_segments();
+  test_readonly_open_mode();
+  test_verify_during_writes();
   test_threads();
   test_bitflips(&refused, &truncated, &trials);
   test_crash_suite(&points, &runs);

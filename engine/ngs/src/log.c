@@ -214,6 +214,22 @@ static char *seg_path(const ngs *db, uint32_t no) {
   return path_join(db->dir, name);
 }
 
+/* "000007.seg" -> 7; 0 for any name that is not a segment file name */
+static uint32_t seg_name_no(const char *name) {
+  uint32_t n = 0;
+  int i;
+  for (i = 0; i < 6; i++) {
+    if (name[i] < '0' || name[i] > '9') return 0;
+    n = n * 10 + (uint32_t)(name[i] - '0');
+  }
+  return strcmp(name + 6, ".seg") == 0 ? n : 0;
+}
+static int seg_max_cb(const char *name, void *ctx) {
+  uint32_t n = seg_name_no(name);
+  if (n > *(uint32_t *)ctx) *(uint32_t *)ctx = n;
+  return 0;
+}
+
 static int grow(void **arr, size_t *cap, size_t need, size_t elem) {
   size_t c;
   void *q;
@@ -609,7 +625,7 @@ static int load_or_make_key(ngs *db, const ngs_open_opts *o, int may_create) {
   if (!kp) return NGS_NOMEM;
   db->vfs->exists(kp, &exists);
   if (exists) {
-    if ((rc = db->vfs->open(kp, 0, &f)) == 0) {
+    if ((rc = db->vfs->open(kp, (db->flags & NGS_OPEN_READONLY) ? 2 : 0, &f)) == 0) {
       rc = db->vfs->pread(f, k, sizeof k, 0, &got);
       db->vfs->close(f);
     }
@@ -694,25 +710,40 @@ NGS_API int ngs_open(const char *dir, const ngs_open_opts *opts, ngs **out) {
     if ((rc = db->vfs->open(lp, 1, &db->lockf))) goto done;
     if ((rc = db->vfs->lock(db->lockf))) { rc = fail(db, rc, "another process holds the writer lock"); goto done; }
   }
-  /* discover segments 000001.. in order; a gap is corruption */
-  for (no = 1;; no++) {
-    char *p = seg_path(db, no);
-    int ex = 0;
-    ngs__file *f;
-    if (!p) { rc = NGS_NOMEM; goto done; }
-    db->vfs->exists(p, &ex);
-    if (!ex) {
-      char *q = seg_path(db, no + 1);
-      int ex2 = 0;
-      free(p);
-      if (q) { db->vfs->exists(q, &ex2); free(q); }
-      if (ex2) { rc = fail(db, NGS_CORRUPT, "a log segment is missing"); goto done; }
-      break;
+  /* discover segments 000001.. in order; a gap is corruption, however many
+  ** segments are missing: list the directory and refuse if any segment file
+  ** survives past the first missing number (without a list op, probe the next
+  ** name, which catches a single missing segment only) */
+  {
+    uint32_t max_no = 0;
+    int ro = (db->flags & NGS_OPEN_READONLY) != 0;
+    if (db->vfs->list) {
+      int lrc = db->vfs->list(logdir, seg_max_cb, &max_no);
+      if (lrc && lrc != NGS_NOTFOUND) { rc = lrc; goto done; }
     }
-    rc = db->vfs->open(p, 0, &f);
-    free(p);
-    if (rc) goto done;
-    if ((rc = add_seg(db, no, f, 0, db->pub))) { db->vfs->close(f); goto done; }
+    for (no = 1;; no++) {
+      char *p = seg_path(db, no);
+      int ex = 0;
+      ngs__file *f;
+      if (!p) { rc = NGS_NOMEM; goto done; }
+      db->vfs->exists(p, &ex);
+      if (!ex) {
+        int later = max_no >= no;
+        free(p);
+        if (!db->vfs->list) {
+          char *q = seg_path(db, no + 1);
+          int ex2 = 0;
+          if (q) { db->vfs->exists(q, &ex2); free(q); }
+          later = ex2;
+        }
+        if (later) { rc = fail(db, NGS_CORRUPT, "a log segment is missing"); goto done; }
+        break;
+      }
+      rc = db->vfs->open(p, ro ? 2 : 0, &f);
+      free(p);
+      if (rc) goto done;
+      if ((rc = add_seg(db, no, f, 0, db->pub))) { db->vfs->close(f); goto done; }
+    }
   }
   if ((rc = load_or_make_key(db, &o, writable && create))) goto done;
   {
@@ -1230,8 +1261,11 @@ NGS_API int ngs_verify(ngs *db, const uint8_t *ckpt, size_t len) {
   for (si = 0; si < db->n_segs && rc == NGS_OK; si++) {
     seg_t *s = &db->segs[si];
     uint8_t *b = NULL;
-    size_t off = SEG_HDR, n = (size_t)s->size;
-    if ((rc = read_all(db, s->f, s->size, &b))) break;
+    /* the written prefix, not `size`: a writer inside ngs_remember_many has
+    ** reserved its bytes (size) but not yet written them (it signs with the
+    ** lock released), and reading past EOF would fail a healthy database */
+    size_t off = SEG_HDR, n = (size_t)s->written;
+    if ((rc = read_all(db, s->f, s->written, &b))) break;
     if (n < SEG_HDR || !seg_header_ok(b) || memcmp(b + 20, s->writer, 32) != 0) { free(b); rc = fail(db, NGS_CORRUPT, "segment header damaged"); break; }
     while (off < n) {
       uint64_t L;
