@@ -66,9 +66,14 @@ def default_wake(entry: Dict[str, Any]) -> bool:
 
 def _parse_iso(value: Any) -> Optional[float]:
     try:
-        return datetime.fromisoformat(str(value)).astimezone(timezone.utc).timestamp()
+        parsed = datetime.fromisoformat(str(value))
     except (TypeError, ValueError):
         return None
+    # An offset-less stamp is UTC (every writer stamps UTC); .astimezone() on a naive
+    # value would read it as host-local time and skew the grace window by the zone offset.
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.timestamp()
 
 
 def _records(inbox: Optional[str]) -> List[Dict[str, Any]]:

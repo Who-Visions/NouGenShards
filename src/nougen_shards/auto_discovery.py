@@ -74,7 +74,11 @@ class EvidenceEntry:
             return False
         now = now_epoch if now_epoch is not None else time.time()
         try:
-            entry_epoch = datetime.fromisoformat(self.discovered_utc).timestamp()
+            discovered = datetime.fromisoformat(self.discovered_utc)
+            # discovered_utc is UTC by name; a naive .timestamp() would read it as host-local.
+            if discovered.tzinfo is None:
+                discovered = discovered.replace(tzinfo=timezone.utc)
+            entry_epoch = discovered.timestamp()
             return (now - entry_epoch) > self.ttl_seconds
         except Exception:
             return False
