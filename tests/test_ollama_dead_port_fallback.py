@@ -33,10 +33,13 @@ class _Daemon(BaseHTTPRequestHandler):
 
 
 @pytest.fixture
-def live_port(monkeypatch):
+def live_port(monkeypatch, tmp_path):
     srv = HTTPServer(("127.0.0.1", 0), _Daemon)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     port = srv.server_address[1]
+    # the default published-URL file lives under the home dir: isolate it from the real one
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
     dead = _free_port()
     for k in ("NOUGEN_OLLAMA_URL", "NOUGEN_OLLAMA_HOST", "NOUGEN_OLLAMA_URL_FILE", "OLLAMA_PORT",
               "NOUGEN_OLLAMA_PORT"):
@@ -129,3 +132,15 @@ def test_ollama_host_reprobes_after_ttl(monkeypatch, live_port):
         assert embedding_backfill.ollama_host() == f"http://127.0.0.1:{port}"  # inside TTL: cached
     finally:
         embedding_backfill.ollama_host.cache_clear()
+
+
+def test_default_published_file_used_when_env_unset(live_port, tmp_path, monkeypatch):
+    """A process the node launcher did not start has no NOUGEN_OLLAMA_URL_FILE: the default file must still be read."""
+    port, dead = live_port
+    monkeypatch.delenv("NOUGEN_OLLAMA_PORTS", raising=False)   # the live port is NOT in the probe list
+    state = tmp_path / ".nougen" / "state"
+    state.mkdir(parents=True)
+    (state / "ollama_url").write_text(f"http://127.0.0.1:{port}", encoding="utf-8")
+    assert ollama_host.live_url(f"http://127.0.0.1:{dead}", timeout=1.5) == f"http://127.0.0.1:{port}"
+    assert ollama_host.discover_ollama_url(timeout=1.5) == f"http://127.0.0.1:{port}"
+
