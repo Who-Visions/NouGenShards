@@ -1735,6 +1735,30 @@ def debug_leakwatch_check(_owner: tenants.Tenant = Depends(_leakwatch_owner)):
     return {"enabled": True, "report": w.check()}
 
 
+@app.get("/help")
+async def help_page(request: Request):
+    """How to connect. Public on purpose, and deliberately NOT an API map: the node keeps
+    /docs, /redoc and /openapi.json off when network-exposed (see the exposure guard), so this
+    names only the connect surface a user needs. The live tool list comes from MCP tools/list."""
+    base = str(request.base_url).rstrip("/")
+    return {
+        "service": "nougen-shards-node",
+        "summary": "NouGenShards memory node: fleet shards, relay legs and messages over the Model Context Protocol.",
+        "connect": {
+            "mcp_endpoint": f"{base}/mcp",
+            "transport": "streamable-http (POST JSON-RPC)",
+            "auth": "A node token (X-NGS-Token header) or an OAuth sign-in where the host offers one. Without one, /mcp answers 401.",
+            "tools": "Send tools/list to /mcp for the live tool set; it is not duplicated here so it cannot drift.",
+        },
+        "endpoints": {
+            "/mcp": "MCP JSON-RPC endpoint (needs a token)",
+            "/health": "Readiness (200 when up)",
+            "/help": "This page",
+        },
+        "support": "https://github.com/Who-Visions/NouGenShards/issues",
+    }
+
+
 @app.get("/health")
 async def health(
     x_ngs_token: str = Header(None),
