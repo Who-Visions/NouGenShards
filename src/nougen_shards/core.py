@@ -3617,6 +3617,15 @@ def _vector_cache_entry(i: int, conn) -> Optional[dict]:
         # the append path can never see - detected here and answered with a
         # full reload instead of serving a silently incomplete matrix.
         # [codex finding, 2026-08-30]
+        if since_id and (len(fresh["ids"]) + len(fresh["legacy"])) > n_embedded:
+            # More cached than embedded means rows were deleted while others
+            # were appended (the e2e canary writes+deletes every cycle), so the
+            # net count never dipped and the prune above never ran. An id-only
+            # scan drops the dead rows; a full blob reload (minutes, and a
+            # second resident matrix) is only for a count that still disagrees.
+            pruned = _prune_deleted(conn, fresh)
+            if pruned["n_embedded"] == n_embedded:
+                fresh = pruned
         if since_id and (len(fresh["ids"]) + len(fresh["legacy"])) != n_embedded:
             logger.info(
                 "vector cache for DB %s inconsistent after incremental refresh "
