@@ -177,9 +177,20 @@ def probe_url(url: str, *, timeout: float | None = None) -> bool:
         return False
 
 
-def _published_url() -> str | None:
-    """URL a launcher published to the file named by ``NOUGEN_OLLAMA_URL_FILE``, if any."""
+def _published_url_path() -> str:
+    """Where the launcher publishes the live URL: ``NOUGEN_OLLAMA_URL_FILE``, else ``~/.nougen/state/ollama_url``.
+
+    The default matters: only the node launcher exports the variable, so every
+    other process (CLI, hooks, scripts) otherwise never looks at the file and
+    dials a stale port when Windows moves the daemon.
+    """
     path = os.environ.get("NOUGEN_OLLAMA_URL_FILE", "").strip()
+    return path or os.path.join(os.path.expanduser("~"), ".nougen", "state", "ollama_url")
+
+
+def _published_url() -> str | None:
+    """URL a launcher published to :func:`_published_url_path`, if any."""
+    path = _published_url_path()
     if not path:
         return None
     try:
