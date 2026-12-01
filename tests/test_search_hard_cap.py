@@ -279,7 +279,7 @@ def test_recall_memory_stats_keys(monkeypatch):
         }
         assert set(stats.keys()) == expected_keys
         assert isinstance(stats["rss_bytes"], int)
-        assert isinstance(stats["private_bytes"], int) and 0 < stats["private_bytes"]
+        assert stats["private_bytes"] is None or (isinstance(stats["private_bytes"], int) and stats["private_bytes"] > 0)
         assert "stalled" in stats["search"]
     finally:
         core.reset_search_admission()
@@ -493,6 +493,8 @@ def test_private_bytes_ignores_mmapped_file_pages(tmp_path):
     f = tmp_path / "big.bin"
     f.write_bytes(bytes(64 * 1024 * 1024))
     before_priv = core.process_private_bytes()
+    if before_priv is None:
+        pytest.skip("no private-memory counter on this platform")
     before_rss = core.process_rss_bytes()
     with open(f, "rb") as fh, mmap.mmap(fh.fileno(), 0, access=mmap.ACCESS_READ) as m:
         total = 0
