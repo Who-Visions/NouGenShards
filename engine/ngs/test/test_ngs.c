@@ -355,6 +355,25 @@ static void test_missing_segments(void) {
   }
 }
 
+/* A failed append rolls the segment back with a truncate. If that truncate also
+** fails (the injected failure kills every later call), the error must say so,
+** because a partial record may then remain until reopen repairs it. */
+static void test_failed_write_reports_rollback(void) {
+  ngs *db;
+  ngs_fact_in in = fact("heron", "t", "body");
+  int rc;
+  mv_reset();
+  db = open_db("/db", NGS_OPEN_READWRITE | NGS_OPEN_CREATE);
+  if (!db) { CHECK(0); return; }
+  CHECK(ngs_remember(db, &in, NGS_WRITE_NO_SYNC, NULL) == NGS_OK);
+  mv_fail_at = mv_ops + 1;               /* the next mutating call dies, and every call after it */
+  rc = ngs_remember(db, &in, NGS_WRITE_NO_SYNC, NULL);
+  CHECK(rc != NGS_OK);
+  CHECK(ngs_errmsg(db) != NULL && strstr(ngs_errmsg(db), "truncate also failed") != NULL);
+  ngs_close(db);
+  mv_reset();
+}
+
 /* Regression: a read-only open must ask the platform layer for read-only
 ** handles (O_RDONLY), or it fails on a 0444 file or a read-only filesystem. */
 static void test_readonly_open_mode(void) {
@@ -586,6 +605,7 @@ int main(void) {
   test_misuse();
   test_live_corruption();
   test_missing_segments();
+  test_failed_write_reports_rollback();
   test_readonly_open_mode();
   test_verify_during_writes();
   test_threads();

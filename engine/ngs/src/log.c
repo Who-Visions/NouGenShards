@@ -1005,7 +1005,10 @@ NGS_API int ngs_remember_many(ngs *db, const ngs_fact_in *src, size_t n, int32_t
     uint8_t zsig[64], hdr[5], crcb[4];
     long ck;
     size_t start;
-    validate_in(db, &src[i], &in);
+    /* validated once before the lock too; re-run here because the caller's input is
+    ** read again under the lock, and a caller that changed it concurrently is
+    ** misusing the API (refuse rather than encode unvalidated input) */
+    if ((rc = validate_in(db, &src[i], &in))) goto unlock_out;
     t_record = now > db->last_t_record ? now : db->last_t_record + 1;   /* engine clock, strictly increasing */
     db->last_t_record = t_record;
     t_event = in.t_event == NGS_TIME_NOW ? t_record : in.t_event;
@@ -1062,10 +1065,15 @@ NGS_API int ngs_remember_many(ngs *db, const ngs_fact_in *src, size_t n, int32_t
   if ((rc = db->vfs->pwrite(db->segs[si].f, rec.p, rec.n, base))) {
     /* nothing after us is written yet (writes go in order), so cutting back
     ** to our start leaves a clean prefix; the handle stops writing either way */
-    db->vfs->truncate(db->segs[si].f, base);
+    int trc = db->vfs->truncate(db->segs[si].f, base);
     db->state_rc = NGS_IOERR;
     ngs__cond_broadcast(db->cv);
-    rc = fail(db, rc, "write failed; nothing from this call was committed");
+    /* if the rollback truncate also failed, a partial record may remain on disk;
+    ** it has the shape of a crash mid-write, which reopen truncates as a torn
+    ** tail. Say so, since in the double-fault case (the write landed whole but
+    ** returned an error) the record would still be valid on reopen. */
+    rc = fail(db, rc, trc ? "write failed and the rollback truncate also failed; a partial record may remain until reopen repairs it"
+                          : "write failed; nothing from this call was committed");
     goto unlock_out;
   }
   db->segs[si].written = end;
