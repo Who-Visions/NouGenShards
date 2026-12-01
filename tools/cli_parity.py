@@ -67,27 +67,60 @@ def _sub(parser, name):
     return _subparsers(parser).get(name)
 
 
+def _walk(parser, path=("nougen",)):
+    """Yield (command path, parser) for the root and every nested subcommand, once each."""
+    seen = set()
+    stack = [(path, parser)]
+    while stack:
+        cur, sp = stack.pop()
+        if id(sp) in seen:
+            continue
+        seen.add(id(sp))
+        yield cur, sp
+        for name, child in sorted(_subparsers(sp).items(), reverse=True):
+            stack.append((cur + (name,), child))
+
+
 def _all_flags(parser) -> set:
-    found = set(_flags(parser))
-    for sp in _subparsers(parser).values():
+    found = set()
+    for _path, sp in _walk(parser):
         found |= _flags(sp)
     return found
 
 
+def _paths_with_flag(parser, flags, families=()) -> list:
+    """Command paths carrying one of `flags`, limited to the named top-level command families.
+
+    A flag name alone is not evidence (`--timeout` on `auth` says nothing about a one-shot run), so a
+    nested match only counts inside the families an invariant explicitly names.
+    """
+    return [" ".join(path) for path, sp in _walk(parser)
+            if len(path) > 1 and path[1] in families and set(flags) & _flags(sp)]
+
+
 # --------------------------------------------------------------------------- probes
-def has_sub(name: str, status_if: str = "PASS", detail: str = "") -> Callable:
+def has_sub(name: str, status_if: str = "PASS", detail: str = "", families: Tuple[str, ...] = ()) -> Callable:
     def probe(p) -> Result:
-        return (status_if, detail or f"`nougen {name}`") if _sub(p, name) else ("GAP", f"no `nougen {name}`")
+        if _sub(p, name):
+            return status_if, detail or f"`nougen {name}`"
+        nested = [" ".join(path) for path, _sp in _walk(p)
+                  if len(path) > 2 and path[-1] == name and path[1] in families]
+        if nested:
+            return "PARTIAL", f"only nested, not top level: `{nested[0]}`"
+        return "GAP", f"no `nougen {name}`"
     return probe
 
 
-def has_flag(sub: str, flags: Tuple[str, ...], present: str = "PASS") -> Callable:
+def has_flag(sub: str, flags: Tuple[str, ...], present: str = "PASS", also: Tuple[str, ...] = ()) -> Callable:
     def probe(p) -> Result:
         sp = _sub(p, sub)
-        if sp is None:
-            return "GAP", f"no `nougen {sub}`"
-        have = [f for f in flags if f in _flags(sp)]
-        return (present, f"`nougen {sub}` has {', '.join(have)}") if have else ("GAP", f"`nougen {sub}` lacks {'/'.join(flags)}")
+        have = [f for f in flags if sp is not None and f in _flags(sp)]
+        if have:
+            return present, f"`nougen {sub}` has {', '.join(have)}"
+        elsewhere = _paths_with_flag(p, flags, also)
+        if elsewhere:
+            return "PARTIAL", f"on `{elsewhere[0]}`, not on `nougen {sub}`"
+        return "GAP", (f"no `nougen {sub}`" if sp is None else f"`nougen {sub}` lacks {'/'.join(flags)}")
     return probe
 
 
@@ -157,6 +190,37 @@ def model_effort(p) -> Result:
     return ("PARTIAL", "chat has --model; no reasoning-effort control") if "--model" in f else ("GAP", "no model selection")
 
 
+def skills_reload_probe(_p) -> Result:
+    """Measured, not declared: write a skill, discover it, add another, invalidate, discover again."""
+    try:
+        from nougen_shards import skills
+    except Exception as exc:  # noqa: BLE001 - any import failure is a gap, never a crash
+        return "GAP", f"skills module not importable: {type(exc).__name__}"
+    missing = [n for n in ("discover", "invalidate_cache", "get") if not callable(getattr(skills, n, None))]
+    if missing:
+        return "PARTIAL", f"skills module lacks {', '.join(missing)}"
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+
+        def make(name: str) -> None:
+            (root / name).mkdir()
+            text = "\n".join(["---", f"name: {name}", "description: parity probe", "---", "body", ""])
+            (root / name / "SKILL.md").write_text(text, encoding="utf-8")
+
+        try:
+            make("alpha")
+            first = {sk.name for sk in skills.discover([root])}
+            make("beta")
+            skills.invalidate_cache()
+            second = {sk.name for sk in skills.discover([root])}
+        except Exception as exc:  # noqa: BLE001
+            return "PARTIAL", f"skills.discover raised {type(exc).__name__} on a probe skill"
+    if "alpha" in first and {"alpha", "beta"} <= second:
+        return "PASS", "skills.discover() sees a SKILL.md added on disk after invalidate_cache(), no restart (30 s cache TTL otherwise)"
+    return "PARTIAL", f"discover() saw {sorted(first)} then {sorted(second)}"
+
+
 def session_admin(p) -> Result:
     if _sub(p, "conversations"):
         return "PASS", "`nougen conversations`"
@@ -169,7 +233,7 @@ def session_admin(p) -> Result:
 INV: List[Tuple[str, str, str, str, object]] = [
     ("P1", "One-shot mode", "A single flag or argument runs exactly one turn without a TUI, prints the answer and exits.", "nougen chat <query>", chat_query),
     ("P2", "One-shot mode", "The output format of a one-shot run is selectable: plain text, one JSON document, or a stream of JSON events.", "nougen chat --json", chat_formats),
-    ("P3", "One-shot mode", "A caller can pass a JSON schema (inline or by path) and the answer must conform to it.", "none", has_flag("chat", ("--json-schema",))),
+    ("P3", "One-shot mode", "A caller can pass a JSON schema (inline or by path) and the answer must conform to it.", "nougen router json --schema", has_flag("chat", ("--json-schema", "--schema"), also=("router",))),
     ("P4", "One-shot mode", "A one-shot run can be bounded by a time limit, with zero meaning wait for the turn to finish.", "none (recall budget only)", has_flag("chat", ("--print-timeout", "--timeout"))),
     ("P5", "One-shot mode", "A one-shot run can read its input as a stream of JSON messages.", "none", has_flag("chat", ("--input-format",))),
     ("S1", "Sessions", "The most recent conversation can be continued with one flag.", "none", has_flag("chat", ("-c", "--continue"))),
@@ -192,7 +256,7 @@ INV: List[Tuple[str, str, str, str, object]] = [
     ("X7", "Command surface", "The tool can update itself from the shell.", "none", has_sub("update")),
     ("X8", "Command surface", "Tool servers and plugins are managed from the shell (add, remove, list, enable, disable).", "nougen connect (different scope)", has_sub("mcp")),
     ("E1", "Extensibility", "Scripts run on lifecycle events (session start and end, before and after a tool call, prompt, stop).", "nougen hook", hook_probe),
-    ("E2", "Extensibility", "Skills load from disk and can be reloaded without restarting.", "none in the CLI (skills live in the host)", ("GAP", "the nougen CLI has no skills loader")),
+    ("E2", "Extensibility", "Skills load from disk and can be reloaded without restarting.", "nougen_shards.skills (+ /skills in chat)", skills_reload_probe),
     ("R1", "Autonomy", "A goal can be handed over and the agent runs unattended until the goal is verified complete.", "none", has_sub("goal")),
     ("R2", "Autonomy", "Several named workers and a verifier coordinate on a shared board.", "fleet relay and Coach lanes, outside the CLI", ("MANUAL", "live multi-agent behaviour; exercised by the relay, not the parser")),
     ("R3", "Autonomy", "A one-shot timer or a recurring cron schedule can wake the agent with an instruction.", "none in the CLI", has_sub("schedule")),

@@ -4,7 +4,7 @@
 
 Source studied: Antigravity CLI command reference (public docs). We take the ideas (the behavioural contract), not the expression: every statement is written in our own words.
 
-**Coverage: 36%** over 26 in-scope invariants (PASS 7, PARTIAL 5, GAP 14); 4 out of scope by design, 1 manual.
+**Coverage: 42%** over 26 in-scope invariants (PASS 8, PARTIAL 6, GAP 12); 4 out of scope by design, 1 manual.
 Coverage counts PASS as 1 and PARTIAL as 0.5. Run `python tools/cli_parity.py` to re-measure against the live CLI.
 
 
@@ -14,7 +14,7 @@ Coverage counts PASS as 1 and PARTIAL as 0.5. Run `python tools/cli_parity.py` t
 | --- | --- | --- | --- | --- |
 | P1 | A single flag or argument runs exactly one turn without a TUI, prints the answer and exits. | nougen chat <query> | PASS | `nougen chat <query>` answers once and exits |
 | P2 | The output format of a one-shot run is selectable: plain text, one JSON document, or a stream of JSON events. | nougen chat --json | PARTIAL | chat has --json only; no stream format |
-| P3 | A caller can pass a JSON schema (inline or by path) and the answer must conform to it. | none | GAP | `nougen chat` lacks --json-schema |
+| P3 | A caller can pass a JSON schema (inline or by path) and the answer must conform to it. | nougen router json --schema | PARTIAL | on `nougen router json`, not on `nougen chat` |
 | P4 | A one-shot run can be bounded by a time limit, with zero meaning wait for the turn to finish. | none (recall budget only) | GAP | `nougen chat` lacks --print-timeout/--timeout |
 | P5 | A one-shot run can read its input as a stream of JSON messages. | none | GAP | `nougen chat` lacks --input-format |
 
@@ -62,7 +62,7 @@ Coverage counts PASS as 1 and PARTIAL as 0.5. Run `python tools/cli_parity.py` t
 | id | invariant | native | status | measured |
 | --- | --- | --- | --- | --- |
 | E1 | Scripts run on lifecycle events (session start and end, before and after a tool call, prompt, stop). | nougen hook | PASS | `nougen hook install|uninstall|status|run` with six lifecycle events (superset) |
-| E2 | Skills load from disk and can be reloaded without restarting. | none in the CLI (skills live in the host) | GAP | the nougen CLI has no skills loader |
+| E2 | Skills load from disk and can be reloaded without restarting. | nougen_shards.skills (+ /skills in chat) | PASS | skills.discover() sees a SKILL.md added on disk after invalidate_cache(), no restart (30 s cache TTL otherwise) |
 
 ## Autonomy
 
@@ -81,7 +81,6 @@ Coverage counts PASS as 1 and PARTIAL as 0.5. Run `python tools/cli_parity.py` t
 
 ## In-scope gaps, in order of leverage
 
-- **P3** A caller can pass a JSON schema (inline or by path) and the answer must conform to it.
 - **P4** A one-shot run can be bounded by a time limit, with zero meaning wait for the turn to finish.
 - **P5** A one-shot run can read its input as a stream of JSON messages.
 - **S1** The most recent conversation can be continued with one flag.
@@ -91,7 +90,6 @@ Coverage counts PASS as 1 and PARTIAL as 0.5. Run `python tools/cli_parity.py` t
 - **X6** Release notes are viewable from the shell.
 - **X7** The tool can update itself from the shell.
 - **X8** Tool servers and plugins are managed from the shell (add, remove, list, enable, disable).
-- **E2** Skills load from disk and can be reloaded without restarting.
 - **R1** A goal can be handed over and the agent runs unattended until the goal is verified complete.
 - **R3** A one-shot timer or a recurring cron schedule can wake the agent with an instruction.
 - **U1** A background daemon for remote control has start, status and stop.

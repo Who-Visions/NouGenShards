@@ -64,3 +64,36 @@ def test_document_carries_provenance_and_names_its_source_without_quoting_it():
     text = cp.DOC.read_text(encoding="utf-8")
     assert "## Provenance" in text and "no text, tables or option descriptions copied" in text
     assert "Antigravity CLI" in text
+
+
+def _fake_with(router_flags=(), other_flags=()):
+    p = argparse.ArgumentParser(prog="x")
+    sub = p.add_subparsers(dest="command")
+    chat = sub.add_parser("chat")
+    chat.add_argument("query", nargs="?")
+    router = sub.add_parser("router")
+    rj = router.add_subparsers(dest="rcmd").add_parser("json")
+    for f in router_flags:
+        rj.add_argument(f)
+    auth = sub.add_parser("auth")
+    for f in other_flags:
+        auth.add_argument(f)
+    return p
+
+
+def test_a_schema_flag_on_a_nested_router_command_is_found_and_scored_partial():
+    """The first version only looked at `chat` and missed `nougen router json --schema`."""
+    rows = {r["id"]: r for r in cp.evaluate(_fake_with(router_flags=("--schema",)))}
+    assert rows["P3"]["status"] == "PARTIAL"
+    assert "router json" in rows["P3"]["detail"]
+
+
+def test_a_flag_name_on_an_unrelated_command_does_not_count():
+    """`--timeout` on `auth` is not evidence for a one-shot run time limit; matching names alone inflated the score."""
+    rows = {r["id"]: r["status"] for r in cp.evaluate(_fake_with(other_flags=("--timeout", "--continue")))}
+    assert rows["P4"] == "GAP" and rows["S1"] == "GAP"
+
+
+def test_skill_reload_is_measured_by_behaviour_not_declared():
+    row = {r["id"]: r for r in _real_rows()}["E2"]
+    assert row["status"] == "PASS" and "invalidate_cache" in row["detail"]
