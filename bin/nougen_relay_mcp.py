@@ -581,14 +581,18 @@ def _message_files() -> List[Path]:
         files.extend(relay_root().glob("*/nougenmsg/*.json"))
     except Exception:
         pass
-    seen: Dict[str, Path] = {}
+    # Stat each file once: another consumer can archive a message between glob and
+    # sort, and a getmtime inside the sort key would then crash the whole listing.
+    newest: Dict[str, Tuple[float, Path]] = {}
     for f in files:
         try:
-            if f.stem not in seen or os.path.getmtime(f) > os.path.getmtime(seen[f.stem]):
-                seen[f.stem] = f
+            mtime = os.path.getmtime(f)
         except OSError:
             continue
-    return sorted(seen.values(), key=os.path.getmtime, reverse=True)
+        prev = newest.get(f.stem)
+        if prev is None or mtime > prev[0]:
+            newest[f.stem] = (mtime, f)
+    return [p for _, p in sorted(newest.values(), key=lambda t: t[0], reverse=True)]
 
 
 def _parse_envelope(raw_dict: Dict[str, Any], filepath: Optional[Path] = None) -> Dict[str, Any]:
