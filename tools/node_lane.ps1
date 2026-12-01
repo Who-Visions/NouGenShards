@@ -240,6 +240,15 @@ switch ($Action) {
         # python -> this process -> child env, same as Get-NodeToken, and only
         # fingerprints/counts are ever printed.
         Set-RheaLaneEnv
+        # Ollama moves ports on reboot; the launcher publishes the live URL to a state file.
+        # A node started without it dials the bind address (OLLAMA_HOST=0.0.0.0) and every
+        # shard is written without an embedding. Env wins; the file is the discovered value.
+        $ollamaUrlFile = if ($env:NOUGEN_OLLAMA_URL_FILE) { $env:NOUGEN_OLLAMA_URL_FILE } else { Join-Path $env:USERPROFILE '.nougen\state\ollama_url' }
+        $env:NOUGEN_OLLAMA_URL_FILE = $ollamaUrlFile
+        if (-not $env:NOUGEN_OLLAMA_URL -and (Test-Path $ollamaUrlFile)) {
+            $u = (Get-Content -Path $ollamaUrlFile -Raw).Trim()
+            if ($u) { $env:NOUGEN_OLLAMA_URL = $u; "ollama url from $ollamaUrlFile -> $u" }
+        }
         $env:PYTHONPATH       = Join-Path $Root 'src'
 
         $proc = Start-Process -FilePath $Python -ArgumentList 'tools\ngs_node_serve.py' `
