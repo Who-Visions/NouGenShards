@@ -109,3 +109,23 @@ def test_none_provider_expires_and_recovers(monkeypatch, live_port):
     assert embed_providers.resolve()[0] == "none"
     monkeypatch.setattr(embed_providers, "_ollama_reachable", lambda *a, **k: True)
     assert embed_providers.resolve()[0] == "ollama"  # recovered without a restart
+
+
+def test_ollama_host_reprobes_after_ttl(monkeypatch, live_port):
+    port, dead = live_port
+    monkeypatch.delenv("NOUGEN_OLLAMA_URL", raising=False)
+    monkeypatch.delenv("NOUGEN_OLLAMA_HOST", raising=False)
+    monkeypatch.setenv("NOUGEN_OLLAMA_HOST_TTL_S", "0")
+    monkeypatch.setenv("OLLAMA_HOST", f"http://127.0.0.1:{dead}")
+    embedding_backfill.ollama_host.cache_clear()
+    try:
+        assert embedding_backfill.ollama_host() == f"http://127.0.0.1:{port}"
+        # the daemon "moves": the env now points at a different live URL, TTL=0 forces a re-probe
+        monkeypatch.setenv("NOUGEN_OLLAMA_URL", f"http://127.0.0.1:{port}")
+        monkeypatch.setenv("OLLAMA_HOST", f"http://127.0.0.1:{dead}")
+        assert embedding_backfill.ollama_host() == f"http://127.0.0.1:{port}"
+        monkeypatch.setenv("NOUGEN_OLLAMA_HOST_TTL_S", "3600")
+        monkeypatch.setenv("NOUGEN_OLLAMA_URL", f"http://127.0.0.1:{dead}")
+        assert embedding_backfill.ollama_host() == f"http://127.0.0.1:{port}"  # inside TTL: cached
+    finally:
+        embedding_backfill.ollama_host.cache_clear()

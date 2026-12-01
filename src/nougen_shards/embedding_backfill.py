@@ -60,9 +60,40 @@ def _discover_port(base: str) -> str:
     return candidates[0]
 
 
-@functools.lru_cache(maxsize=1)
+def _host_ttl_s() -> float:
+    try:
+        return float(os.environ.get("NOUGEN_OLLAMA_HOST_TTL_S", "60"))
+    except ValueError:
+        return 60.0
+
+
+def _ttl_cached(fn):
+    """Cache fn()'s result for NOUGEN_OLLAMA_HOST_TTL_S seconds (default 60).
+
+    The host now comes from a live probe, so a process-lifetime cache would pin a
+    daemon that later moves ports (Windows excluded ranges) to a dead URL forever.
+    """
+    state = {"v": None, "at": 0.0}
+
+    @functools.wraps(fn)
+    def wrapper():
+        now = time.monotonic()
+        if state["v"] is None or now - state["at"] >= _host_ttl_s():
+            state["v"] = fn()
+            state["at"] = now
+        return state["v"]
+
+    def cache_clear():
+        state["v"] = None
+        state["at"] = 0.0
+
+    wrapper.cache_clear = cache_clear
+    return wrapper
+
+
+@_ttl_cached
 def ollama_host() -> str:
-    """Resolved once per process, on first use, so importing this module never probes the network."""
+    """Resolved on first use (importing this module never probes the network), then re-probed after the TTL."""
     # Explicit client overrides (NOUGEN_OLLAMA_URL/HOST) beat OLLAMA_HOST, which is the
     # daemon's bind address: a node launched with OLLAMA_HOST=0.0.0.0 and the live URL
     # in NOUGEN_OLLAMA_URL must dial the latter (blade 2026-11-30: every shard was
