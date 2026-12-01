@@ -2171,11 +2171,44 @@ def cmd_node(args):
 
 
 def cmd_config(args):
-    """Update CLI or database configuration."""
-    if args.action == "set" and args.key and args.value:
-        print(f"✅ Configuration updated: {args.key} = {args.value}")
-    else:
-        print("Usage: nougen config set <key> <value>")
+    """Read and change user options held in one JSON file (see user_config)."""
+    from . import user_config as uc  # pylint: disable=import-outside-toplevel
+    as_json = bool(getattr(args, "json", False))
+    key, value = getattr(args, "key", None), getattr(args, "value", None)
+    try:
+        if args.action == "list":
+            data = uc.items()
+            if as_json:
+                print(json.dumps(data, indent=2, sort_keys=True))
+            else:
+                for name, val in data.items():
+                    print(f"{name} = {json.dumps(val)}")
+            return
+        if not key:
+            print(f"Usage: nougen config {args.action} <key>" + (" <value>" if args.action == "set" else ""), file=sys.stderr)
+            sys.exit(2)
+        if args.action == "set":
+            if value is None:
+                print("Usage: nougen config set <key> <value>", file=sys.stderr)
+                sys.exit(2)
+            parsed = uc.parse_value(value)
+            path = uc.set_value(key, parsed)
+            print(json.dumps({"key": key, "value": parsed, "file": str(path)}) if as_json
+                  else f"set {key} = {json.dumps(parsed)}  ({path})")
+        elif args.action == "get":
+            try:
+                found = uc.get(key)
+            except KeyError:
+                print(f"{key}: not set (the documented default applies)", file=sys.stderr)
+                sys.exit(1)
+            print(json.dumps(found) if as_json or not isinstance(found, str) else found)
+        elif args.action == "unset":
+            removed = uc.unset(key)
+            print(json.dumps({"key": key, "removed": removed}) if as_json
+                  else (f"removed {key}" if removed else f"{key}: was not set"))
+    except uc.ConfigError as exc:
+        print(f"config: {exc}", file=sys.stderr)
+        sys.exit(2)
 
 
 def cmd_connect(args):
@@ -2685,10 +2718,11 @@ def get_parser():
 
     p_router_sub.add_parser("doctor", help="Check routing health")
 
-    p_config = subparsers.add_parser("config", help="Configuration")
-    p_config.add_argument("action", choices=["set"])
-    p_config.add_argument("key")
-    p_config.add_argument("value")
+    p_config = subparsers.add_parser("config", help="Read and change user options (set | get | list | unset)")
+    p_config.add_argument("action", choices=["set", "get", "list", "unset"])
+    p_config.add_argument("key", nargs="?")
+    p_config.add_argument("value", nargs="?")
+    p_config.add_argument("--json", action="store_true", help="Machine-readable output")
 
     p_connect = subparsers.add_parser("connect", help="Connect agent")
     p_connect.add_argument("--mcp", action="store_true")

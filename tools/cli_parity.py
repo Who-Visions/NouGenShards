@@ -142,6 +142,7 @@ def chat_formats(p) -> Result:
 
 
 def config_probe(p) -> Result:
+    """Names alone are not evidence: `config set` once printed success and saved nothing. Measure the round trip."""
     sp = _sub(p, "config")
     if sp is None:
         return "GAP", "no `nougen config`"
@@ -151,9 +152,21 @@ def config_probe(p) -> Result:
             choices |= set(action.choices)
     wanted = {"set", "get", "list", "unset"}
     got = choices & wanted
-    if wanted <= got:
-        return "PASS", "config set/get/list/unset"
-    return "PARTIAL", f"config offers {sorted(got) or ['nothing']}; missing {sorted(wanted - got)}"
+    if not wanted <= got:
+        return "PARTIAL", f"config offers {sorted(got) or ['nothing']}; missing {sorted(wanted - got)}"
+    try:
+        from nougen_shards import user_config as uc
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "config.json"
+            uc.set_value("parity_probe", 7, path)
+            persisted = path.exists() and uc.get("parity_probe", path=path) == 7
+            gone = uc.unset("parity_probe", path) and uc.get("parity_probe", default="absent", path=path) == "absent"
+    except Exception as exc:  # noqa: BLE001 - a broken store is a measurement, not a crash
+        return "PARTIAL", f"config subcommands exist but the store failed: {type(exc).__name__}"
+    if persisted and gone:
+        return "PASS", "config set/get/list/unset; a value persists to disk and an unset key falls back to absent"
+    return "PARTIAL", "config subcommands exist but a set value did not persist (a stub?)"
 
 
 def permissions_probe(p) -> Result:
