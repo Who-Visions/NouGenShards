@@ -23,7 +23,10 @@ from pathlib import Path
 from typing import Any, Dict, Optional
 
 _KEY_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
-_SECRET_RE = re.compile(r"(secret|token|password|passwd|api[_-]?key|private[_-]?key|credential)", re.IGNORECASE)
+_SECRET_RE = re.compile(r"(secret|password|passwd|api[_-]?key|private[_-]?key|credential)", re.IGNORECASE)
+# "token" is a credential only as a whole word (github_token, accessToken, token).
+# max_tokens, token_budget and tokenizer are ordinary model options, not secrets.
+_COUNT_WORDS = frozenset({"budget", "limit", "count", "max", "min", "num", "total", "window", "context"})
 MISSING = object()
 
 
@@ -39,10 +42,17 @@ def config_path() -> Path:
     return Path(core.active_home()) / "config.json"
 
 
+def _looks_secret(key: str) -> bool:
+    if _SECRET_RE.search(key):
+        return True
+    words = re.split(r"[_.\-]+", re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", key).lower())
+    return "token" in words and not _COUNT_WORDS.intersection(words)
+
+
 def validate_key(key: str) -> str:
     if not isinstance(key, str) or not _KEY_RE.match(key):
         raise ConfigError(f"invalid key {key!r}: use letters, digits, '_', '.', '-' (max 128, must start alphanumeric)")
-    if _SECRET_RE.search(key):
+    if _looks_secret(key):
         raise ConfigError(f"{key!r} looks like a credential; store it in the keymaker (`nougen auth`), not in a plaintext config file")
     return key
 

@@ -124,3 +124,15 @@ def test_cli_round_trip_across_separate_processes(tmp_path):
     assert json.loads(as_json.stdout[as_json.stdout.index("{"):]) == {"retries": 3}
     assert _cli(["unset", "retries"], env).returncode == 0
     assert _cli(["get", "retries"], env).returncode == 1
+
+
+@pytest.mark.parametrize("key", ["max_tokens", "token_budget", "tokenizer", "num_tokens", "max_token", "context_token_limit", "tokens"])
+def test_token_count_options_are_not_credentials(cfg, key):
+    # Ordinary model settings that merely contain the word must be storable.
+    assert uc.validate_key(key) == key
+
+
+@pytest.mark.parametrize("key", ["token", "github_token", "access_token", "auth.token", "API-TOKEN", "githubToken"])
+def test_whole_word_token_keys_are_still_refused(cfg, key):
+    with pytest.raises(uc.ConfigError):
+        uc.validate_key(key)
