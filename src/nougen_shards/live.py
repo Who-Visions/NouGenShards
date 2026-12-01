@@ -13,6 +13,7 @@ from __future__ import annotations
 import os
 import sys
 import json
+import math
 import time
 import socket
 from pathlib import Path
@@ -21,6 +22,16 @@ from typing import Dict, Any, List, Optional
 # Default Standard Ports to Probe
 STANDARD_PORTS = [22, 4444, 8765, 8766, 11434]
 DEFAULT_HEALTH_PORTS = [22, 8765, 8766]
+
+
+def _utc_epoch(stamp: Any) -> float:
+    """Epoch seconds for a relay stamp. Offset-less stamps are UTC, as gorelay
+    and nougen_relay read them; naive .timestamp() would use host-local time."""
+    from datetime import datetime, timezone
+    parsed = datetime.fromisoformat(str(stamp).replace("Z", "+00:00"))
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.timestamp()
 
 
 def _identity_tokens(value: Any) -> set[str]:
@@ -503,9 +514,10 @@ class LiveControlPlane:
                             claim = json.loads(path.read_text(encoding="utf-8"))
                             if not isinstance(claim, dict):
                                 raise ValueError("claim record must be an object")
-                            from datetime import datetime
-                            created = datetime.fromisoformat(str(claim["created_utc"]).replace("Z", "+00:00")).timestamp()
+                            created = _utc_epoch(claim["created_utc"])
                             ttl = float(claim.get("ttl_hours", 8))
+                            if not math.isfinite(ttl):
+                                raise ValueError(f"ttl_hours must be finite, got {claim.get('ttl_hours')!r}")
                             if claim.get("status") != "released" and created + ttl * 3600 > time.time():
                                 claims.append(claim)
                         except (OSError, ValueError, KeyError, TypeError) as exc:
