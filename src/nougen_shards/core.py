@@ -5407,11 +5407,32 @@ def process_rss_bytes() -> Optional[int]:
         return None
 
 
+def process_private_bytes() -> Optional[int]:
+    """Memory only this process owns (private bytes / USS), or None. Never raises.
+
+    ``rss_bytes`` counts memory-mapped SQLite file pages, which are shared,
+    reclaimable and grow toward the on-disk size as the vault is read (measured
+    on blade 2026-12-01: rss swung 2.8 to 4.0 GB inside four minutes while
+    private bytes moved 25 MB). A watchdog that restarts on rss restarts a
+    healthy node; this is the number that tells a real leak.
+    """
+    try:
+        import psutil
+        proc = psutil.Process()
+        private = getattr(proc.memory_info(), "private", None)  # Windows
+        if private is not None:
+            return int(private)
+        return int(proc.memory_full_info().uss)  # Linux / macOS
+    except Exception:
+        return None
+
+
 def recall_memory_stats() -> dict:
     """What recall holds in memory, for the health payload and a watchdog. Never raises."""
     stats = {
         "guard": recall_memory_guard_enabled(),
         "rss_bytes": process_rss_bytes(),
+        "private_bytes": process_private_bytes(),
         "ro_pool_connections": len(_RO_CONN_POOL),
         "ro_cache_kb": ro_cache_kb(),
         "vector_matrix_bytes": 0,
