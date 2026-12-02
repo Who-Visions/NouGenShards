@@ -7,6 +7,7 @@ import os
 import json
 import time
 import uuid
+import shlex
 import subprocess
 from typing import Dict, List, Any, Optional
 
@@ -136,7 +137,12 @@ class RemoteSessionManager:
             if node == "blade":
                 remote_cmd = f'python %USERPROFILE%/Watchtower/NouGen/NouGenShards-push-main/tools/nougen_session.py send {target_session_id} "{message}"'
             else:
-                remote_cmd = f'python3 ~/.nougen/tools/nougen_session.py send {target_session_id} "{message}"'
+                # POSIX remote login shell: quote the untrusted message so $(...)
+                # and backticks in it are not expanded on the remote node.
+                remote_cmd = (
+                    "python3 ~/.nougen/tools/nougen_session.py send "
+                    f"{shlex.quote(str(target_session_id))} {shlex.quote(message)}"
+                )
             res = subprocess.run(["ssh", node, remote_cmd], capture_output=True, text=True, timeout=8)
             return {"node": node, "result": res.stdout.strip() or res.stderr.strip()}
 
@@ -161,7 +167,8 @@ class RemoteSessionManager:
         if node == "blade":
             cmd = f'python %USERPROFILE%/Watchtower/NouGen/NouGenShards-push-main/tools/nougenmsg.py --target all "{wake_payload}"'
         elif node == "phoebus":
-            cmd = f'python3 ~/.nougen/tools/nougenmsg.py --target all "{wake_payload}"'
+            # POSIX remote shell: shlex.quote keeps $(...) / backticks in the task inert.
+            cmd = "python3 ~/.nougen/tools/nougenmsg.py --target all " + shlex.quote(wake_payload)
         else:
             cmd = f'python %USERPROFILE%/.nougen/src/nougenshards/tools/nougenmsg.py --target all "{wake_payload}"'
 
