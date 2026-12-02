@@ -25,11 +25,26 @@ def anth_call(prompt, max_tokens=1000):
     # Haiku 5.5 thinks at its own default otherwise and can burn the
     # whole max_tokens budget on thinking, leaving no visible answer.
     # --no-thinking is NOT used: Haiku 5.5 rejects it with a 400.
+    # The prompt travels via --prompt-file, not argv: one argv string
+    # cannot exceed the OS per-argument limit (~128KB), and a long doc
+    # (this bench's raw arm carries ~250KB) dies with Errno 7
+    # 'Argument list too long'. The API call is identical; only the
+    # transport changes.
+    import tempfile
+    with tempfile.NamedTemporaryFile("w", suffix=".txt",
+                                     prefix="bench-prompt-", delete=False,
+                                     dir="/tmp") as f:
+        f.write(prompt)
+        prompt_path = f.name
     out = subprocess.run(
         [sys.executable, ANTH, "message", "--model", MODEL,
-         "--prompt", prompt, "--cache-prompt", "--effort", "low",
+         "--prompt-file", prompt_path, "--cache-prompt", "--effort", "low",
          "--max-tokens", str(max_tokens), "--timeout", "60"],
         capture_output=True, text=True, timeout=90)
+    try:
+        os.unlink(prompt_path)
+    except OSError:
+        pass
     if out.returncode != 0:
         return {"error": (out.stderr or out.stdout)[:300]}
     try:
@@ -43,7 +58,11 @@ def anth_call(prompt, max_tokens=1000):
         "cache_read": u.get("cache_read_input_tokens", 0),
         "output": u.get("output_tokens", 0),
         "stop": d.get("stop_reason"),
-        "text": (d.get("text") or "")[:1200],
+        # Full answer text is stored: the old [:1200] cap truncated answers
+        # mid-list (Q2 big-budget R1 cut off mid-P4, P5 unverifiable from
+        # the record). Answers are max 1000 output tokens (~4k chars), so
+        # 10000 is effectively "store it whole". (2026-12-02 Q2 re-run.)
+        "text": (d.get("text") or "")[:10000],
     }
 
 def cost(r):

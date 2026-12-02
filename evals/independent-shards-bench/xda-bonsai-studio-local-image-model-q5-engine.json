@@ -1,0 +1,99 @@
+{
+  "doc": "/home/hatch/workspace/research-lab/bench/xda-bonsai-studio-local-image-model.md",
+  "question": "What does the author use Bonsai Studio for, and how does unlimited generation change that?",
+  "model": "claude-haiku-5-5",
+  "prices": {
+    "in": 1.0,
+    "out": 5.0,
+    "read": 0.1,
+    "write": 2.0
+  },
+  "rounds": 2,
+  "arms": {
+    "ngs": [
+      {
+        "input": 4,
+        "cache_write": 577,
+        "cache_read": 0,
+        "output": 572,
+        "stop": "end_turn",
+        "text": "The author uses Bonsai Studio as a rough sketchbook for quickly seeing ideas, not for finished images. Examples include previewing a tattoo concept before showing an artist, getting the feel of a website's hero image before designing around it, and making rough mood frames for motion graphics projects.\n\nBecause Bonsai Studio has no paid tier, never asked them to sign in, and has no usage cap they've found, they can generate freely. Other free tiers they've used, such as Firefly, Niji, and ChatGPT, limit usage too tightly for an afternoon of visual brainstorming. With Bonsai Studio, the main constraint is phone storage. There's no usage countdown, and prompts and generated images stay private on the device. The app also works offline.\n\nSpeed and quality are still limits. On a base iPhone 16, an image takes over a minute, and the author mentions a 6-Step ceiling. They think a newer phone might get past it, and that was really their only real limitation.",
+        "round": 1,
+        "cost": 0.004018
+      },
+      {
+        "input": 4,
+        "cache_write": 0,
+        "cache_read": 577,
+        "output": 597,
+        "stop": "end_turn",
+        "text": "The author uses Bonsai Studio as a rough sketchbook for quickly visualizing ideas rather than producing finished images. Examples include previewing a tattoo concept before showing an artist, getting the feel of a website's hero image before designing around it, and creating rough mood frames for motion graphics projects.\n\nUnlimited generation changes how they use it because other tools they've tried have usage counters on their free tiers. Firefly and Niji both limit free use, and ChatGPT's free allowance isn't enough for an afternoon of visual brainstorming. Bonsai Studio has no paid tier, never asked them to sign in, and they haven't found a cap in the app or its listing. Phone storage is the only apparent limit, so they can explore ideas freely without a countdown. The prompts and generated content also stay private and on-device.\n\nThe tradeoffs are speed and quality. On a base iPhone 16, an image can take over a minute, and the app has a 6-step ceiling. The author suspects a newer phone could get past that ceiling, which was really their only limitation.",
+        "round": 2,
+        "cost": 0.0030467
+      }
+    ],
+    "raw": [
+      {
+        "input": 4,
+        "cache_write": 2044,
+        "cache_read": 0,
+        "output": 283,
+        "stop": "end_turn",
+        "text": "The author uses Bonsai Studio as a rough sketchbook for generating reference materials and examples when they need to visualize a project idea and can't find an existing image that matches their vision. Examples include previewing a tattoo concept before showing an artist, testing the feel of a website hero image before designing around it, and creating rough mood frames for motion graphics projects. They see it as a tool for quickly seeing ideas rather than producing finished images.\n\nUnlimited generation changes how they use it because the app has no paid tier, no sign-in requirement, and no usage cap they've found, so the phone's storage is the only real limit. Firefly and Niji have free-tier usage counters, and ChatGPT's free usage still isn't enough for an afternoon of visual brainstorming. With no countdown, the author can freely iterate on ideas, and their prompts and generated content stay private on-device.",
+        "round": 1,
+        "cost": 0.005507
+      },
+      {
+        "input": 4,
+        "cache_write": 0,
+        "cache_read": 2044,
+        "output": 356,
+        "stop": "end_turn",
+        "text": "The author uses Bonsai Studio for rough visual exploration rather than finished production work. Generated images are normally only needed when they want reference materials or examples for a project and can't find something matching their vision. Specific uses include seeing a tattoo concept before showing an artist, previewing the feel of a website's hero image before designing around it, and creating rough mood frames for motion graphics projects. The author describes it as a \"rough sketchbook\" rather than a true production tool.\n\nUnlimited generation changes how they use it because the author no longer faces the daily caps or subscription nudges that Firefly and Niji impose on free users, and ChatGPT's free allowance isn't enough for an afternoon of visual brainstorming. Bonsai Studio has no paid tier, doesn't require sign-in, and has no usage cap the author has found, so the only limit is phone storage. This means they can generate freely while brainstorming, and since prompts and outputs stay on-device, they remain private. The document notes that a finished image is rarely the goal; the value is quickly seeing an idea, which the lack of a counter makes practical.",
+        "round": 2,
+        "cost": 0.0019884
+      }
+    ]
+  },
+  "order": "shards-first",
+  "ngs_ingest": {
+    "ingested": 4,
+    "sections": [
+      "XDA Bonsai Studio (bench) \u2014 Int",
+      "XDA Bonsai Studio (bench) \u2014 Meet Bonsai Stud",
+      "XDA Bonsai Studio (bench) \u2014 How Bonsai Studio holds up against the flagshi",
+      "XDA Bonsai Studio (bench) \u2014 Unlimited generation changes how they use "
+    ]
+  },
+  "recalled_chars": 1677,
+  "recall": {
+    "source": "ngs",
+    "k": 5,
+    "token_budget": 4000,
+    "token_budget_unit": "engine tokens (chars/4 estimate); 4000 tokens is the same NUMBER as the fleet's 4000-char budget but ~4x the chars. R4: the budget binds, not k -- hits are returned in rank order until it is spent, past k when it allows; a fact that does not fit full is skipped for a smaller one that does, and a title-only stub is returned only for the highest-ranked deferred facts needed to reach k.",
+    "query": "What does the author use Bonsai Studio for, and how does unlimited generation change that?",
+    "abstained": 0,
+    "arms_complete": 14,
+    "timed_out": 0,
+    "tokens_used": 438,
+    "tokens_budget": 4000,
+    "best_confidence": 0.7,
+    "min_confidence": 0.35,
+    "confidence_calibrated": 0,
+    "hits": [
+      {
+        "title": "XDA Bonsai Studio (bench) \u2014 Unlimited generation changes how they use ",
+        "score": 1.72318,
+        "confidence": 0.7,
+        "tokens": 438,
+        "stub": 0
+      }
+    ]
+  },
+  "totals": {
+    "ngs": 0.0070647,
+    "raw": 0.007495399999999999,
+    "ratio": 1.0609650799043129,
+    "saved_pct": 5.7461909971449066
+  }
+}

@@ -272,3 +272,39 @@ Total Anthropic spend across ALL logged runs: **~$0.67**
 Opus $0.0797 + roll-call r4 re-run $0.0804). Well inside the $3
 cap Dave set for the original test thread; each roll-call Opus
 run carried its own $0.50 cap.
+
+## Dec 1–2 runs (2026-12-01 – 2026-12-02)
+
+- Instagram reel (Dec 1): NGS 10/10, raw 8/10 + 2 partial — the
+  first NGS win on correctness; both raw partials are reasoning
+  slips, not context gaps. $0.0673.
+- YouTube Shorts (Dec 1): 20/20 tie. A 3.8k-char single-chunk doc —
+  recall has nothing to select. $0.0434.
+- Medium TypeScript dashboard article (Dec 2): 10/10 tie on the
+  visible third (member-only, the rest paywalled). Prototype NGS arm.
+  $0.0291.
+- XDA Bonsai Studio article (Dec 2): 10/10 tie on the full
+  6,113-char piece; NGS 30% cheaper on cost. Run twice: prototype
+  arm $0.0583, real-engine arm $0.0596, identical scores and recall.
+- arXiv 2607.26637, Filesystem-Based Memory for LLM Agents, 59 pages
+  (Dec 2): the first long-doc run — 252k chars, 66 sections. NGS 9/10
+  vs raw 10/10; the gap was Q2 (§2.2 formalization never made the
+  k=5 recall cut). Re-running Q2 at k=8 / token budget 8000 closed it:
+  2/2 both rounds, so 10/10 at those settings. NGS $0.0616 vs raw
+  $0.9049 (14.7x cheaper). Q2 re-run $0.2254.
+- Engine wiring (Dec 2): the NGS arm now runs the real
+  nougenshards-ngs engine at main head 8c5365c4 (Dec 2 12:03 EST),
+  built from source fetched file-by-file with blob SHAs verified.
+  `ngs-bench-driver.c` is unchanged — it compiles clean against head
+  `ngs.h` with zero API adaptation. Gates on this VM: unit 4,672,
+  crash 198, check 188, standalone amalgamation OK, 0 failures. The
+  engine build tree itself is NOT in this repo (it lives in the engine
+  repo); compiled binaries stay out too. Open engine question from
+  the Q2 probes: at k=5 the engine's picks are not the top 5 by fused
+  score — small-k selection logic needs a look (see the arXiv BENCH
+  file).
+- Runner fixes in this push: prompts now travel via `--prompt-file`
+  (argv limit — a ~250KB raw prompt died with Errno 7); stored answer
+  text cap raised 1,200 → 10,000 chars (Q2's first big-budget attempt
+  was truncated mid-list).
+- New spend $1.45 across these runs; running total now ~$2.12.
