@@ -73,7 +73,7 @@ google-auth-httplib2==0.4.4
     #   google-api-python-client
 google-auth-oauthlib==1.4.1
     # via nougen-shards (pyproject.toml)
-googleapis-common-protos==1.75.4
+googleapis-common-protos==1.76.0
     # via google-api-core
 gradio==6.32.0
     # via nougen-shards (pyproject.toml)
