@@ -1740,7 +1740,7 @@ async def help_page(request: Request):
     """How to connect. Public on purpose, and deliberately NOT an API map: the node keeps
     /docs, /redoc and /openapi.json off when network-exposed (see the exposure guard), so this
     names only the connect surface a user needs. The live tool list comes from MCP tools/list."""
-    base = str(request.base_url).rstrip("/")
+    base = mcp_oauth.public_base_url(request)
     return {
         "service": "nougen-shards-node",
         "summary": "NouGenShards memory node: fleet shards, relay legs and messages over the Model Context Protocol.",
