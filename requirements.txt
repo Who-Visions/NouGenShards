@@ -32,7 +32,7 @@ cffi==2.0.0 ; platform_python_implementation != 'PyPy'
     # via cryptography
 charset-normalizer==3.5.1
     # via requests
-click==8.5.0
+click==8.5.1
     # via
     #   huggingface-hub
     #   uvicorn
