@@ -516,6 +516,9 @@ def _maybe_wake(msg: dict, verdict: dict) -> dict:
     if not approved:
         return {"attempted": False, "wake": "not approved",
                 "reason_code": verdict.get("reason_code")}
+    if verdict.get("triage") == "drop":
+        # Triage judged it status-only: it is not pushed live, so it must not start an agent either.
+        return {"attempted": False, "wake": "triaged out"}
     target = str(msg.get("wake_target") or "").strip()
     if not target:
         return {"attempted": False, "wake": "no target"}
