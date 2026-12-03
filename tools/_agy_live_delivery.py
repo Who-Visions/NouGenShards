@@ -681,6 +681,18 @@ def relevance_triage(text: str) -> str:
     return "DROP" if answer.startswith("DROP") else "KEEP"
 
 
+def _log_triage_drop(text: str, source: str) -> None:
+    """Record every drop so the filter's judgment can be audited, not just trusted. Never raises."""
+    try:
+        path = Path(os.environ.get("NOUGEN_TRIAGE_LOG", str(Path.home() / ".nougen" / "triage_dropped.jsonl")))
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a", encoding="utf-8") as f:
+            f.write(json.dumps({"ts": time.time(), "model": TRIAGE_MODEL, "source": source,
+                                "text": _redact_sensitive_text(str(text))[:600]}) + "\n")
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def gate_and_deliver(text: str, source: str, message_id: "str | None" = None,
                       origin: str = "peer", origin_proof: "str | None" = None,
                       origin_status: "str | None" = None,
@@ -740,6 +752,7 @@ def gate_and_deliver(text: str, source: str, message_id: "str | None" = None,
                 "policy_version": result["policy_version"]}
     if triage and relevance_triage(text_to_classify) == "DROP":
         # Approved but not worth interrupting a session: the sender's inbox file is already written.
+        _log_triage_drop(text, source)
         return {**base_origin_field, "attempted": True, "kaedra_approved": True, "quarantined": False,
                 "reason_code": result["reason_code"], "policy_version": result["policy_version"],
                 "triage": "drop", "live_delivery": {}}

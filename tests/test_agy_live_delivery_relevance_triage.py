@@ -42,12 +42,15 @@ def _answer(monkeypatch, mod, body=None, exc=None):
     monkeypatch.setattr(mod.urllib.request, "urlopen", fake_urlopen)
 
 
-def test_drop_verdict_is_not_delivered_but_stays_approved(monkeypatch):
+def test_drop_verdict_is_not_delivered_but_stays_approved(monkeypatch, tmp_path):
     mod = _fresh_module(monkeypatch)
+    log = tmp_path / "drops.jsonl"
+    monkeypatch.setenv("NOUGEN_TRIAGE_LOG", str(log))
     delivered = _gated(monkeypatch, mod, "DROP")
     out = mod.gate_and_deliver("loop receipt, nothing asked", "peer", message_id="m1", triage=True)
     assert delivered == []
     assert out["kaedra_approved"] is True and out["triage"] == "drop" and out["live_delivery"] == {}
+    assert json.loads(log.read_text().strip())["text"] == "loop receipt, nothing asked"
 
 
 def test_keep_verdict_is_delivered(monkeypatch):
