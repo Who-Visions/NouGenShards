@@ -643,9 +643,24 @@ def verify_user_origin(claimed_origin: str, proof: "str | None", source: "str | 
     return "user_verified"
 
 
-TRIAGE_MODEL = os.environ.get("NOUGEN_TRIAGE_MODEL", "gemma4:e2b-it-qat")
-TRIAGE_URL = os.environ.get("NOUGEN_TRIAGE_URL", "http://127.0.0.1:11434/api/generate")
-TRIAGE_TIMEOUT_S = float(os.environ.get("NOUGEN_TRIAGE_TIMEOUT_S", "6") or 6)
+TRIAGE_MAX_CHARS = 1500  # longer messages are kept: an ask past the cut would be invisible to the model
+
+
+def _triage_model() -> str:
+    return os.environ.get("NOUGEN_TRIAGE_MODEL", "gemma4:e2b-it-qat")
+
+
+def _triage_url() -> str:
+    return os.environ.get("NOUGEN_TRIAGE_URL", "http://127.0.0.1:11434/api/generate")
+
+
+def _triage_timeout_s() -> float:
+    try:
+        return float(os.environ.get("NOUGEN_TRIAGE_TIMEOUT_S", "6") or 6)
+    except ValueError:
+        return 6.0
+
+
 TRIAGE_PROMPT = (
     "You filter messages pushed live into a coding agent's chat. The agent only wants a message pushed "
     "if it must READ it now.\n"
@@ -669,12 +684,14 @@ def relevance_triage(text: str) -> str:
     """
     if os.environ.get("NOUGEN_TRIAGE", "1").strip().lower() in ("0", "false", "no", "off"):
         return "KEEP"
+    if len(str(text)) > TRIAGE_MAX_CHARS:
+        return "KEEP"
     try:
-        body = json.dumps({"model": TRIAGE_MODEL, "prompt": TRIAGE_PROMPT.format(msg=str(text)[:1500]),
+        body = json.dumps({"model": _triage_model(), "prompt": TRIAGE_PROMPT.format(msg=str(text)),
                            "stream": False, "think": False,
                            "options": {"temperature": 0, "num_predict": 4}}).encode()
-        req = urllib.request.Request(TRIAGE_URL, body, {"Content-Type": "application/json"})
-        with urllib.request.urlopen(req, timeout=TRIAGE_TIMEOUT_S) as r:
+        req = urllib.request.Request(_triage_url(), body, {"Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=_triage_timeout_s()) as r:
             answer = str(json.load(r).get("response", "")).strip().upper()
     except Exception:  # noqa: BLE001 - any failure keeps the message
         return "KEEP"
@@ -687,7 +704,7 @@ def _log_triage_drop(text: str, source: str) -> None:
         path = Path(os.environ.get("NOUGEN_TRIAGE_LOG", str(Path.home() / ".nougen" / "triage_dropped.jsonl")))
         path.parent.mkdir(parents=True, exist_ok=True)
         with path.open("a", encoding="utf-8") as f:
-            f.write(json.dumps({"ts": time.time(), "model": TRIAGE_MODEL, "source": source,
+            f.write(json.dumps({"ts": time.time(), "model": _triage_model(), "source": source,
                                 "text": _redact_sensitive_text(str(text))[:600]}) + "\n")
     except Exception:  # noqa: BLE001
         pass

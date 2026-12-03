@@ -97,3 +97,28 @@ def test_env_switch_turns_triage_off(monkeypatch):
     _answer(monkeypatch, mod, {"response": "DROP"})
     monkeypatch.setenv("NOUGEN_TRIAGE", "0")
     assert mod.relevance_triage("status") == "KEEP"
+
+
+def test_long_messages_are_kept_without_asking_the_model(monkeypatch):
+    mod = _fresh_module(monkeypatch)
+    calls = []
+    monkeypatch.setattr(mod.urllib.request, "urlopen", lambda *a, **k: calls.append(1))
+    long_text = ("status line. " * 200) + "Please review PR 123 and unblock the release."
+    assert len(long_text) > mod.TRIAGE_MAX_CHARS
+    assert mod.relevance_triage(long_text) == "KEEP" and calls == []
+
+
+def test_settings_are_read_per_call_not_at_import(monkeypatch):
+    mod = _fresh_module(monkeypatch)
+    seen = {}
+
+    def fake_urlopen(req, timeout=None):
+        seen["url"], seen["timeout"], seen["model"] = req.full_url, timeout, json.loads(req.data)["model"]
+        return io.BytesIO(json.dumps({"response": "KEEP"}).encode())
+
+    monkeypatch.setattr(mod.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setenv("NOUGEN_TRIAGE_MODEL", "other:model")
+    monkeypatch.setenv("NOUGEN_TRIAGE_URL", "http://127.0.0.1:1/x")
+    monkeypatch.setenv("NOUGEN_TRIAGE_TIMEOUT_S", "2.5")
+    mod.relevance_triage("hello")
+    assert seen == {"url": "http://127.0.0.1:1/x", "timeout": 2.5, "model": "other:model"}
