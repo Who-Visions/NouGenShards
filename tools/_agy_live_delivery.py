@@ -643,11 +643,50 @@ def verify_user_origin(claimed_origin: str, proof: "str | None", source: "str | 
     return "user_verified"
 
 
+TRIAGE_MODEL = os.environ.get("NOUGEN_TRIAGE_MODEL", "gemma4:e2b-it-qat")
+TRIAGE_URL = os.environ.get("NOUGEN_TRIAGE_URL", "http://127.0.0.1:11434/api/generate")
+TRIAGE_TIMEOUT_S = float(os.environ.get("NOUGEN_TRIAGE_TIMEOUT_S", "6") or 6)
+TRIAGE_PROMPT = (
+    "You filter messages pushed live into a coding agent's chat. The agent only wants a message pushed "
+    "if it must READ it now.\n"
+    "Reply KEEP only if the message explicitly asks the receiving agent to do, review, answer, verify or "
+    "decide something, or reports a failure or blocker that needs the agent's action.\n"
+    "Reply DROP if it only reports what its sender did or observed: receipts, loop or watch summaries, "
+    "merge or CI results, PR lists, heartbeats, or repeats. Mentioning that something still needs a "
+    "person's approval is a status note, not an ask.\n"
+    "Message:\n{msg}\nAnswer with one word, KEEP or DROP:"
+)
+
+
+def relevance_triage(text: str) -> str:
+    """Local-model filter for live delivery: "DROP" for pure status, else "KEEP".
+
+    Relevance, not safety: the Kaedra gate and origin proof decide whether a
+    message may reach a session at all; this only decides whether a message
+    that may is worth interrupting a session for. It fails open, so an
+    unreachable, slow or unsure model keeps the message, and a dropped message
+    is still in the durable inbox. NOUGEN_TRIAGE=0 turns it off.
+    """
+    if os.environ.get("NOUGEN_TRIAGE", "1").strip().lower() in ("0", "false", "no", "off"):
+        return "KEEP"
+    try:
+        body = json.dumps({"model": TRIAGE_MODEL, "prompt": TRIAGE_PROMPT.format(msg=str(text)[:1500]),
+                           "stream": False, "think": False,
+                           "options": {"temperature": 0, "num_predict": 4}}).encode()
+        req = urllib.request.Request(TRIAGE_URL, body, {"Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=TRIAGE_TIMEOUT_S) as r:
+            answer = str(json.load(r).get("response", "")).strip().upper()
+    except Exception:  # noqa: BLE001 - any failure keeps the message
+        return "KEEP"
+    return "DROP" if answer.startswith("DROP") else "KEEP"
+
+
 def gate_and_deliver(text: str, source: str, message_id: "str | None" = None,
                       origin: str = "peer", origin_proof: "str | None" = None,
                       origin_status: "str | None" = None,
                       classify_text: "str | None" = None,
-                      label: "str | None" = None) -> dict:
+                      label: "str | None" = None,
+                      triage: bool = False) -> dict:
     """One call: dedup, classify origin, then either bypass or run the content gate.
 
     What both callers use. `message_id` is optional — pass it through from a
@@ -699,6 +738,11 @@ def gate_and_deliver(text: str, source: str, message_id: "str | None" = None,
                 "quarantined": not result["ok"],  # infra failure, not a policy decision
                 "reason_code": result["reason_code"], "detail": result["detail"],
                 "policy_version": result["policy_version"]}
+    if triage and relevance_triage(text_to_classify) == "DROP":
+        # Approved but not worth interrupting a session: the sender's inbox file is already written.
+        return {**base_origin_field, "attempted": True, "kaedra_approved": True, "quarantined": False,
+                "reason_code": result["reason_code"], "policy_version": result["policy_version"],
+                "triage": "drop", "live_delivery": {}}
     return {**base_origin_field, "attempted": True, "kaedra_approved": True, "quarantined": False,
             "reason_code": result["reason_code"], "policy_version": result["policy_version"],
             "live_delivery": deliver_to_live_sessions(text, label or source)}

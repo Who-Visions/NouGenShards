@@ -778,7 +778,8 @@ def _run_elevated(msg: dict) -> None:
             message_id=msg.get("message_id"),  # honored if the sender provides one
             origin=str(msg.get("origin", "peer")),
             origin_proof=msg.get("origin_proof"),
-            label=_delivery_label(msg))  # banner only; authorization reads the raw sender
+            label=_delivery_label(msg),  # banner only; authorization reads the raw sender
+            triage=True)  # peer status that asks nothing is not pushed live; the inbox file keeps it
         # Waking STARTS an agent where delivery only reaches one that is
         # already live, so it runs strictly after the same gates and only
         # on their approval. Never reachable for an unapproved message,
