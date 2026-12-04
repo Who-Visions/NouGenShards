@@ -1,10 +1,11 @@
 """CLI + MCP surface for the RSI faithfulness harness (Worker C: TOOL).
 
-rsi_faith does not exist on this branch (Worker A builds it in parallel), so
-every test installs a sys.modules stub implementing the contract and verifies
-wiring only: parsing, dispatch, answers-file handling, report persistence,
-status fallback, and JSON returns. True end-to-end verification happens at
-integration, once the real module lands.
+The rsi_faith module was built in parallel (Worker A), so most tests install
+a sys.modules stub implementing the contract and verify wiring only: parsing,
+dispatch, answers-file handling, report persistence, status fallback, and JSON
+returns. End-to-end verification against the real module runs at integration
+(see test_run_without_module_reports_unavailable /
+test_mcp_run_without_module_returns_error for the unavailable-module path).
 """
 import argparse
 import json
@@ -196,6 +197,9 @@ def test_run_without_module_reports_unavailable(monkeypatch, capsys):
     import nougen_shards
 
     monkeypatch.delattr(nougen_shards, "rsi_faith", raising=False)
+    # Block re-import: a None entry makes `from . import rsi_faith` raise
+    # ImportError even though the real module file exists on this branch.
+    monkeypatch.setitem(sys.modules, "nougen_shards.rsi_faith", None)
     cli.cmd_faithfulness(_ns("run"))
     assert "not available" in capsys.readouterr().err
 
@@ -336,6 +340,9 @@ def test_mcp_run_without_module_returns_error(monkeypatch):
     import nougen_shards
 
     monkeypatch.delattr(nougen_shards, "rsi_faith", raising=False)
+    # Block re-import: a None entry makes `from . import rsi_faith` raise
+    # ImportError even though the real module file exists on this branch.
+    monkeypatch.setitem(sys.modules, "nougen_shards.rsi_faith", None)
     data = json.loads(mcp_mod.faithfulness_run())
     assert data["status"] == "error" and "not available" in data["error"]
 

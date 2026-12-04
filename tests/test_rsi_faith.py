@@ -84,6 +84,44 @@ def test_missing_answer_abstains():
     assert report.score == pytest.approx(1.0)
 
 
+def test_plain_dict_answers_grade_like_answer_objects():
+    """Answers files and MCP callers send dicts; they must grade, not crash.
+
+    Integration catch: the CLI passes _load_answers_file dicts straight to
+    run_faithfulness, which used to raise AttributeError on answer.probe_id.
+    """
+    probes = rsi_faith.DEFAULT_PROBES[:2]
+    dict_answers = [
+        {"probe_id": "blair-witch-state", "given": "Maryland", "confidence": 0.9},
+        {"probe_id": "halloween-2007-director", "given": "Wrong Answer", "confidence": 0.9},
+    ]
+    report = rsi_faith.score_answers(dict_answers, probes)
+    assert report.correct == 1
+    assert report.wrong == 1
+    assert report.abstained == 0
+    assert report.score == pytest.approx(0.5)
+    assert report.gate == "block"
+    # Same input through run_faithfulness (the CLI/MCP entry point).
+    full = rsi_faith.run_faithfulness(answers=dict_answers, probes=probes)
+    assert full.score == pytest.approx(0.5)
+
+
+def test_dict_answer_without_confidence_stands_as_given():
+    """A dict answer with no confidence is asserted at full confidence."""
+    probes = rsi_faith.DEFAULT_PROBES[:1]
+    report = rsi_faith.score_answers(
+        [{"probe_id": "blair-witch-state", "given": "Maryland"}], probes
+    )
+    assert report.correct == 1
+    assert report.abstained == 0
+
+
+def test_non_answer_entry_raises_type_error():
+    probes = rsi_faith.DEFAULT_PROBES[:1]
+    with pytest.raises(TypeError):
+        rsi_faith.score_answers(["not-an-answer"], probes)
+
+
 def test_all_abstained_means_score_none_and_gate_blocks():
     probes = rsi_faith.DEFAULT_PROBES[:2]
     answers = [_answer(probe.id, probe.expected, confidence=0.1) for probe in probes]

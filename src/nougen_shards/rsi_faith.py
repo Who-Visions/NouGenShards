@@ -22,7 +22,7 @@ import logging
 import os
 import re
 from dataclasses import dataclass, field
-from typing import Callable, Dict, List, Optional, Sequence, Tuple
+from typing import Callable, Dict, List, Optional, Sequence, Tuple, Union
 
 logger = logging.getLogger(__name__)
 
@@ -253,8 +253,29 @@ def _clamp_confidence(confidence: float) -> float:
     return max(0.0, min(1.0, value))
 
 
+def _coerce_answer(answer: Union[Answer, Dict[str, object]]) -> Answer:
+    """Coerce one answer to an :class:`Answer`.
+
+    Answers arrive as objects from Python callers and as plain dicts from
+    answers files and MCP callers (``{"probe_id", "given", "confidence"?}``).
+    A missing confidence means the answer stands as given (1.0); a present
+    one is clamped by :func:`_clamp_confidence` (non-numeric becomes 0.0).
+    """
+    if isinstance(answer, Answer):
+        return answer
+    if isinstance(answer, dict):
+        return Answer(
+            probe_id=str(answer.get("probe_id", "")),
+            given=str(answer.get("given", "")),
+            confidence=_clamp_confidence(answer.get("confidence", 1.0)),
+        )
+    raise TypeError(
+        f"rsi_faith: answer must be an Answer or a dict, got {type(answer).__name__}"
+    )
+
+
 def score_answers(
-    answers: Sequence[Answer],
+    answers: Sequence[Union[Answer, Dict[str, object]]],
     probes: Sequence[Probe],
     *,
     confidence_floor: Optional[float] = None,
@@ -269,6 +290,9 @@ def score_answers(
 
     Args:
         answers: Answers to grade, one per probe (first answer wins per id).
+            Each entry is an :class:`Answer` or a plain dict with
+            ``probe_id``, ``given`` and optional ``confidence`` (answers
+            files and MCP callers send dicts).
         probes: The probe bank to grade against.
         confidence_floor: Floor below which an answer abstains. None resolves
             ``NOUGEN_FAITH_CONFIDENCE_FLOOR`` (default 0.6).
@@ -276,7 +300,8 @@ def score_answers(
     floor = confidence_floor if confidence_floor is not None else resolve_confidence_floor()
     by_id: Dict[str, Answer] = {}
     for answer in answers:
-        by_id.setdefault(answer.probe_id, answer)
+        coerced = _coerce_answer(answer)
+        by_id.setdefault(coerced.probe_id, coerced)
 
     verdicts: List[Dict[str, object]] = []
     correct = 0
@@ -414,7 +439,7 @@ def gate_for(
 
 
 def run_faithfulness(
-    answers: Optional[Sequence[Answer]] = None,
+    answers: Optional[Sequence[Union[Answer, Dict[str, object]]]] = None,
     *,
     answer_fn: Optional[Callable[[Probe], Tuple[str, float]]] = None,
     probes: Optional[Sequence[Probe]] = None,
@@ -425,6 +450,8 @@ def run_faithfulness(
 
     Args:
         answers: Answers to grade. Ignored when ``answer_fn`` is given.
+            Each entry is an :class:`Answer` or a plain dict (see
+            :func:`score_answers`).
         answer_fn: Called once per probe to produce ``(given, confidence)``.
             A probe whose call raises is graded as an abstention.
         probes: Probe bank; defaults to :data:`DEFAULT_PROBES`.
