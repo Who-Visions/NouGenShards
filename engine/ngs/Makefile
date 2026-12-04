@@ -72,7 +72,7 @@ BENCH_N ?= 50000
 bench: $(BUILD)/bench_50k
 	rm -rf $(BUILD)/bench-run && mkdir -p $(BUILD)/bench-run
 	$(BUILD)/bench_50k $(BUILD)/bench-run $(BENCH_N)
-$(BUILD)/bench_50k: bench/bench_50k.c $(SRC) $(HDR) | $(BUILD)
+$(BUILD)/bench_50k: bench/bench_50k.c $(SRC) $(HDR) include/ngs_batchsig.h | $(BUILD)
 	$(CC) $(STD) $(WARN) $(CFLAGS) $(INC) bench/bench_50k.c $(SRC) -lpthread -o $@
 
 clean:
