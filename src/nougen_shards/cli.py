@@ -2388,10 +2388,15 @@ def cmd_rsi(args):
 
 
 def _faithfulness_timestamp() -> str:
-    """UTC timestamp in the compact form used by RSI report names."""
+    """UTC timestamp in the compact form used by RSI report names.
+
+    Microsecond resolution: back-to-back CLI runs in the same second must
+    not clobber each other's report (verified Dec 4: two runs in one second
+    overwrote the first file).
+    """
     from datetime import datetime, timezone
 
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H%M%SZ")
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H%M%S%fZ")
 
 
 def _load_answers_file(path: str) -> list:

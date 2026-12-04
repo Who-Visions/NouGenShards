@@ -1981,7 +1981,10 @@ def _faithfulness_run_impl(answers_json: str = "") -> str:
     report = rsi_faith.run_faithfulness(answers=answers)
     data = report.to_dict()
     from datetime import datetime, timezone
-    report_path = rsi._reports_dir() / f"faith_{datetime.now(timezone.utc).strftime('%Y-%m-%dT%H%M%SZ')}.json"
+
+    # Microsecond resolution, matching cli._faithfulness_timestamp: two runs
+    # in the same second must not clobber each other's report.
+    report_path = rsi._reports_dir() / f"faith_{datetime.now(timezone.utc).strftime('%Y-%m-%dT%H%M%S%fZ')}.json"
     report_path.write_text(json.dumps(data, indent=2), encoding="utf-8")
     data["report_path"] = str(report_path)
     return json.dumps(data, indent=2)
