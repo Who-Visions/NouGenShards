@@ -84,6 +84,7 @@ OWNER_ONLY: frozenset[str] = frozenset({
     "formal_verify_lean", "formal_solve_smt", "formal_verification_suite",
     "information_gain_evaluate", "information_dynamics_benchmark",
     "rsi_graze_shards", "rsi_cycle", "rsi_diagnostics",
+    "faithfulness_run", "faithfulness_status", "faithfulness_score",
     "control_plane_context_select", "control_plane_pareto_route", "control_plane_adherence_evaluate",
 })
 
