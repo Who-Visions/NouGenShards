@@ -399,7 +399,12 @@ def test_on_turn_keeps_only_telemetry(model):
 def test_cli_round_trip(tmp_path, capsys):
     db = str(tmp_path / "cli.db")
     f = tmp_path / "tasks.jsonl"
-    f.write_text("\n".join(json.dumps(task(i, verified=i < 4, conf=0.95)) for i in range(10)))
+    # The CLI cycle aggregates over a window ending at the real clock, so the
+    # tasks must be recent: stamping them at the fixed T0 made this test fail
+    # once T0 fell out of the 24 hour window.
+    recent = datetime.now(timezone.utc) - timedelta(hours=1)
+    f.write_text("\n".join(json.dumps(task(i, verified=i < 4, conf=0.95, at=recent + timedelta(minutes=i)))
+                           for i in range(10)))
     assert cli(["--db", db, "task", str(f)]) == 0
     assert cli(["--db", db, "cycle", "--agent", "blade", "--force", "aggregate"]) == 0
     out = json.loads(capsys.readouterr().out.split("\n]\n", 1)[1])
