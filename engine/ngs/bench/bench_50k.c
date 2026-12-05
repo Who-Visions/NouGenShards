@@ -12,12 +12,17 @@
 **   F  full ngs_scan of store A
 **   G  ngs_verify of store A (every signature and the chain)
 **   H  close + reopen of store A
+**   B2 batched ingest like B, sealed: NGS_WRITE_BATCH_SIGN (one signature
+**      per 100-fact batch over a Merkle root of the fact ids)
+**   G2 ngs_verify of store B2 (100 seal signatures + every root + chain)
+**   D2 8 threads x durable sealed batches of 100 (group commit)
 ** Every phase checks its own result; any failure exits non-zero.
 */
 #if !defined(_WIN32) && !defined(_POSIX_C_SOURCE)
 #  define _POSIX_C_SOURCE 200809L
 #endif
 #include "ngs.h"
+#include "ngs_batchsig.h"
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -93,6 +98,22 @@ static void *writer(void *p) {
     mkbody(body, sizeof body, (unsigned)(a->tid * 100000 + i));
     in = mkfact(body);
     if (ngs_remember(a->db, &in, 0, &id) != NGS_OK) a->fails++;
+  }
+  return NULL;
+}
+
+typedef struct { ngs *db; int tid; unsigned n; int fails; } bw_arg;
+static void *batch_writer(void *p) {
+  bw_arg *a = (bw_arg *)p;
+  char bodies[100][256];
+  ngs_fact_in in[100];
+  ngs_id out[100];
+  unsigned done = 0, j;
+  while (done < a->n) {
+    unsigned m = a->n - done < 100 ? a->n - done : 100;
+    for (j = 0; j < m; j++) { mkbody(bodies[j], sizeof bodies[j], (unsigned)a->tid * 1000000u + done + j); in[j] = mkfact(bodies[j]); }
+    if (ngs_remember_many(a->db, in, m, NGS_WRITE_BATCH_SIGN, out) != NGS_OK) a->fails++;
+    done += m;
   }
   return NULL;
 }
@@ -226,6 +247,48 @@ int main(int argc, char **argv) {
     if (fails || ngs_stats(db, &st) != NGS_OK || st.facts != 2000) DIE("D fails %d", fails);
     if (ngs_verify(db, NULL, 0) != NGS_OK) DIE("D verify");
     printf("D durable singles (8 threads, group commit): 2000 facts in %.2f s = %.0f facts/s\n", t, 2000 / t);
+  }
+  ngs_close(db);
+
+  /* B2 + G2 */
+  db = open_store(parent, "b2");
+  {
+    ngs_fact_in in[100];
+    char bodies[100][256];
+    ngs_id out[100];
+    unsigned j, done = 0;
+    t0 = now_s();
+    while (done < n) {
+      unsigned m = n - done < 100 ? n - done : 100;
+      for (j = 0; j < m; j++) { mkbody(bodies[j], sizeof bodies[j], done + j); in[j] = mkfact(bodies[j]); }
+      if (ngs_remember_many(db, in, m, NGS_WRITE_BATCH_SIGN, out) != NGS_OK) DIE("B2 remember_many: %s", ngs_errmsg(db));
+      done += m;
+    }
+    t = now_s() - t0;
+    if (ngs_stats(db, &st) != NGS_OK || st.facts != n) DIE("B2 stats");
+    printf("B2 sealed batched ingest (remember_many x100, BATCH_SIGN, durable): %u facts in %.2f s = %.0f facts/s\n", n, t, n / t);
+    t0 = now_s();
+    if (ngs_verify(db, NULL, 0) != NGS_OK) DIE("G2 verify: %s", ngs_errmsg(db));
+    t = now_s() - t0;
+    printf("G2 verify of sealed store (roots + seal sigs + chain): %u facts in %.2f s = %.0f facts/s\n", n, t, n / t);
+  }
+  ngs_close(db);
+
+  /* D2 */
+  db = open_store(parent, "d2");
+  {
+    pthread_t th[8];
+    bw_arg a[8];
+    int k, fails = 0;
+    unsigned per = n / 8 / 100 * 100;
+    if (per == 0) per = 100;
+    t0 = now_s();
+    for (k = 0; k < 8; k++) { a[k].db = db; a[k].tid = k; a[k].n = per; a[k].fails = 0; pthread_create(&th[k], NULL, batch_writer, &a[k]); }
+    for (k = 0; k < 8; k++) { pthread_join(th[k], NULL); fails += a[k].fails; }
+    t = now_s() - t0;
+    if (fails || ngs_stats(db, &st) != NGS_OK || st.facts != (uint64_t)per * 8) DIE("D2 fails %d", fails);
+    if (ngs_verify(db, NULL, 0) != NGS_OK) DIE("D2 verify");
+    printf("D2 sealed batches (8 threads x100, durable): %u facts in %.2f s = %.0f facts/s\n", per * 8, t, per * 8 / t);
   }
   ngs_close(db);
   printf("SCORECARD OK\n");
