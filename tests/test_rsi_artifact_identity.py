@@ -243,3 +243,15 @@ def test_swap_and_restore_during_evaluation_cannot_change_the_scored_bytes(artif
     receipt = evaluate_artifact(ledger, CONTEXT, artifact, "A", evaluate, KEY)
     assert seen == [good]
     assert receipt.candidate_hash == artifact_hash(artifact)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="symlink semantics tested on POSIX")
+def test_reject_symlinked_ancestor_and_real_path_unchanged(tmp_path):
+    real = tmp_path / "real" / "art"
+    real.mkdir(parents=True)
+    (real / "a.txt").write_text("a")
+    baseline = artifact_hash(real)
+    (tmp_path / "alias").symlink_to(tmp_path / "real", target_is_directory=True)
+    with pytest.raises(ValueError, match="ancestor"):
+        artifact_hash(tmp_path / "alias" / "art")
+    assert artifact_hash(real) == baseline

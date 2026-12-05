@@ -39,6 +39,21 @@ def _checked_stat(path: Path) -> os.stat_result:
     return info
 
 
+# Platform-level aliases (macOS /tmp, /var, /etc point into /private) are not attacker-placed.
+_SYSTEM_ALIASES = frozenset({"/tmp", "/var", "/etc"})
+
+
+def _assert_no_link_ancestors(root: Path) -> None:
+    """Refuse a symlink/reparse-point ANCESTOR; lstat on the leaf alone traverses them silently."""
+    reparse = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
+    for ancestor in Path(os.path.abspath(root)).parents:
+        if os.name != "nt" and str(ancestor) in _SYSTEM_ALIASES:
+            continue
+        info = ancestor.lstat()
+        if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & reparse:
+            raise ValueError("Artifact root has a link or reparse-point ancestor")
+
+
 def artifact_hash(root: str | Path) -> str:
     """Digest sorted relative names, structure, bytes and executable flags.
 
@@ -49,6 +64,7 @@ def artifact_hash(root: str | Path) -> str:
     root = Path(root)
     if not stat.S_ISDIR(_checked_stat(root).st_mode):
         raise ValueError("Artifact root must be a directory")
+    _assert_no_link_ancestors(root)
     canonical_root = root.resolve()
     entries = []
     for directory, dirs, files in os.walk(root, followlinks=False):
