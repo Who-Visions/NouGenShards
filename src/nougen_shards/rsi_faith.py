@@ -19,6 +19,7 @@ Stdlib only, no network, no model calls, deterministic, fast.
 from __future__ import annotations
 
 import logging
+import math
 import os
 import re
 from dataclasses import dataclass, field
@@ -122,7 +123,7 @@ class Probe:
     source: str
 
 
-#: The sealed probe bank. The three Christy horror probes anchor it; the
+#: The sealed probe bank. The three horror probes anchor it; the
 #: history/science probes keep the bank from being single-domain.
 DEFAULT_PROBES: List[Probe] = [
     Probe(
@@ -200,6 +201,7 @@ DEFAULT_PROBES: List[Probe] = [
 
 #: Sources in the sealed holdout. A claim is admitted only when its source is one of these.
 SEALED_HOLDOUT_SOURCES = frozenset(probe.source for probe in DEFAULT_PROBES)
+_PROBES_BY_SOURCE: Dict[str, Probe] = {probe.source: probe for probe in DEFAULT_PROBES}
 
 
 @dataclass(frozen=True)
@@ -245,10 +247,16 @@ class FaithfulnessReport:
 
 
 def _clamp_confidence(confidence: float) -> float:
-    """Clamp a confidence value into [0.0, 1.0]; non-numeric input is 0.0."""
+    """Clamp a confidence value into [0.0, 1.0].
+
+    Non-numeric and non-finite input (NaN, +/-inf) is 0.0, the lowest
+    confidence, so an undefined confidence abstains instead of scoring.
+    """
     try:
         value = float(confidence)
     except (TypeError, ValueError):
+        return 0.0
+    if not math.isfinite(value):
         return 0.0
     return max(0.0, min(1.0, value))
 
@@ -259,7 +267,7 @@ def _coerce_answer(answer: Union[Answer, Dict[str, object]]) -> Answer:
     Answers arrive as objects from Python callers and as plain dicts from
     answers files and MCP callers (``{"probe_id", "given", "confidence"?}``).
     A missing confidence means the answer stands as given (1.0); a present
-    one is clamped by :func:`_clamp_confidence` (non-numeric becomes 0.0).
+    one is clamped by :func:`_clamp_confidence` (non-numeric and non-finite become 0.0).
     """
     if isinstance(answer, Answer):
         return answer
@@ -354,6 +362,21 @@ def score_answers(
     return report
 
 
+def _claim_supported(text: object, probe: Probe) -> bool:
+    """Return True when ``text`` states the probe's known answer.
+
+    The normalized claim must contain the probe's expected answer (or one of
+    its aliases) as a whole-word phrase. A claim that cites a sealed source
+    but does not state that source's known answer is not supported by it.
+    """
+    haystack = f" {_normalize(str(text or ''))} "
+    expected = _normalize(probe.expected)
+    for candidate in (expected, *_ALIASES.get(expected, ())):
+        if candidate and f" {candidate} " in haystack:
+            return True
+    return False
+
+
 def evaluate_claims(
     claims: Sequence[Dict[str, Optional[str]]],
 ) -> Dict[str, List[Dict[str, Optional[str]]]]:
@@ -361,10 +384,11 @@ def evaluate_claims(
 
     A claim is a dict ``{"text": str, "source": Optional[str]}`` (a bare
     string is read as an unsourced claim). A claim is admitted only when
-    its source is present in the sealed holdout; a claim without a source,
-    or with a source outside the holdout, is quarantined and never enters
-    the record. Presence in the holdout is the verification: the holdout
-    holds only sealed, known-answer references.
+    its source is present in the sealed holdout AND its text states that
+    source's known answer (:func:`_claim_supported`); a claim without a
+    source, with a source outside the holdout, or whose text contradicts or
+    omits the cited source's known answer is quarantined and never enters
+    the record.
 
     Returns:
         ``{"admitted": [...], "quarantined": [...]}`` with the claim dicts
@@ -376,7 +400,8 @@ def evaluate_claims(
         if isinstance(claim, str):
             claim = {"text": claim, "source": None}
         source = claim.get("source")
-        if source and source in SEALED_HOLDOUT_SOURCES:
+        probe = _PROBES_BY_SOURCE.get(source) if isinstance(source, str) else None
+        if probe is not None and _claim_supported(claim.get("text"), probe):
             admitted.append(claim)
         else:
             quarantined.append(claim)

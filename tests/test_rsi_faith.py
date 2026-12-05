@@ -17,7 +17,7 @@ def _answer(probe_id: str, given: str, confidence: float = 0.9) -> Answer:
     return Answer(probe_id=probe_id, given=given, confidence=confidence)
 
 
-def test_default_probes_include_the_three_christy_horror_probes():
+def test_default_probes_include_the_three_horror_probes():
     by_id = {probe.id: probe for probe in rsi_faith.DEFAULT_PROBES}
     assert len(rsi_faith.DEFAULT_PROBES) >= 8
     assert by_id["blair-witch-state"].expected == "Maryland"
@@ -147,6 +147,33 @@ def test_falsification_gate_quarantines_unsourced_claims():
         "Rob Zombie directed the 2007 Halloween remake"
     ]
     assert len(outcome["quarantined"]) == 2
+
+
+def test_falsification_gate_refuses_valid_source_with_mismatched_claim_text():
+    outcome = rsi_faith.evaluate_claims(
+        [
+            {"text": "The Blair Witch Project is set in California.",
+             "source": "sealed-holdout:blair-witch-project#setting"},
+            {"text": "The Blair Witch Project is set in Maryland.",
+             "source": "sealed-holdout:blair-witch-project#setting"},
+            {"text": "", "source": "sealed-holdout:blair-witch-project#setting"},
+        ]
+    )
+    assert [claim["text"] for claim in outcome["admitted"]] == [
+        "The Blair Witch Project is set in Maryland."
+    ]
+    assert len(outcome["quarantined"]) == 2
+
+
+@pytest.mark.parametrize("bad", [float("nan"), float("inf"), float("-inf")])
+def test_non_finite_confidence_is_lowest_and_abstains(bad):
+    assert rsi_faith._clamp_confidence(bad) == 0.0
+    probes = rsi_faith.DEFAULT_PROBES[:3]
+    answers = [{"probe_id": probes[0].id, "given": probes[0].expected, "confidence": bad}]
+    report = rsi_faith.score_answers(answers, probes)
+    assert report.correct == 0
+    assert report.abstained == 3
+    assert report.gate == "block"
 
 
 def test_self_check_catches_a_tampered_report():
