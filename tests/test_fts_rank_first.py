@@ -236,3 +236,20 @@ def test_run_db_scans_uses_derived_deadline(monkeypatch):
     assert out[1] == ([1], False)
     assert out[2] == ([], True)
     assert elapsed < 0.6 + 0.3
+
+
+def test_rank_first_reads_one_snapshot_and_leaves_no_open_transaction(vault):
+    """The three statements share a read transaction, and it is always closed."""
+    statements = []
+    vault.set_trace_callback(statements.append)
+    try:
+        rows = shards._fts_rank_first_fetch(vault, '"alpha"', 5, "global", False, WEIGHTS)
+    finally:
+        vault.set_trace_callback(None)
+    assert len(rows) == 5
+    assert statements[0].strip().upper() == "BEGIN"
+    assert statements[-1].strip().upper() == "ROLLBACK"
+    assert not vault.in_transaction
+    with pytest.raises(Exception):
+        shards._fts_rank_first_fetch(vault, '"unbalanced', 5, "global", False, WEIGHTS)
+    assert not vault.in_transaction

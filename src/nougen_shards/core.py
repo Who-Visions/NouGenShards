@@ -2852,6 +2852,25 @@ def _fts_joined_fetch(conn, match_expr: str, limit: int, domain_key,
 
 def _fts_rank_first_fetch(conn, match_expr: str, limit: int, domain_key,
                           include_research: bool, weights: tuple) -> list:
+    """_fts_rank_first_steps inside one read transaction.
+
+    The joined form is a single statement and so reads one snapshot. The
+    rank-first form is three statements; without a transaction a concurrent
+    write between them could change a row after it was ranked or filtered.
+    """
+    own_txn = not conn.in_transaction
+    if own_txn:
+        conn.execute("BEGIN")
+    try:
+        return _fts_rank_first_steps(conn, match_expr, limit, domain_key,
+                                     include_research, weights)
+    finally:
+        if own_txn and conn.in_transaction:
+            conn.rollback()
+
+
+def _fts_rank_first_steps(conn, match_expr: str, limit: int, domain_key,
+                          include_research: bool, weights: tuple) -> list:
     """Rank inside shards_fts first, then fetch only the top rows from shards.
 
     Same rows in the same order as _fts_joined_fetch. The ranked fetch reads
