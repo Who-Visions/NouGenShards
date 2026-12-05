@@ -1952,6 +1952,100 @@ def rsi_rollback(version: int) -> str:
     return json.dumps(_run_review_ts(["rsi", "rollback", str(int(version))], timeout=120))
 
 
+@mcp.tool()
+def faithfulness_run(answers_json: str = "") -> str:
+    """Run the RSI faithfulness harness and persist a standalone faith_<timestamp>.json report.
+
+    Args:
+        answers_json: Optional JSON list of {probe_id, given, confidence} answers;
+            empty runs the harness in self-probe mode.
+    """
+    return _faithfulness_run_impl(answers_json)
+
+
+def _faithfulness_run_impl(answers_json: str = "") -> str:
+    """Run the harness (lazy rsi_faith import) and return the report as a JSON string."""
+    try:
+        from . import rsi_faith
+    except ImportError:
+        return json.dumps({"status": "error", "error": "rsi_faith module is not available in this checkout"})
+    from . import rsi
+    answers = None
+    if (answers_json or "").strip():
+        try:
+            answers = json.loads(answers_json)
+        except json.JSONDecodeError as exc:
+            return json.dumps({"status": "error", "error": f"answers_json is not valid JSON: {exc}"})
+        if not isinstance(answers, list):
+            return json.dumps({"status": "error", "error": "answers_json must hold a JSON list of answer objects"})
+    report = rsi_faith.run_faithfulness(answers=answers)
+    data = report.to_dict()
+    from datetime import datetime, timezone
+
+    # Microsecond resolution, matching cli._faithfulness_timestamp: two runs
+    # in the same second must not clobber each other's report.
+    report_path = rsi._reports_dir() / f"faith_{datetime.now(timezone.utc).strftime('%Y-%m-%dT%H%M%S%fZ')}.json"
+    report_path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    data["report_path"] = str(report_path)
+    return json.dumps(data, indent=2)
+
+
+@mcp.tool()
+def faithfulness_status() -> str:
+    """Latest RSI faithfulness report: standalone faith_*.json, else the faithfulness section of the latest rsi_*.json. Read-only."""
+    return _faithfulness_status_impl()
+
+
+def _faithfulness_status_impl() -> str:
+    """Read the latest faithfulness report and return it as a JSON string."""
+    from . import rsi
+    reports_dir = rsi._reports_dir()
+    faith_files = sorted(reports_dir.glob("faith_*.json"), reverse=True)
+    if faith_files:
+        try:
+            data = json.loads(faith_files[0].read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            return json.dumps({"status": "error", "error": str(exc)})
+        return json.dumps(data, indent=2)
+    rsi_files = sorted(reports_dir.glob("rsi_*.json"), reverse=True)
+    for path in rsi_files:
+        try:
+            latest = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        section = latest.get("faithfulness")
+        if isinstance(section, dict):
+            return json.dumps(section, indent=2)
+    return json.dumps({"status": "no_runs_yet"})
+
+
+@mcp.tool()
+def faithfulness_score(answers_json: str) -> str:
+    """Score an answers JSON list against the default probes without a full harness cycle.
+
+    Args:
+        answers_json: JSON list of {probe_id, given, confidence} answers.
+    """
+    return _faithfulness_score_impl(answers_json)
+
+
+def _faithfulness_score_impl(answers_json: str) -> str:
+    """Score answers via the lazy-imported rsi_faith module; return the result as a JSON string."""
+    try:
+        from . import rsi_faith
+    except ImportError:
+        return json.dumps({"status": "error", "error": "rsi_faith module is not available in this checkout"})
+    try:
+        answers = json.loads(answers_json)
+    except (json.JSONDecodeError, TypeError) as exc:
+        return json.dumps({"status": "error", "error": f"answers_json is not valid JSON: {exc}"})
+    if not isinstance(answers, list):
+        return json.dumps({"status": "error", "error": "answers_json must hold a JSON list of answer objects"})
+    result = rsi_faith.score_answers(answers, rsi_faith.DEFAULT_PROBES)
+    data = result.to_dict() if hasattr(result, "to_dict") else result
+    return json.dumps(data, indent=2)
+
+
 def _pr_tool(name: str):
     """Import a tools/pr_reviewer module (verdicts, reverse) from the repo checkout."""
     import importlib.util
