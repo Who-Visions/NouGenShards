@@ -1,0 +1,99 @@
+{
+  "doc": "/home/hatch/workspace/research-lab/bench/xda-bonsai-studio-local-image-model.md",
+  "question": "In the 'OPEN LATE' neon sign test, how did Firefly, ChatGPT, Niji Journey, and Bonsai Studio each handle the text and its reflection in the puddle?",
+  "model": "claude-haiku-5-5",
+  "prices": {
+    "in": 1.0,
+    "out": 5.0,
+    "read": 0.1,
+    "write": 2.0
+  },
+  "rounds": 2,
+  "arms": {
+    "ngs": [
+      {
+        "input": 4,
+        "cache_write": 650,
+        "cache_read": 0,
+        "output": 267,
+        "stop": "end_turn",
+        "text": "Firefly was the only one that flipped the reflected words upside down, as a real puddle would. ChatGPT kept the reflected text right way up, which looked nice but wasn't physically accurate. Niji Journey mangled the reflected text in all four of its versions.\n\nBonsai Studio struggled with the primary text at first: with Steps set to 4, it produced \"OPDPEIN LATE,\" and raising Steps to 6 fixed the sign text. However, neither 4 nor 6 steps produced a correct water reflection. The author tried 20 steps but got a \"taking too long\" error, presumably because the phone couldn't handle it. Bonsai did get text right without the reflection at a higher Steps setting, and its neon lighting and color were strong, with light bleeding onto the wet asphalt and convincing road grain.",
+        "round": 1,
+        "cost": 0.002639
+      },
+      {
+        "input": 4,
+        "cache_write": 0,
+        "cache_read": 650,
+        "output": 278,
+        "stop": "end_turn",
+        "text": "Firefly was the only tool that flipped the reflected text upside down, as a real puddle would. ChatGPT got the primary text right but left the reflection the right way up, which looks nice but isn't physically accurate. Niji Journey mangled the reflected text in all four of its versions.\n\nBonsai Studio struggled with the primary text at first: with Steps at 4 it produced \"OPDPEIN LATE,\" and raising Steps to 6 fixed the sign. However, neither 4 nor 6 steps produced a correct water reflection. The author tried 20 steps, but the phone returned a \"taking too long\" error, so they presumed it couldn't handle that setting. Bonsai did render text correctly without the reflection at the higher Steps setting, and its neon lighting and wet-asphalt grain looked photographic. Successful generations also took over a minute.",
+        "round": 2,
+        "cost": 0.001459
+      }
+    ],
+    "raw": [
+      {
+        "input": 4,
+        "cache_write": 2081,
+        "cache_read": 0,
+        "output": 231,
+        "stop": "end_turn",
+        "text": "Firefly was the only one to correctly flip the reflected words upside down, as a puddle would show them in real life. ChatGPT kept the reflection right side up, which looked nice but isn't how water works. Niji Journey mangled the reflection in all four of its versions.\n\nBonsai Studio handled the primary text poorly at its first setting: at 4 steps it produced \"OPDPEIN LATE.\" At 6 steps it got the sign text right, but neither 4 nor 6 steps produced a correct water reflection. The author tried 20 steps, but the phone gave a \"taking too long\" error. Bonsai's strengths were the lighting, color, and the wet asphalt texture, which made the image look photographic.",
+        "round": 1,
+        "cost": 0.005321
+      },
+      {
+        "input": 4,
+        "cache_write": 0,
+        "cache_read": 2081,
+        "output": 535,
+        "stop": "end_turn",
+        "text": "**Firefly** was the only one to flip the reflected words upside down, as a real puddle would. It also handled the primary text, colors, textures, and mood well.\n\n**ChatGPT** got the main sign text and the overall look right, but it left the reflection the right way up, which the author said looks nice but isn't how water works.\n\n**Niji Journey** mangled the reflection in all four of its versions.\n\n**Bonsai Studio** struggled with the text at first. At 4 steps it produced \"OPDPEIN LATE.\" At 6 steps the sign text was correct, but neither setting produced a correct water reflection. The author tried 20 steps, but the phone returned a \"taking too long\" error. Without the reflection, the higher-step result had correct text, and the author said its lighting and color were strong. The neon bleeds onto the wet asphalt, and the road has convincing grain.",
+        "round": 2,
+        "cost": 0.0028871
+      }
+    ]
+  },
+  "order": "shards-first",
+  "ngs_ingest": {
+    "ingested": 4,
+    "sections": [
+      "XDA Bonsai Studio (bench) \u2014 Int",
+      "XDA Bonsai Studio (bench) \u2014 Meet Bonsai Stud",
+      "XDA Bonsai Studio (bench) \u2014 How Bonsai Studio holds up against the flagshi",
+      "XDA Bonsai Studio (bench) \u2014 Unlimited generation changes how they use "
+    ]
+  },
+  "recalled_chars": 1652,
+  "recall": {
+    "source": "ngs",
+    "k": 5,
+    "token_budget": 4000,
+    "token_budget_unit": "engine tokens (chars/4 estimate); 4000 tokens is the same NUMBER as the fleet's 4000-char budget but ~4x the chars. R4: the budget binds, not k -- hits are returned in rank order until it is spent, past k when it allows; a fact that does not fit full is skipped for a smaller one that does, and a title-only stub is returned only for the highest-ranked deferred facts needed to reach k.",
+    "query": "In the 'OPEN LATE' neon sign test, how did Firefly, ChatGPT, Niji Journey, and Bonsai Studio each handle the text and its reflection in the puddle?",
+    "abstained": 0,
+    "arms_complete": 14,
+    "timed_out": 0,
+    "tokens_used": 432,
+    "tokens_budget": 4000,
+    "best_confidence": 0.7,
+    "min_confidence": 0.35,
+    "confidence_calibrated": 0,
+    "hits": [
+      {
+        "title": "XDA Bonsai Studio (bench) \u2014 How Bonsai Studio holds up against the flagshi",
+        "score": 1.72171,
+        "confidence": 0.7,
+        "tokens": 432,
+        "stub": 0
+      }
+    ]
+  },
+  "totals": {
+    "ngs": 0.004098,
+    "raw": 0.0082081,
+    "ratio": 2.0029526598340652,
+    "saved_pct": 50.07370767900001
+  }
+}

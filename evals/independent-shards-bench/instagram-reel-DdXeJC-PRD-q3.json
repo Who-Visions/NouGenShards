@@ -1,0 +1,96 @@
+{
+  "doc": "instagram-reel-DdXeJC-PRD.md",
+  "question": "Which single offer is the largest, and for how much?",
+  "model": "claude-haiku-5-5",
+  "prices": {
+    "in": 1.0,
+    "out": 5.0,
+    "read": 0.1,
+    "write": 2.0
+  },
+  "rounds": 2,
+  "arms": {
+    "ngs": [
+      {
+        "input": 4,
+        "cache_write": 1338,
+        "cache_read": 0,
+        "output": 372,
+        "stop": "end_turn",
+        "text": "The largest offer is **Google Cloud at $350,000**, according to the headline amount in the reel.\n\nThe reel's own description for Google Cloud says it \"provides up to $200,000 in credits,\" which conflicts with the $350,000 headline. The $350,000 figure is therefore not supported by the reel's text, and the actual credit may be closer to $200,000.\n\nThe next largest headline amounts are Cloudflare at $250,000 and Microsoft at $150,000. Cloudflare's description says it offers tiered credits from $5,000 to $250,000 depending on funding stage, so $250,000 is a ceiling rather than a guaranteed amount.\n\nThe reel's overlay claims \"$1.5M worth\" of credits, but the 16 listed headline amounts add up to $1,785,000, so the total doesn't match the overlay either.",
+        "round": 1,
+        "cost": 0.00454
+      },
+      {
+        "input": 4,
+        "cache_write": 0,
+        "cache_read": 1338,
+        "output": 377,
+        "stop": "end_turn",
+        "text": "The largest offer is **Google Cloud at $350,000**, according to its header amount.\n\nThe reel's own description for Google Cloud says \"up to $200,000,\" so the headline figure and the description disagree. If you use the description, the largest offer is **Cloudflare at up to $250,000**, which is also the top tier of its stated range ($5,000 to $250,000 based on funding stage).\n\nThe 16 header amounts also sum to $1,785,000, not the $1.5M in the overlay, so the reel's totals are inconsistent. Check each provider's current terms before relying on any of these figures.",
+        "round": 2,
+        "cost": 0.0020228
+      }
+    ],
+    "raw": [
+      {
+        "input": 4,
+        "cache_write": 1328,
+        "cache_read": 0,
+        "output": 268,
+        "stop": "end_turn",
+        "text": "The largest offer is **Google Cloud at $350,000** (item 1 in the list).\n\nThe document's own description for Google Cloud says it \"Provides up to $200,000 in credits,\" which conflicts with the $350,000 header. Because the reel's figures are internally inconsistent, the $350,000 amount is unverified.\n\nThe next largest headline figures are Microsoft and Mixpanel at $150,000 each. Cloudflare's header is $250,000, but its description says tiered credits run \"from $5,000 to $250,000 based on funding stage,\" so its top figure is also conditional.",
+        "round": 1,
+        "cost": 0.004
+      },
+      {
+        "input": 4,
+        "cache_write": 0,
+        "cache_read": 1328,
+        "output": 301,
+        "stop": "end_turn",
+        "text": "The largest offer is **Google Cloud at $350,000**, according to its header amount.\n\nHowever, the offer's own description says Google Cloud \"Provides up to $200,000 in credits for cloud services and infrastructure.\" The document doesn't reconcile these two figures, so the $350,000 header may be overstated. Based on the description, $200,000 is the largest concrete credit amount stated for Google Cloud.\n\nIf the question is limited to header amounts, Google Cloud ($350,000) is the largest. Other offers at or near the top are Cloudflare ($250,000), Microsoft ($150,000), and Mixpanel ($150,000).",
+        "round": 2,
+        "cost": 0.0016418
+      }
+    ]
+  },
+  "order": "raw-first",
+  "ngs_ingest": {
+    "ingested": 1,
+    "sections": [
+      "Instagram reel DdXeJC-PRD \u2014 Int"
+    ]
+  },
+  "recalled_chars": 3107,
+  "recall": {
+    "source": "ngs",
+    "k": 5,
+    "token_budget": 4000,
+    "token_budget_unit": "engine tokens (chars/4 estimate); 4000 tokens is the same NUMBER as the fleet's 4000-char budget but ~4x the chars. R4: the budget binds, not k -- hits are returned in rank order until it is spent, past k when it allows; a fact that does not fit full is skipped for a smaller one that does, and a title-only stub is returned only for the highest-ranked deferred facts needed to reach k.",
+    "query": "Which single offer is the largest, and for how much?",
+    "abstained": 0,
+    "arms_complete": 14,
+    "timed_out": 0,
+    "tokens_used": 819,
+    "tokens_budget": 4000,
+    "best_confidence": 0.7,
+    "min_confidence": 0.35,
+    "confidence_calibrated": 0,
+    "hits": [
+      {
+        "title": "Instagram reel DdXeJC-PRD \u2014 Int",
+        "score": 2.93841,
+        "confidence": 0.7,
+        "tokens": 819,
+        "stub": 0
+      }
+    ]
+  },
+  "totals": {
+    "ngs": 0.0065628,
+    "raw": 0.0056418,
+    "ratio": 0.8596635582373378,
+    "saved_pct": -16.32457726257577
+  }
+}

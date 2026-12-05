@@ -1,0 +1,99 @@
+{
+  "doc": "/home/hatch/workspace/research-lab/bench/xda-bonsai-studio-local-image-model.md",
+  "question": "What is Bonsai Studio, who makes it, and what image model does it run?",
+  "model": "claude-haiku-5-5",
+  "prices": {
+    "in": 1.0,
+    "out": 5.0,
+    "read": 0.1,
+    "write": 2.0
+  },
+  "rounds": 2,
+  "arms": {
+    "ngs": [
+      {
+        "input": 4,
+        "cache_write": 609,
+        "cache_read": 0,
+        "output": 257,
+        "stop": "end_turn",
+        "text": "Bonsai Studio is an iPhone app for generating images locally and offline, so nothing is sent to a server. It comes from PrismML, the lab behind the Bonsai 27B model, and its company philosophy centers on getting capable models running on hardware people already own.\n\nThe app runs Bonsai Image 4B, a compressed version of Black Forest Labs' FLUX.2 Klein 4B. Its main weights are stored as just -1, 0, or +1 rather than full-precision numbers, which is why the default model is called ternary. This shrinks the 7.75GB transformer to 1.21GB. A smaller 1-bit version is also available for phones with tighter memory. PrismML recommends an iPhone 15 Pro or newer with at least 8GB of RAM for the app.",
+        "round": 1,
+        "cost": 0.002507
+      },
+      {
+        "input": 4,
+        "cache_write": 0,
+        "cache_read": 609,
+        "output": 241,
+        "stop": "end_turn",
+        "text": "Bonsai Studio is a local, offline image generation app for iPhone. It's made by PrismML, the same lab behind the Bonsai 27B model the author runs locally. PrismML focuses on getting capable models to run on hardware people already own.\n\nThe app runs Bonsai Image 4B, a compressed version of Black Forest Labs' FLUX.2 Klein 4B. Its main weights are stored as just -1, 0, or +1, which is why the default model is called \"ternary.\" This shrinks the 7.75GB transformer to 1.21GB. A smaller 1-bit version is also available for phones with tighter memory. PrismML recommends an iPhone 15 Pro or newer with at least 8GB of RAM for the app.",
+        "round": 2,
+        "cost": 0.0012699
+      }
+    ],
+    "raw": [
+      {
+        "input": 4,
+        "cache_write": 2041,
+        "cache_read": 0,
+        "output": 232,
+        "stop": "end_turn",
+        "text": "Bonsai Studio is a free iPhone app for generating images locally on your device, with no sign-in or server involved. It is made by PrismML, the same lab behind the Bonsai 27B language model the author uses as a primary local LLM.\n\nThe app runs Bonsai Image 4B, a compressed version of Black Forest Labs' FLUX.2 Klein 4B. Its main weights are stored as just -1, 0, or +1 (hence \"ternary\"), which shrinks the 7.75GB transformer to about 1.21GB. A smaller 1-bit version is also available for phones with tighter memory. PrismML recommends an iPhone 15 Pro or newer with at least 8GB of RAM.",
+        "round": 1,
+        "cost": 0.005246
+      },
+      {
+        "input": 4,
+        "cache_write": 0,
+        "cache_read": 2041,
+        "output": 232,
+        "stop": "end_turn",
+        "text": "Bonsai Studio is a free iPhone app for generating images locally and offline, so nothing is sent to a server. It is made by PrismML, the same lab behind the Bonsai 27B language model the author uses as a primary local model.\n\nThe app runs Bonsai Image 4B, a compressed version of Black Forest Labs' FLUX.2 Klein 4B. Its main weights are stored as just -1, 0, or +1, which is why the default model is called ternary and shrinks a 7.75GB transformer to 1.21GB. A smaller 1-bit version is also available for phones with less memory. PrismML recommends an iPhone 15 Pro or newer with at least 8GB of RAM for the app.",
+        "round": 2,
+        "cost": 0.0013681
+      }
+    ]
+  },
+  "order": "shards-first",
+  "ngs_ingest": {
+    "ingested": 4,
+    "sections": [
+      "XDA Bonsai Studio (bench) \u2014 Int",
+      "XDA Bonsai Studio (bench) \u2014 Meet Bonsai Stud",
+      "XDA Bonsai Studio (bench) \u2014 How Bonsai Studio holds up against the flagshi",
+      "XDA Bonsai Studio (bench) \u2014 Unlimited generation changes how they use "
+    ]
+  },
+  "recalled_chars": 1661,
+  "recall": {
+    "source": "ngs",
+    "k": 5,
+    "token_budget": 4000,
+    "token_budget_unit": "engine tokens (chars/4 estimate); 4000 tokens is the same NUMBER as the fleet's 4000-char budget but ~4x the chars. R4: the budget binds, not k -- hits are returned in rank order until it is spent, past k when it allows; a fact that does not fit full is skipped for a smaller one that does, and a title-only stub is returned only for the highest-ranked deferred facts needed to reach k.",
+    "query": "What is Bonsai Studio, who makes it, and what image model does it run?",
+    "abstained": 0,
+    "arms_complete": 14,
+    "timed_out": 0,
+    "tokens_used": 428,
+    "tokens_budget": 4000,
+    "best_confidence": 0.7,
+    "min_confidence": 0.35,
+    "confidence_calibrated": 0,
+    "hits": [
+      {
+        "title": "XDA Bonsai Studio (bench) \u2014 Meet Bonsai Stud",
+        "score": 1.71446,
+        "confidence": 0.7,
+        "tokens": 428,
+        "stub": 0
+      }
+    ]
+  },
+  "totals": {
+    "ngs": 0.0037769,
+    "raw": 0.0066140999999999995,
+    "ratio": 1.7511980724933145,
+    "saved_pct": 42.896236827383916
+  }
+}
