@@ -3237,6 +3237,7 @@ def get_parser():
     p_studio.add_argument("--json", action="store_true")
 
     # cloudflare fleet
+    subparsers.add_parser("backup", help="Hot-backup, verify and prune the shard vault: backup [run|verify|list] (see nougen backup -h)")
     p_cf = subparsers.add_parser("cf", help="Cloudflare Fleet Engine: deploy, secrets, D1, KV, R2, and Workers AI")
     p_cf.add_argument("cf_args", nargs=argparse.REMAINDER, help="Arguments passed to tools/wrangler_fleet.py")
 
@@ -4864,6 +4865,11 @@ def main():
             argparse.Namespace(command="relay", relay_args=sys.argv[2:]),
         )
         return
+    if sys.argv[1] == "backup":
+        # Pass-through (like relay): the module owns its own argparse, so
+        # `nougen backup verify --full` etc. never touch the main parser.
+        from . import shard_backup
+        sys.exit(shard_backup.main(sys.argv[2:]))
     if sys.argv[1] == "open":
         cmd_open(argparse.Namespace(command="open", open_args=sys.argv[2:]))
         return
