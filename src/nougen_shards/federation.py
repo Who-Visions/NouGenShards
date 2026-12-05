@@ -256,11 +256,7 @@ def federated_retrieve(query: str, limit: int = 3, query_embedding: Optional[Lis
     # caller's transport gives up (MCP connectors were timing out while lanes
     # dawdled). Lanes that miss the deadline are skipped with a log line and
     # the partial answer ships. Env-first (Rule 0.2), logged fallback.
-    try:
-        deadline_s = float(_os.environ.get("NOUGEN_RECALL_DEADLINE_S", "20.0"))
-    except ValueError:
-        logger.warning("NOUGEN_RECALL_DEADLINE_S invalid; falling back to 20.0")
-        deadline_s = 20.0
+    deadline_s = core.recall_deadline_s()
 
     import time as _time
     started = _time.monotonic()
