@@ -130,3 +130,25 @@ def test_dir_swapped_for_symlink_between_scan_and_open_is_refused(tmp_path: Path
             pytest.fail("snapshot must not be handed out")
     assert swapped
 
+
+
+@posix_only
+def test_regular_file_replaced_between_scan_and_open_is_refused(tmp_path: Path, monkeypatch):
+    src = tmp_path / "src"
+    src.mkdir()
+    (src / "f.txt").write_text("original")
+    real_open = os.open
+    swapped = []
+
+    def swapping_open(path, flags, *args, **kwargs):
+        if path == "f.txt" and not swapped:
+            swapped.append(True)
+            (src / "f.txt").rename(src / "moved.txt")
+            (src / "f.txt").write_text("replacement")
+        return real_open(path, flags, *args, **kwargs)
+
+    monkeypatch.setattr(os, "open", swapping_open)
+    with pytest.raises(SnapshotRefused, match="replaced"):
+        with evaluator_readonly_snapshot(src):
+            pytest.fail("snapshot must not be handed out")
+    assert swapped

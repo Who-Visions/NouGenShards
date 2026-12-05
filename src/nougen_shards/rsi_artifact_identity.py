@@ -46,6 +46,8 @@ _SYSTEM_ALIASES = frozenset({"/tmp", "/var", "/etc"})
 def _assert_no_link_ancestors(root: Path) -> None:
     """Refuse a symlink/reparse-point ANCESTOR; lstat on the leaf alone traverses them silently."""
     reparse = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
+    if ".." in Path(root).parts:  # abspath would collapse `alias/..` past a link before it is checked
+        raise ValueError("Artifact root must not contain '..' components")
     for ancestor in Path(os.path.abspath(root)).parents:
         if os.name != "nt" and str(ancestor) in _SYSTEM_ALIASES:
             continue

@@ -255,3 +255,14 @@ def test_reject_symlinked_ancestor_and_real_path_unchanged(tmp_path):
     with pytest.raises(ValueError, match="ancestor"):
         artifact_hash(tmp_path / "alias" / "art")
     assert artifact_hash(real) == baseline
+
+
+@pytest.mark.skipif(os.name != "posix", reason="symlink semantics tested on POSIX")
+def test_reject_dotdot_after_symlinked_component(tmp_path):
+    outside = tmp_path / "outside"
+    (outside / "nested").mkdir(parents=True)
+    (outside / "artifact").mkdir()
+    (outside / "artifact" / "a.txt").write_text("a")
+    (tmp_path / "alias").symlink_to(outside / "nested", target_is_directory=True)
+    with pytest.raises(ValueError, match=r"\.\."):
+        artifact_hash(tmp_path / "alias" / ".." / "artifact")

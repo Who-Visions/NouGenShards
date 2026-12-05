@@ -42,9 +42,11 @@ _DIR_FLAGS = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLL
 _HAS_DIR_FD = os.open in os.supports_dir_fd and os.scandir in os.supports_fd and hasattr(os, "O_NOFOLLOW")
 
 
-def _write_regular(fd: int, label: str, target: Path) -> None:
+def _write_regular(fd: int, label: str, target: Path, scanned: os.stat_result) -> None:
     try:
         fst = os.fstat(fd)
+        if (fst.st_dev, fst.st_ino) != (scanned.st_dev, scanned.st_ino):
+            raise SnapshotRefused(f"{label}: file replaced after scan")
         if not stat.S_ISREG(fst.st_mode) or fst.st_nlink > 1:
             raise SnapshotRefused(f"{label}: not a plain single-link file")
         with os.fdopen(fd, "rb", closefd=False) as fh:
@@ -81,7 +83,7 @@ def _copy_dir_fd(dir_fd: int, label: str, dst: Path) -> None:
                 fd = os.open(entry.name, _OPEN_FLAGS, dir_fd=dir_fd)
             except OSError as exc:
                 raise SnapshotRefused(f"{child}: {exc.strerror}") from exc
-            _write_regular(fd, child, target)
+            _write_regular(fd, child, target, st)
         else:
             raise SnapshotRefused(f"{child}: symlink or special file")
 
@@ -108,7 +110,7 @@ def _copy_tree_strict(src: Path, dst: Path) -> None:
                 fd = os.open(entry.path, _OPEN_FLAGS)
             except OSError as exc:  # ELOOP: swapped for a symlink after the scan
                 raise SnapshotRefused(f"{entry.path}: {exc.strerror}") from exc
-            _write_regular(fd, entry.path, target)
+            _write_regular(fd, entry.path, target, st)
         else:
             raise SnapshotRefused(f"{entry.path}: symlink or special file")
 
