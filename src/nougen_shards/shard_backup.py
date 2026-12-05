@@ -100,6 +100,29 @@ def needed_bytes(dbs: List[Path]) -> int:
     return total
 
 
+VOLUMES_ROOT = Path("/Volumes")
+
+
+def require_mounted(dest_root: Path, volumes_root: Optional[Path] = None) -> None:
+    """A destination under /Volumes/<name> needs <name> to be a real mount.
+
+    An unmounted external disk leaves a plain (or absent) directory behind;
+    creating the backup tree there would silently fill the internal disk.
+    """
+    root = volumes_root or VOLUMES_ROOT
+    try:
+        rel = Path(os.path.abspath(dest_root)).relative_to(root)
+    except ValueError:
+        return
+    if not rel.parts:
+        raise BackupError(f"destination {dest_root} is the volumes root itself")
+    volume = root / rel.parts[0]
+    if not os.path.ismount(volume):
+        raise BackupError(
+            f"volume {volume} is not mounted; refusing to write {dest_root} "
+            f"(no fallback to the internal disk)")
+
+
 def check_disk(dest_root: Path, needed: int, free_override: Optional[int] = None) -> int:
     probe = dest_root
     while not probe.exists():
@@ -135,6 +158,7 @@ def run_backup(vault: Path, dest_root: Path, keep: int = DEFAULT_KEEP,
     if not dbs:
         raise BackupError(f"no shard databases found in {vault}")
     need = needed_bytes(dbs)
+    require_mounted(dest_root)
     dest_root.mkdir(parents=True, exist_ok=True)
     check_disk(dest_root, need, free_override)
     stamp = (now or datetime.now()).strftime("%Y%m%d-%H%M")

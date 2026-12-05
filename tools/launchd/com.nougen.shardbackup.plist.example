@@ -5,6 +5,8 @@
        cp src/nougen_shards/shard_backup.py ~/.nougen/bin/shard_backup.py
      Install: sed "s#__HOME__#$HOME#g" this > ~/Library/LaunchAgents/com.nougen.shardbackup.plist
               launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.nougen.shardbackup.plist
+     The destination is an external volume: if it is unmounted the job exits
+     non-zero (logged to shardbackup.err) and never falls back to the internal disk.
      Only bootstrap after a manual `nougen backup run --verify` succeeds. -->
 <plist version="1.0">
 <dict>
@@ -15,6 +17,8 @@
     <string>__HOME__/.nougen/bin/shard_backup.py</string>
     <string>run</string>
     <string>--verify</string>
+    <string>--dest</string>
+    <string>/Volumes/MAC PS4/nougen-backups/shards</string>
   </array>
   <key>StartCalendarInterval</key><dict><key>Hour</key><integer>3</integer><key>Minute</key><integer>30</integer></dict>
   <key>Nice</key><integer>15</integer>

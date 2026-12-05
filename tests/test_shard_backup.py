@@ -140,3 +140,23 @@ def test_cli_dispatch(vault, tmp_path):
                         "--dest", str(tmp_path / "bk"), "--verify"], capture_output=True, text=True)
     assert r.returncode == 0, r.stderr
     assert "verify ok" in r.stdout and "secrets" in r.stdout
+
+
+def test_unmounted_volume_dest_fails_cleanly_without_fallback(vault, tmp_path, monkeypatch, capsys):
+    vols = tmp_path / "Volumes"
+    vols.mkdir()
+    monkeypatch.setattr(sb, "VOLUMES_ROOT", vols)
+    dest = vols / "EXT DISK" / "nougen-backups" / "shards"
+    # absent mount point
+    with pytest.raises(sb.BackupError, match="not mounted"):
+        sb.run_backup(vault, dest, log=lambda *_: None)
+    assert not (vols / "EXT DISK").exists()  # nothing created
+    # stale plain directory left behind by an unmounted disk is not a mount either
+    (vols / "EXT DISK").mkdir()
+    assert sb.main(["run", "--vault", str(vault), "--dest", str(dest)]) == 1
+    assert "not mounted" in capsys.readouterr().err
+    assert list((vols / "EXT DISK").iterdir()) == []
+    # once it is a mount, the backup proceeds
+    monkeypatch.setattr(sb.os.path, "ismount", lambda p: str(p) == str(vols / "EXT DISK"))
+    out = sb.run_backup(vault, dest, log=lambda *_: None)
+    assert (out / "manifest.json").exists()
