@@ -2387,6 +2387,131 @@ def cmd_rsi(args):
             print(f"Latest RSI run: {latest['timestamp_utc']} - status={latest['status']}")
 
 
+def _faithfulness_timestamp() -> str:
+    """UTC timestamp in the compact form used by RSI report names.
+
+    Microsecond resolution: back-to-back CLI runs in the same second must
+    not clobber each other's report (verified Dec 4: two runs in one second
+    overwrote the first file).
+    """
+    from datetime import datetime, timezone
+
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H%M%S%fZ")
+
+
+def _load_answers_file(path: str) -> list:
+    """Load an answers JSON file, validating the [{probe_id, given, confidence}] shape.
+
+    Args:
+        path: Path to a JSON file holding a list of answer objects.
+
+    Returns:
+        The parsed list of answer dicts.
+
+    Raises:
+        OSError: If the file cannot be read.
+        json.JSONDecodeError: If the file is not valid JSON.
+        ValueError: If the payload is not a list of answer objects.
+    """
+    with open(path, "r", encoding="utf-8") as f:
+        data = json.load(f)
+    if not isinstance(data, list):
+        raise ValueError("--answers must hold a JSON list of {probe_id, given, confidence} objects")
+    for entry in data:
+        if not isinstance(entry, dict) or "probe_id" not in entry or "given" not in entry:
+            raise ValueError("each answer must be an object with probe_id and given")
+        if "confidence" in entry and not isinstance(entry["confidence"], (int, float)):
+            raise ValueError("confidence must be a number")
+    return data
+
+
+def _latest_faithfulness_report() -> dict | None:
+    """Latest standalone faith_*.json, else the faithfulness section of the latest rsi_*.json.
+
+    Returns:
+        The report dict, or None when neither source exists.
+    """
+    reports_dir = rsi._reports_dir()
+    faith_files = sorted(reports_dir.glob("faith_*.json"), reverse=True)
+    if faith_files:
+        with open(faith_files[0], "r", encoding="utf-8") as f:
+            return json.load(f)
+    rsi_files = sorted(reports_dir.glob("rsi_*.json"), reverse=True)
+    for path in rsi_files:
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                latest = json.load(f)
+        except (OSError, json.JSONDecodeError):
+            continue
+        section = latest.get("faithfulness")
+        if isinstance(section, dict):
+            return section
+    return None
+
+
+def cmd_faithfulness(args):
+    """RSI faithfulness harness: score answers against known probes, gate on the result.
+
+    Lazy-imports rsi_faith (the harness module) so cli.py still imports when
+    the module is absent; the harness is then reported unavailable, not a crash.
+    """
+    try:
+        from . import rsi_faith
+    except ImportError:
+        print("Error: rsi_faith module is not available in this checkout", file=sys.stderr)
+        return
+    is_json = getattr(args, "json", False)
+    if args.action == "run":
+        answers = None
+        if getattr(args, "answers", None):
+            try:
+                answers = _load_answers_file(args.answers)
+            except (OSError, json.JSONDecodeError, ValueError) as exc:
+                print(json.dumps({"status": "error", "error": str(exc)}), file=sys.stderr)
+                raise SystemExit(2) from exc
+        report = rsi_faith.run_faithfulness(answers=answers)
+        data = report.to_dict()
+        report_path = rsi._reports_dir() / f"faith_{_faithfulness_timestamp()}.json"
+        report_path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+        data["report_path"] = str(report_path)
+        if is_json:
+            print(json.dumps(data, indent=2))
+        else:
+            print(f"[Faithfulness] score={data.get('score')} gate={data.get('gate')} "
+                  f"({data.get('correct')}/{data.get('total')} correct, "
+                  f"{data.get('abstained')} abstained)")
+            if data.get("gate_reason"):
+                print(f" - {data['gate_reason']}")
+            print(f" - Report: {report_path}")
+    elif args.action == "status":
+        data = _latest_faithfulness_report()
+        if data is None:
+            print(json.dumps({"status": "no_runs_yet"}) if is_json else "No faithfulness runs recorded yet.")
+            return
+        if is_json:
+            print(json.dumps(data, indent=2))
+        else:
+            ts = data.get("timestamp", data.get("timestamp_utc", "n/a"))
+            print(f"Latest faithfulness run: {ts} - score={data.get('score')} gate={data.get('gate')}")
+    elif args.action == "score":
+        if not getattr(args, "answers", None):
+            print("Error: score needs --answers FILE", file=sys.stderr)
+            raise SystemExit(2)
+        try:
+            answers = _load_answers_file(args.answers)
+        except (OSError, json.JSONDecodeError, ValueError) as exc:
+            print(json.dumps({"status": "error", "error": str(exc)}), file=sys.stderr)
+            raise SystemExit(2) from exc
+        result = rsi_faith.score_answers(answers, rsi_faith.DEFAULT_PROBES)
+        data = result.to_dict() if hasattr(result, "to_dict") else result
+        if is_json:
+            print(json.dumps(data, indent=2))
+        else:
+            print(f"[Faithfulness score] score={data.get('score')} "
+                  f"({data.get('correct')}/{data.get('total')} correct, "
+                  f"{data.get('abstained')} abstained)")
+
+
 def cmd_dashboard(args):
     """Launches the Cortex HUD (Visual Dashboard)."""
     import uvicorn
@@ -2836,6 +2961,11 @@ def get_parser():
     p_rsi.add_argument("action", choices=["run", "status"])
     p_rsi.add_argument("--json", action="store_true", help="Machine-readable output")
 
+    p_faith = subparsers.add_parser("faithfulness", help="RSI faithfulness harness: score answers against known probes, gate on the result")
+    p_faith.add_argument("action", choices=["run", "status", "score"])
+    p_faith.add_argument("--json", action="store_true", help="Machine-readable output")
+    p_faith.add_argument("--answers", help="JSON file of [{probe_id, given, confidence}] answers")
+
     p_dashboard = subparsers.add_parser("dashboard", help="Launch visual Cortex HUD")
     p_dashboard.add_argument("--port", type=int, default=4444, help="Port to run on")
 
@@ -3237,6 +3367,7 @@ def get_parser():
     p_studio.add_argument("--json", action="store_true")
 
     # cloudflare fleet
+    subparsers.add_parser("backup", help="Hot-backup, verify and prune the shard vault: backup [run|verify|list] (see nougen backup -h)")
     p_cf = subparsers.add_parser("cf", help="Cloudflare Fleet Engine: deploy, secrets, D1, KV, R2, and Workers AI")
     p_cf.add_argument("cf_args", nargs=argparse.REMAINDER, help="Arguments passed to tools/wrangler_fleet.py")
 
@@ -4864,6 +4995,11 @@ def main():
             argparse.Namespace(command="relay", relay_args=sys.argv[2:]),
         )
         return
+    if sys.argv[1] == "backup":
+        # Pass-through (like relay): the module owns its own argparse, so
+        # `nougen backup verify --full` etc. never touch the main parser.
+        from . import shard_backup
+        sys.exit(shard_backup.main(sys.argv[2:]))
     if sys.argv[1] == "open":
         cmd_open(argparse.Namespace(command="open", open_args=sys.argv[2:]))
         return
@@ -4903,7 +5039,7 @@ def main():
         "import-chatgpt": lambda a: sys.exit(a.func(a)),
         "hi": cmd_hi, "bye": cmd_bye, "hijack": cmd_hijack, "time": cmd_time,
         "db": cmd_db, "node": cmd_node, "stats": cmd_stats, "router": cmd_router,
-        "doctor": cmd_doctor, "vault-unify": cmd_vault_unify, "agent-permissions": cmd_agent_permissions, "wishlist": cmd_wishlist, "brain": cmd_brain, "dream": cmd_dream, "evolve": cmd_evolve, "rsi": cmd_rsi,
+        "doctor": cmd_doctor, "vault-unify": cmd_vault_unify, "agent-permissions": cmd_agent_permissions, "wishlist": cmd_wishlist, "brain": cmd_brain, "dream": cmd_dream, "evolve": cmd_evolve, "rsi": cmd_rsi, "faithfulness": cmd_faithfulness,
         "dashboard": cmd_dashboard, "handoff": cmd_handoff, "usage": cmd_usage, "amv": cmd_amv,
         "tenant": cmd_tenant, "relay": cmd_relay, "pr": cmd_pr, "claim": cmd_claim,
         "tree": cmd_tree, "cua": cmd_cua, "tube": cmd_tube, "nougentube": cmd_tube, "arxiv": cmd_arxiv,
