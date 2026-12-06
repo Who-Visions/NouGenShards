@@ -63,6 +63,16 @@ OLLAMA_HOST = (
 )
 OLLAMA_URL = OLLAMA_HOST + "/api/generate"
 
+
+def live_ollama_host() -> str:
+    """OLLAMA_HOST verified against a live daemon, else the discovered one.
+
+    The module constant is fixed at import and trusts an explicit port; call this
+    where a request is about to be made so a daemon that moved is still found.
+    """
+    from .ollama_host import live_url
+    return live_url(OLLAMA_HOST, timeout=1.5)
+
 # Roster-wide default, overridable per agent. The literal is a logged fallback,
 # not the source of truth -- resolve env first so a machine with a different
 # fleet does not need a code change.

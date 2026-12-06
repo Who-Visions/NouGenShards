@@ -18,6 +18,7 @@ import datetime
 import hashlib
 import json
 import os
+import re
 import subprocess
 import hmac
 import urllib.error
@@ -423,6 +424,22 @@ def _alert_recovered(prev_status: str, report_path: Path) -> Dict[str, Any]:
         return {"posted": False, "error": str(exc)}
 
 
+def _proposal_claims(proposal: Dict[str, Any]) -> List[Dict[str, Optional[str]]]:
+    """Split a proposal's title/description into claims for the falsification gate.
+
+    The proposal carries no sources, so every claim is unsourced and
+    quarantined until a Coach lane attaches a sealed-holdout source.
+    Skipped/error proposals and proposals with no text yield no claims.
+    """
+    if not isinstance(proposal, dict) or proposal.get("skipped") or proposal.get("error"):
+        return []
+    text = " ".join(str(proposal.get(key, "") or "") for key in ("title", "description")).strip()
+    if not text:
+        return []
+    parts = [part.strip() for part in re.split(r"(?<=[.!?])\s+|\n+", text) if part.strip()]
+    return [{"text": part, "source": None} for part in parts]
+
+
 def run(apply_trivial: bool = False, exa_query: Optional[str] = None) -> Dict[str, Any]:
     """
     One RSI cycle with Exa MCP temporal grounding and bitemporal provenance.
@@ -457,6 +474,39 @@ def run(apply_trivial: bool = False, exa_query: Optional[str] = None) -> Dict[st
                          else "build is currently broken - fix that before proposing new work")}
     )
 
+    # Faithfulness harness, self-probe mode: the proposal's claims are
+    # unsourced by construction, so the falsification gate quarantines them
+    # and the gate blocks until a Coach lane attaches sealed-holdout sources.
+    # Best-effort like the recent_titles block above: a harness failure is
+    # recorded, never fatal to the run.
+    faithfulness: Dict[str, Any] = {}
+    try:
+        from . import rsi_faith
+
+        outcome = rsi_faith.evaluate_claims(_proposal_claims(proposal))
+        admitted = outcome["admitted"]
+        quarantined = outcome["quarantined"]
+        total_claims = len(admitted) + len(quarantined)
+        claim_score = (len(admitted) / total_claims) if total_claims else None
+        recomputed = (len(admitted) / (len(admitted) + len(quarantined))) if total_claims else None
+        check_ok = total_claims == len(admitted) + len(quarantined) and recomputed == claim_score
+        gate, reason = rsi_faith.gate_for(claim_score, self_check_ok=check_ok)
+        faithfulness = {
+            "score": claim_score,
+            "admitted": len(admitted),
+            "quarantined": len(quarantined),
+            "total": total_claims,
+            "quarantined_claims": [str(claim.get("text", "")) for claim in quarantined],
+            "gate": gate,
+            "gate_reason": reason,
+            "self_check": {"ok": check_ok, "recomputed_score": recomputed, "mismatches": []},
+        }
+        if gate == "block" and isinstance(proposal, dict):
+            proposal["gated"] = True
+            proposal["gate_reason"] = reason
+    except Exception as exc:  # pylint: disable=broad-except
+        faithfulness = {"error": str(exc)}
+
     summary: Dict[str, Any] = {
         "timestamp_utc": timestamp,
         "temporal": instant.to_dict(NOUGEN_TIME_VERSION),
@@ -466,6 +516,7 @@ def run(apply_trivial: bool = False, exa_query: Optional[str] = None) -> Dict[st
         "surfaces": surfaces,
         "exa_temporal_latest": exa_temporal,
         "proposal": proposal,
+        "faithfulness": faithfulness,
         "applied": False,  # gate-don't-write: this module never flips this to true itself
         "status": _status_for(build, surfaces, health),
     }

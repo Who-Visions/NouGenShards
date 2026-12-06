@@ -167,3 +167,56 @@ def test_partial_keyword_with_no_hits_says_incomplete():
     from nougen_shards import recall_hook as rh
     block = rh.format_block({"tier": "keyword", "partial": True, "reason": "vector lane did not finish inside budget", "shards": []})
     assert "did not finish" in block
+
+
+# --- NOUGEN_LOCAL_ONLY: the prompt text leaves this process for nowhere -----
+
+GATEWAY = "https://gateway.invalid"
+
+
+@pytest.fixture
+def outbound(monkeypatch):
+    """A box with a node token and a fleet gateway configured; records every
+    outbound search instead of making it."""
+    calls = []
+    from nougen_shards import endpoints
+    monkeypatch.setenv("NGS_NODE_TOKEN", "t")
+    monkeypatch.setenv("SHARD_GATEWAY_TOKEN", "t")
+    monkeypatch.delenv("NOUGEN_RECALL_HOOK_NODE", raising=False)
+    monkeypatch.delenv("NOUGEN_RECALL_HOOK_GATEWAY", raising=False)
+    monkeypatch.setattr(endpoints, "fleet_gateway_url", lambda: GATEWAY)
+    monkeypatch.setattr(recall_hook, "_gateway_token", lambda: "t")
+
+    def fake_http(base_url, query, *a, **k):
+        calls.append((base_url, query))
+        return []
+
+    # These tests are about where the prompt is SENT. Stub the in-process
+    # lanes so no straggler thread outlives the test and logs ACCESSED rows
+    # into whichever test runs next.
+    monkeypatch.setattr(core, "retrieve", lambda *a, **k: [])
+    monkeypatch.setattr(core, "_keyword_retrieve", lambda *a, **k: [])
+    monkeypatch.setattr(recall_hook, "_http_search", fake_http)
+    monkeypatch.setattr(recall_hook, "_node_search",
+                        lambda query, *a, **k: calls.append(("node", query)) or [])
+    return calls
+
+
+def test_control_hook_sends_the_prompt_out_by_default(vault, outbound, monkeypatch):
+    monkeypatch.delenv(recall_hook.LOCAL_ONLY_ENV, raising=False)
+    result = recall_hook.recall_hook("a private question about money", budget_ms=1500)
+    assert {c[0] for c in outbound} == {"node", GATEWAY}
+    assert result.get("gateway") == GATEWAY
+
+
+def test_local_only_hook_sends_the_prompt_nowhere(vault, outbound, monkeypatch):
+    monkeypatch.setenv(recall_hook.LOCAL_ONLY_ENV, "1")
+    result = recall_hook.recall_hook("a private question about money", budget_ms=1500)
+    assert outbound == []
+    assert "gateway" not in result
+    assert recall_hook._node_enabled() is False and recall_hook._gateway_url() is None
+
+
+def test_hook_and_federation_read_the_same_switch():
+    from nougen_shards import federation
+    assert recall_hook.LOCAL_ONLY_ENV == federation.LOCAL_ONLY_ENV

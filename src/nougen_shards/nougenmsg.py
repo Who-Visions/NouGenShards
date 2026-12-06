@@ -2145,6 +2145,39 @@ class NouGenMsgBus:
         return count
 
     @classmethod
+    def ack_message(cls, message_id: str, target: str = "antigravity") -> int:
+        """Archive only the inbox file(s) with this exact message_id."""
+        if not message_id or target not in ("antigravity", "codex"):
+            raise ValueError("message_id is required and target must be antigravity or codex")
+
+        # Same identity-scoped resolution read_inbox uses, so an id shown by the
+        # reader is acked in the inbox it was read from (tenant root, or an
+        # owner override such as NOUGEN_CODEX_INBOX), never a hardcoded path.
+        inbox_dirs = _agy_inbox_dirs() if target == "antigravity" else _codex_inbox_dirs()
+
+        archived = 0
+        for inbox_dir in inbox_dirs:
+            if not os.path.isdir(inbox_dir):
+                continue
+            archive_dir = os.path.join(inbox_dir, "archive")
+            for path in glob.glob(os.path.join(inbox_dir, "*.json")):
+                try:
+                    with open(path, "r", encoding="utf-8") as fp:
+                        data = json.load(fp)
+                except (OSError, json.JSONDecodeError):
+                    continue
+                if not isinstance(data, dict) or data.get("message_id") != message_id:
+                    continue
+
+                os.makedirs(archive_dir, exist_ok=True)
+                destination = os.path.join(archive_dir, os.path.basename(path))
+                if os.path.exists(destination):
+                    raise FileExistsError(f"archive already contains {os.path.basename(path)}")
+                shutil.move(path, destination)
+                archived += 1
+        return archived
+
+    @classmethod
     def _get_msg_index_db(cls) -> str:
         base = _home()
         cache_dir = os.path.join(base, "cache")
@@ -2250,8 +2283,22 @@ class NouGenMsgBus:
             conn = sqlite3.connect(cls._get_msg_index_db(), timeout=1.0)
             conn.execute("PRAGMA busy_timeout=1000")
             cls._init_msg_fts5(conn)
+            # Take the write lock BEFORE snapshotting what is indexed. Without it two overlapping
+            # cold builds both see a file as new and both INSERT its FTS row (messages_fts has no
+            # unique key), so duplicates crowd the LIMIT and searches return fewer than asked for.
+            # If another builder holds the lock, search what is already indexed and report the
+            # index as incomplete; the next query resumes.
+            have_lock = True
+            try:
+                if conn.in_transaction:
+                    conn.commit()
+                conn.execute("BEGIN IMMEDIATE")
+            except sqlite3.OperationalError:
+                have_lock = False
+                index_complete = False
+                timed_out_sources.update(checked_sources)
             indexed = {str(path): float(mtime) for path, mtime in conn.execute("SELECT file_path, mtime FROM messages_meta")}
-            pending = [(path, mtime) for path, mtime in all_files if indexed.get(path) != mtime]
+            pending = [(path, mtime) for path, mtime in all_files if indexed.get(path) != mtime] if have_lock else []
             for offset, (fpath, mtime) in enumerate(pending):
                 if time.monotonic() - t_start >= max(0.05, timeout_s):
                     index_complete = False
@@ -2267,7 +2314,11 @@ class NouGenMsgBus:
                     source = str(data.get("source") or data.get("origin") or "")
                     sender = str(data.get("sender") or data.get("agent") or "")
                     body = raw.decode("utf-8", errors="replace")
-                    conn.execute("DELETE FROM messages_fts WHERE file_path = ?", (fpath,))
+                    # file_path is UNINDEXED in the FTS table, so this DELETE is a full scan.
+                    # Only pay it when the file was indexed before (a changed mtime);
+                    # a cold build over ~100k files would otherwise be O(n^2).
+                    if fpath in indexed:
+                        conn.execute("DELETE FROM messages_fts WHERE file_path = ?", (fpath,))
                     conn.execute("INSERT OR REPLACE INTO messages_meta (file_path, mtime, message_id, source, sender, timestamp) VALUES (?, ?, ?, ?, ?, ?)",
                                  (fpath, mtime, message_id, source, sender, data.get("timestamp")))
                     conn.execute("INSERT INTO messages_fts (file_path, message_id, source, sender, text) VALUES (?, ?, ?, ?, ?)",
