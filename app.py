@@ -338,6 +338,35 @@ def node_status() -> dict:
             "redaction_fingerprint": _redaction.pattern_fingerprint()}
 
 
+def _normalize_time_bound(value: Optional[str]) -> Optional[str]:
+    """Turn a caller's time bound into something comparable to stored stamps.
+
+    Shard timestamps are stored as UTC ISO strings ending in Z, and the window
+    filter compares them as text. A date prefix ("2026-12", "2026-12-06")
+    compares correctly as-is. A full datetime with an offset ("...-05:00",
+    "...+00:00") does not: compared as text it is read as if it were UTC.
+    Full datetimes are therefore parsed and rewritten as UTC Z. Anything that
+    is not a date prefix or a parseable datetime raises instead of silently
+    returning an empty window.
+    """
+    if value is None:
+        return None
+    v = str(value).strip()
+    if not v:
+        return None
+    if "T" not in v and " " not in v:
+        if not re.fullmatch(r"\d{4}(-\d{2}(-\d{2})?)?", v):
+            raise ValueError(f"unrecognised time bound {value!r}: use YYYY, YYYY-MM, YYYY-MM-DD or an ISO-8601 datetime")
+        return v
+    try:
+        dt = datetime.datetime.fromisoformat(v.replace("Z", "+00:00").replace(" ", "T", 1))
+    except ValueError:
+        raise ValueError(f"unrecognised time bound {value!r}: use an ISO-8601 datetime such as 2026-12-06T22:00:00Z") from None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=datetime.timezone.utc)
+    return dt.astimezone(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+
+
 def _window_search(query: str = "", since: Optional[str] = None,
                    until: Optional[str] = None, limit: int = 10) -> list:
     """Retrieve inside a time window, newest first.
@@ -354,6 +383,8 @@ def _window_search(query: str = "", since: Optional[str] = None,
     and compares lexicographically -- so a bare date like "2026-03" or
     "2026-03-14" works as a bound with no parsing.
     """
+    since = _normalize_time_bound(since)
+    until = _normalize_time_bound(until)
     where, params = [], []
     if since:
         where.append("timestamp >= ?")
@@ -380,8 +411,15 @@ def _window_search(query: str = "", since: Optional[str] = None,
             if q:
                 # Trigram FTS: match on the phrase, quoted so punctuation in the
                 # query cannot be read as FTS operator syntax.
+                # Each word must appear, in any order, rather than the whole
+                # query as one contiguous phrase. Every term is quoted so
+                # punctuation cannot be read as FTS operator syntax. The
+                # trigram index cannot match terms under 3 characters, so
+                # those are dropped (a query made only of them falls back
+                # to the whole phrase).
+                terms = [t for t in q.split() if len(t) >= 3] or [q]
                 clauses.append("id IN (SELECT rowid FROM shards_fts WHERE shards_fts MATCH ?)")
-                args.append('"' + q.replace('"', '""') + '"')
+                args.append(" AND ".join('"' + t.replace('"', '""') + '"' for t in terms))
             sql = ("SELECT id, timestamp, event_type, title, content, tags, utility_score "
                    "FROM shards")
             if clauses:
@@ -3476,7 +3514,11 @@ def temporal_query(
     limit: int = 10
 ) -> list:
     """Bi-temporal memory query: retrieve shards as they existed as_of a timestamp or bounded by event era."""
-    return _window_search(query=query, since=event_after, until=event_before or as_of, limit=limit)
+    bounds = [b for b in (_normalize_time_bound(event_before), _normalize_time_bound(as_of)) if b]
+    # Both bounds cap the window, so the earlier one wins; previously as_of
+    # was silently dropped whenever event_before was also given.
+    until = min(bounds) if bounds else None
+    return _window_search(query=query, since=event_after, until=until, limit=limit)
 
 
 # --- 2. Prospective Memory & Destiny Store (destiny.py) ------------------

@@ -7,6 +7,8 @@ at its true era, so date-window queries find it where it actually happened.
 Invalid values must never crash a write -- warn and fall back to now.
 """
 import ast
+import datetime as _datetime_mod
+import re
 import logging
 import os
 import tempfile
@@ -35,10 +37,11 @@ def _load_window_search():
     tree = ast.parse(src)
     logger = logging.getLogger("test_window")
     ns = {"core": shards, "os": os, "logging": logging, "logger": logger,
-          "Optional": Optional}
-    fn = next(n for n in tree.body
-              if isinstance(n, ast.FunctionDef) and n.name == "_window_search")
-    mod = ast.Module(body=[fn], type_ignores=[])
+          "Optional": Optional, "re": re, "datetime": _datetime_mod}
+    wanted = {"_normalize_time_bound", "_window_search"}
+    fns = [n for n in tree.body
+           if isinstance(n, ast.FunctionDef) and n.name in wanted]
+    mod = ast.Module(body=fns, type_ignores=[])
     exec(compile(ast.fix_missing_locations(mod), "app.py", "exec"), ns)
     return ns["_window_search"]
 
