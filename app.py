@@ -3527,7 +3527,11 @@ def temporal_query(
     # Both bounds cap the window, so the earlier one wins; previously as_of
     # was silently dropped whenever event_before was also given.
     until = min((b for b in (_normalize_time_bound(event_before),
-                             _normalize_time_bound(as_of)) if b), default=None)
+                             _normalize_time_bound(as_of)) if b),
+                default=None,
+                # Compare as the padded upper bounds the filter applies, so a
+                # coarse prefix ("2026-12") does not beat a finer, earlier one.
+                key=lambda b: b + "￿")
     return _window_search(query=query, since=event_after, until=until, limit=limit)
 
 

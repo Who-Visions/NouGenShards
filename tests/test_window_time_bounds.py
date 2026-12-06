@@ -47,3 +47,13 @@ def test_earlier_bound_wins_and_terms_are_anded(monkeypatch):
     if asyncio.iscoroutine(out):
         asyncio.run(out)
     assert seen["until"] == "2026-12-06T21:00:00"
+
+
+def test_mixed_precision_bounds_pick_the_earlier(monkeypatch):
+    seen = {}
+    monkeypatch.setattr(app, "_window_search", lambda **kw: seen.update(kw) or [])
+    for before, as_of in (("2026-12", "2026-12-06T22:00Z"), ("2026-12-06T22:00Z", "2026-12")):
+        out = app.temporal_query(query="", as_of=as_of, event_before=before)
+        if asyncio.iscoroutine(out):
+            asyncio.run(out)
+        assert seen["until"] == "2026-12-06T22:00"
