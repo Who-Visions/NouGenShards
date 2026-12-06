@@ -18,6 +18,7 @@ import datetime
 import hashlib
 import json
 import os
+import re
 import subprocess
 import hmac
 import urllib.error
@@ -38,6 +39,46 @@ EXA_MCP_URL = "https://mcp.exa.ai/mcp"
 def _env_path(name: str, fallback: str) -> str:
     raw = os.environ.get(name)
     return raw.strip() if raw and raw.strip() else fallback
+
+
+# A cold Gradle/Kotlin compile on a loaded Windows box can run past five minutes. The old
+# hardcoded 300 s turned that slowness into a false BUILD_BROKEN (2026-11-22: every non-ok
+# report in 30 was a timeout, never a compile error). Override with NOUGEN_RSI_BUILD_TIMEOUT_S.
+_BUILD_TIMEOUT_S_FALLBACK = 900
+
+
+def _build_timeout_s() -> int:
+    raw = os.environ.get("NOUGEN_RSI_BUILD_TIMEOUT_S", "").strip()
+    try:
+        value = int(raw) if raw else _BUILD_TIMEOUT_S_FALLBACK
+    except ValueError:
+        value = _BUILD_TIMEOUT_S_FALLBACK
+    return value if value > 0 else _BUILD_TIMEOUT_S_FALLBACK
+
+
+# One timed-out build check says nothing about the build; the same result twice in a row is
+# worth a look. Override with NOUGEN_RSI_UNKNOWN_ALERT_AFTER.
+_UNKNOWN_ALERT_AFTER_FALLBACK = 2
+
+
+def _unknown_alert_after() -> int:
+    raw = os.environ.get("NOUGEN_RSI_UNKNOWN_ALERT_AFTER", "").strip()
+    try:
+        value = int(raw) if raw else _UNKNOWN_ALERT_AFTER_FALLBACK
+    except ValueError:
+        value = _UNKNOWN_ALERT_AFTER_FALLBACK
+    return value if value > 0 else _UNKNOWN_ALERT_AFTER_FALLBACK
+
+
+def _status_for(build: Dict[str, Any], surfaces: Dict[str, Any], health: Dict[str, Any]) -> str:
+    """A cut-off build is UNKNOWN only while the other checks are healthy. If a surface or the
+    self-update chain is degraded in the same run, report that, so the timeout cannot hide it."""
+    degraded = bool(surfaces.get("degraded") or health.get("ok") is False)
+    if not build.get("ok", True):
+        if build.get("timed_out"):
+            return "DEGRADED" if degraded else "BUILD_UNKNOWN"
+        return "BUILD_BROKEN"
+    return "DEGRADED" if degraded else "ok"
 
 
 def _repo_path() -> Path:
@@ -70,8 +111,14 @@ def check_builds(repo: Path) -> Dict[str, Any]:
     gradlew = repo / "gradlew.bat" if os.name == "nt" else repo / "gradlew"
     if not gradlew.exists():
         return {"checked": False, "reason": "no gradlew in repo - not a Gradle project or wrong NOUGEN_RSI_REPO"}
-    result = _run([str(gradlew), "compileDebugKotlin"], cwd=repo, timeout=300)
-    return {"checked": True, **result}
+    limit = _build_timeout_s()
+    result = _run([str(gradlew), "compileDebugKotlin"], cwd=repo, timeout=limit)
+    out: Dict[str, Any] = {"checked": True, **result}
+    if result.get("error") == "timeout":
+        # Cut off before the compiler said anything: unknown, not broken.
+        out["timed_out"] = True
+        out["timeout_s"] = limit
+    return out
 
 
 def check_self_update_health(version_url: Optional[str] = None) -> Dict[str, Any]:
@@ -377,6 +424,22 @@ def _alert_recovered(prev_status: str, report_path: Path) -> Dict[str, Any]:
         return {"posted": False, "error": str(exc)}
 
 
+def _proposal_claims(proposal: Dict[str, Any]) -> List[Dict[str, Optional[str]]]:
+    """Split a proposal's title/description into claims for the falsification gate.
+
+    The proposal carries no sources, so every claim is unsourced and
+    quarantined until a Coach lane attaches a sealed-holdout source.
+    Skipped/error proposals and proposals with no text yield no claims.
+    """
+    if not isinstance(proposal, dict) or proposal.get("skipped") or proposal.get("error"):
+        return []
+    text = " ".join(str(proposal.get(key, "") or "") for key in ("title", "description")).strip()
+    if not text:
+        return []
+    parts = [part.strip() for part in re.split(r"(?<=[.!?])\s+|\n+", text) if part.strip()]
+    return [{"text": part, "source": None} for part in parts]
+
+
 def run(apply_trivial: bool = False, exa_query: Optional[str] = None) -> Dict[str, Any]:
     """
     One RSI cycle with Exa MCP temporal grounding and bitemporal provenance.
@@ -405,8 +468,44 @@ def run(apply_trivial: bool = False, exa_query: Optional[str] = None) -> Dict[st
     proposal = (
         propose_improvement(repo, recent_titles, exa_hits=exa_temporal.get("hits"))
         if build.get("ok", True)
-        else {"skipped": True, "reason": "build is currently broken - fix that before proposing new work"}
+        else {"skipped": True,
+              "reason": ("build check timed out - result unknown, not proposing new work"
+                         if build.get("timed_out")
+                         else "build is currently broken - fix that before proposing new work")}
     )
+
+    # Faithfulness harness, self-probe mode: the proposal's claims are
+    # unsourced by construction, so the falsification gate quarantines them
+    # and the gate blocks until a Coach lane attaches sealed-holdout sources.
+    # Best-effort like the recent_titles block above: a harness failure is
+    # recorded, never fatal to the run.
+    faithfulness: Dict[str, Any] = {}
+    try:
+        from . import rsi_faith
+
+        outcome = rsi_faith.evaluate_claims(_proposal_claims(proposal))
+        admitted = outcome["admitted"]
+        quarantined = outcome["quarantined"]
+        total_claims = len(admitted) + len(quarantined)
+        claim_score = (len(admitted) / total_claims) if total_claims else None
+        recomputed = (len(admitted) / (len(admitted) + len(quarantined))) if total_claims else None
+        check_ok = total_claims == len(admitted) + len(quarantined) and recomputed == claim_score
+        gate, reason = rsi_faith.gate_for(claim_score, self_check_ok=check_ok)
+        faithfulness = {
+            "score": claim_score,
+            "admitted": len(admitted),
+            "quarantined": len(quarantined),
+            "total": total_claims,
+            "quarantined_claims": [str(claim.get("text", "")) for claim in quarantined],
+            "gate": gate,
+            "gate_reason": reason,
+            "self_check": {"ok": check_ok, "recomputed_score": recomputed, "mismatches": []},
+        }
+        if gate == "block" and isinstance(proposal, dict):
+            proposal["gated"] = True
+            proposal["gate_reason"] = reason
+    except Exception as exc:  # pylint: disable=broad-except
+        faithfulness = {"error": str(exc)}
 
     summary: Dict[str, Any] = {
         "timestamp_utc": timestamp,
@@ -417,10 +516,9 @@ def run(apply_trivial: bool = False, exa_query: Optional[str] = None) -> Dict[st
         "surfaces": surfaces,
         "exa_temporal_latest": exa_temporal,
         "proposal": proposal,
+        "faithfulness": faithfulness,
         "applied": False,  # gate-don't-write: this module never flips this to true itself
-        "status": ("BUILD_BROKEN" if not build.get("ok", True)
-                   else "DEGRADED" if (surfaces.get("degraded") or health.get("ok") is False)
-                   else "ok"),
+        "status": _status_for(build, surfaces, health),
     }
     summary["bitemporal_receipt"] = _record_bitemporal_receipt(summary, instant_ms)
 
@@ -449,12 +547,30 @@ def run(apply_trivial: bool = False, exa_query: Optional[str] = None) -> Dict[st
     # earlier version wrote it first and attached `alert` only to the
     # in-memory return - the file never showed whether a leg was posted.
     status = summary["status"]
-    if status != "ok" and prev_status != status:
+    alert_after = _unknown_alert_after()
+    prev_unknown_run = int((prev or {}).get("consecutive_unknown", 0) or 0)
+    unknown_run = prev_unknown_run + 1 if status == "BUILD_UNKNOWN" else 0
+    summary["consecutive_unknown"] = unknown_run
+    # The incident still open after the last alerted run. An unalerted timeout carries it forward,
+    # so BROKEN -> UNKNOWN -> ok still closes the BROKEN incident with a RECOVERED leg.
+    prev_open = (prev or {}).get("open_incident") or None
+    open_incident = prev_open
+    if status == "BUILD_UNKNOWN" and unknown_run < alert_after:
+        summary["alert"] = {"posted": False,
+                            "reason": f"build check timed out ({unknown_run}/{alert_after}); not alerting yet"}
+    elif status != "ok" and (prev_status != status or (status == "BUILD_UNKNOWN" and unknown_run == alert_after)):
         summary["alert"] = _alert_degraded(status, surfaces, build, report_path)
+        open_incident = status
     elif status != "ok":
         summary["alert"] = {"posted": False, "reason": f"unchanged ({status}) since {prev.get('timestamp_utc') if prev else 'n/a'}"}
+    elif prev_open:
+        summary["alert"] = _alert_recovered(prev_open, report_path)
+        open_incident = None
+    elif prev_status == "BUILD_UNKNOWN" and prev_unknown_run < alert_after:
+        summary["alert"] = {"posted": False, "reason": "recovered from a single unalerted timeout"}
     elif prev_status not in ("ok", "none", "unknown"):
         summary["alert"] = _alert_recovered(prev_status, report_path)
+    summary["open_incident"] = open_incident
 
     with open(report_path, "w", encoding="utf-8") as f:
         json.dump(summary, f, indent=2)

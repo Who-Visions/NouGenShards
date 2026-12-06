@@ -1247,6 +1247,9 @@ def _search_via_node(query: str, limit: int, fast: bool):
 
 def cmd_search(args):
     """Search for shards across local substrate and external DBs."""
+    if getattr(args, "private", False) is True:
+        from . import private_search  # pylint: disable=import-outside-toplevel
+        sys.exit(private_search.run_cli(args))
     domain_key = getattr(args, 'domain', None)
     if domain_key is not None and type(domain_key).__name__ in ('MagicMock', 'Mock'):
         domain_key = None
@@ -1289,13 +1292,16 @@ def cmd_search(args):
     fast_token = None
     if getattr(args, 'fast', False):
         fast_token = shards.FAST_LOCAL.set(True)
+    if getattr(args, 'local_only', False) is True:
+        os.environ[federation.LOCAL_ONLY_ENV] = "1"
     via_node = None
     # The node answers for its own vault, keyword path only. Stay in-process for an explicit --semantic
     # (even when the embedding came back empty), a --domain, --local, or a vault chosen with
     # NOUGEN_VAULT_DIR (Codex and connector reviews on #1051).
     vault_override = bool(os.environ.get("NOUGEN_VAULT_DIR"))
     if (embedding is None and not getattr(args, 'semantic', False) and not domain_key
-            and not getattr(args, 'local', False) and not vault_override):
+            and not getattr(args, 'local', False) and not vault_override
+            and not federation.local_only()):
         via_node = _search_via_node(args.query, 5, bool(getattr(args, 'fast', False)))
     try:
         if via_node is not None:
@@ -1511,9 +1517,21 @@ def cmd_mark(args):
         db_index = candidates[0]
 
     if shards.mark_shard(args.id, worked=args.worked, db_index=db_index):
+        try:
+            from . import recall_metrics
+            recall_metrics.record_mark(args.id, db_index, args.worked)
+        except Exception:
+            pass
         print(f"✅ Shard #{args.id} (db {db_index}) updated. Usefulness prior adjusted.")
     else:
         print(f"Error finding shard #{args.id} in db {db_index}.")
+
+
+def cmd_recall_rate(args):
+    """Recall hit rate: the share of recalls whose shards were later marked worked."""
+    from . import recall_metrics
+    r = recall_metrics.report(days=args.days)
+    print(json.dumps(r, indent=2) if args.json else recall_metrics.format_report(r))
 
 
 def cmd_status(args):
@@ -2153,11 +2171,44 @@ def cmd_node(args):
 
 
 def cmd_config(args):
-    """Update CLI or database configuration."""
-    if args.action == "set" and args.key and args.value:
-        print(f"✅ Configuration updated: {args.key} = {args.value}")
-    else:
-        print("Usage: nougen config set <key> <value>")
+    """Read and change user options held in one JSON file (see user_config)."""
+    from . import user_config as uc  # pylint: disable=import-outside-toplevel
+    as_json = bool(getattr(args, "json", False))
+    key, value = getattr(args, "key", None), getattr(args, "value", None)
+    try:
+        if args.action == "list":
+            data = uc.items()
+            if as_json:
+                print(json.dumps(data, indent=2, sort_keys=True))
+            else:
+                for name, val in data.items():
+                    print(f"{name} = {json.dumps(val)}")
+            return
+        if not key:
+            print(f"Usage: nougen config {args.action} <key>" + (" <value>" if args.action == "set" else ""), file=sys.stderr)
+            sys.exit(2)
+        if args.action == "set":
+            if value is None:
+                print("Usage: nougen config set <key> <value>", file=sys.stderr)
+                sys.exit(2)
+            parsed = uc.parse_value(value)
+            path = uc.set_value(key, parsed)
+            print(json.dumps({"key": key, "value": parsed, "file": str(path)}) if as_json
+                  else f"set {key} = {json.dumps(parsed)}  ({path})")
+        elif args.action == "get":
+            try:
+                found = uc.get(key)
+            except KeyError:
+                print(f"{key}: not set (the documented default applies)", file=sys.stderr)
+                sys.exit(1)
+            print(json.dumps(found) if as_json or not isinstance(found, str) else found)
+        elif args.action == "unset":
+            removed = uc.unset(key)
+            print(json.dumps({"key": key, "removed": removed}) if as_json
+                  else (f"removed {key}" if removed else f"{key}: was not set"))
+    except uc.ConfigError as exc:
+        print(f"config: {exc}", file=sys.stderr)
+        sys.exit(2)
 
 
 def cmd_connect(args):
@@ -2336,6 +2387,131 @@ def cmd_rsi(args):
             print(f"Latest RSI run: {latest['timestamp_utc']} - status={latest['status']}")
 
 
+def _faithfulness_timestamp() -> str:
+    """UTC timestamp in the compact form used by RSI report names.
+
+    Microsecond resolution: back-to-back CLI runs in the same second must
+    not clobber each other's report (verified Dec 4: two runs in one second
+    overwrote the first file).
+    """
+    from datetime import datetime, timezone
+
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H%M%S%fZ")
+
+
+def _load_answers_file(path: str) -> list:
+    """Load an answers JSON file, validating the [{probe_id, given, confidence}] shape.
+
+    Args:
+        path: Path to a JSON file holding a list of answer objects.
+
+    Returns:
+        The parsed list of answer dicts.
+
+    Raises:
+        OSError: If the file cannot be read.
+        json.JSONDecodeError: If the file is not valid JSON.
+        ValueError: If the payload is not a list of answer objects.
+    """
+    with open(path, "r", encoding="utf-8") as f:
+        data = json.load(f)
+    if not isinstance(data, list):
+        raise ValueError("--answers must hold a JSON list of {probe_id, given, confidence} objects")
+    for entry in data:
+        if not isinstance(entry, dict) or "probe_id" not in entry or "given" not in entry:
+            raise ValueError("each answer must be an object with probe_id and given")
+        if "confidence" in entry and not isinstance(entry["confidence"], (int, float)):
+            raise ValueError("confidence must be a number")
+    return data
+
+
+def _latest_faithfulness_report() -> dict | None:
+    """Latest standalone faith_*.json, else the faithfulness section of the latest rsi_*.json.
+
+    Returns:
+        The report dict, or None when neither source exists.
+    """
+    reports_dir = rsi._reports_dir()
+    faith_files = sorted(reports_dir.glob("faith_*.json"), reverse=True)
+    if faith_files:
+        with open(faith_files[0], "r", encoding="utf-8") as f:
+            return json.load(f)
+    rsi_files = sorted(reports_dir.glob("rsi_*.json"), reverse=True)
+    for path in rsi_files:
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                latest = json.load(f)
+        except (OSError, json.JSONDecodeError):
+            continue
+        section = latest.get("faithfulness")
+        if isinstance(section, dict):
+            return section
+    return None
+
+
+def cmd_faithfulness(args):
+    """RSI faithfulness harness: score answers against known probes, gate on the result.
+
+    Lazy-imports rsi_faith (the harness module) so cli.py still imports when
+    the module is absent; the harness is then reported unavailable, not a crash.
+    """
+    try:
+        from . import rsi_faith
+    except ImportError:
+        print("Error: rsi_faith module is not available in this checkout", file=sys.stderr)
+        return
+    is_json = getattr(args, "json", False)
+    if args.action == "run":
+        answers = None
+        if getattr(args, "answers", None):
+            try:
+                answers = _load_answers_file(args.answers)
+            except (OSError, json.JSONDecodeError, ValueError) as exc:
+                print(json.dumps({"status": "error", "error": str(exc)}), file=sys.stderr)
+                raise SystemExit(2) from exc
+        report = rsi_faith.run_faithfulness(answers=answers)
+        data = report.to_dict()
+        report_path = rsi._reports_dir() / f"faith_{_faithfulness_timestamp()}.json"
+        report_path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+        data["report_path"] = str(report_path)
+        if is_json:
+            print(json.dumps(data, indent=2))
+        else:
+            print(f"[Faithfulness] score={data.get('score')} gate={data.get('gate')} "
+                  f"({data.get('correct')}/{data.get('total')} correct, "
+                  f"{data.get('abstained')} abstained)")
+            if data.get("gate_reason"):
+                print(f" - {data['gate_reason']}")
+            print(f" - Report: {report_path}")
+    elif args.action == "status":
+        data = _latest_faithfulness_report()
+        if data is None:
+            print(json.dumps({"status": "no_runs_yet"}) if is_json else "No faithfulness runs recorded yet.")
+            return
+        if is_json:
+            print(json.dumps(data, indent=2))
+        else:
+            ts = data.get("timestamp", data.get("timestamp_utc", "n/a"))
+            print(f"Latest faithfulness run: {ts} - score={data.get('score')} gate={data.get('gate')}")
+    elif args.action == "score":
+        if not getattr(args, "answers", None):
+            print("Error: score needs --answers FILE", file=sys.stderr)
+            raise SystemExit(2)
+        try:
+            answers = _load_answers_file(args.answers)
+        except (OSError, json.JSONDecodeError, ValueError) as exc:
+            print(json.dumps({"status": "error", "error": str(exc)}), file=sys.stderr)
+            raise SystemExit(2) from exc
+        result = rsi_faith.score_answers(answers, rsi_faith.DEFAULT_PROBES)
+        data = result.to_dict() if hasattr(result, "to_dict") else result
+        if is_json:
+            print(json.dumps(data, indent=2))
+        else:
+            print(f"[Faithfulness score] score={data.get('score')} "
+                  f"({data.get('correct')}/{data.get('total')} correct, "
+                  f"{data.get('abstained')} abstained)")
+
+
 def cmd_dashboard(args):
     """Launches the Cortex HUD (Visual Dashboard)."""
     import uvicorn
@@ -2480,6 +2656,15 @@ def get_parser():
     p_search.add_argument("--no-window", action="store_true", help="Treat a time-looking query ('march') as plain text")
     p_search.add_argument("--local", action="store_true",
                           help="Search in this process only; skip the warm NGS node (NOUGEN_SEARCH_VIA_NODE=0 does the same)")
+    p_search.add_argument("--private", action="store_true",
+                          help="Search INSIDE encrypted (private/secret) shards: decrypted in memory on "
+                               "this machine at query time, nothing stored or sent. With --json the output holds "
+                               "decrypted text: redirecting it to a file writes plaintext to disk")
+    p_search.add_argument("--limit", type=int, default=None,
+                          help="With --private: how many matches to show (default 10)")
+    p_search.add_argument("--local-only", action="store_true",
+                          help="Search the active vault only: no sibling vaults, external DBs or cloud nodes "
+                               "(NOUGEN_LOCAL_ONLY=1 does the same)")
 
     p_window = subparsers.add_parser("window", help="Browse the substrate by time ('march', 'last week', 'yesterday 7pm')")
     p_window.add_argument("when", help="Time phrase: month, date, year, quarter, clock time, 'last N minutes/hours/days', range")
@@ -2566,6 +2751,10 @@ def get_parser():
     p_td.add_argument("--failing", action="store_true", help="Current transport is failing: re-probe")
     p_td.add_argument("--observed", action="append", default=[], help="Protocol cloudflared reported, e.g. quic")
     p_td.add_argument("--json", action="store_true")
+
+    p_rr = subparsers.add_parser("recall-rate", help="Recall hit rate: recalls whose shards were later marked worked")
+    p_rr.add_argument("--days", type=int, default=7)
+    p_rr.add_argument("--json", action="store_true")
 
     p_mark = subparsers.add_parser("mark", help="Update utility")
     p_mark.add_argument("id", type=int)
@@ -2654,10 +2843,11 @@ def get_parser():
 
     p_router_sub.add_parser("doctor", help="Check routing health")
 
-    p_config = subparsers.add_parser("config", help="Configuration")
-    p_config.add_argument("action", choices=["set"])
-    p_config.add_argument("key")
-    p_config.add_argument("value")
+    p_config = subparsers.add_parser("config", help="Read and change user options (set | get | list | unset)")
+    p_config.add_argument("action", choices=["set", "get", "list", "unset"])
+    p_config.add_argument("key", nargs="?")
+    p_config.add_argument("value", nargs="?")
+    p_config.add_argument("--json", action="store_true", help="Machine-readable output")
 
     p_connect = subparsers.add_parser("connect", help="Connect agent")
     p_connect.add_argument("--mcp", action="store_true")
@@ -2673,7 +2863,10 @@ def get_parser():
     p_ingest.add_argument("file")
     p_ingest.add_argument("--domain", help="Explicit domain boundary key override")
 
-    p_db = subparsers.add_parser("db", help="Link external databases")
+    from . import chatgpt_import as _chatgpt_import  # pylint: disable=import-outside-toplevel
+    _chatgpt_import.add_parser(subparsers)
+
+    p_db =subparsers.add_parser("db", help="Link external databases")
     p_db.add_argument("action", choices=["link", "list"])
     p_db.add_argument("uri", nargs="?", help="Database connection URI")
     p_db.add_argument("--table", help="Table name")
@@ -2767,6 +2960,11 @@ def get_parser():
     p_rsi = subparsers.add_parser("rsi", help="Recursive Self-Improvement lane (gate-don't-write, same family as dream/evolve)")
     p_rsi.add_argument("action", choices=["run", "status"])
     p_rsi.add_argument("--json", action="store_true", help="Machine-readable output")
+
+    p_faith = subparsers.add_parser("faithfulness", help="RSI faithfulness harness: score answers against known probes, gate on the result")
+    p_faith.add_argument("action", choices=["run", "status", "score"])
+    p_faith.add_argument("--json", action="store_true", help="Machine-readable output")
+    p_faith.add_argument("--answers", help="JSON file of [{probe_id, given, confidence}] answers")
 
     p_dashboard = subparsers.add_parser("dashboard", help="Launch visual Cortex HUD")
     p_dashboard.add_argument("--port", type=int, default=4444, help="Port to run on")
@@ -3169,6 +3367,7 @@ def get_parser():
     p_studio.add_argument("--json", action="store_true")
 
     # cloudflare fleet
+    subparsers.add_parser("backup", help="Hot-backup, verify and prune the shard vault: backup [run|verify|list] (see nougen backup -h)")
     p_cf = subparsers.add_parser("cf", help="Cloudflare Fleet Engine: deploy, secrets, D1, KV, R2, and Workers AI")
     p_cf.add_argument("cf_args", nargs=argparse.REMAINDER, help="Arguments passed to tools/wrangler_fleet.py")
 
@@ -4796,6 +4995,11 @@ def main():
             argparse.Namespace(command="relay", relay_args=sys.argv[2:]),
         )
         return
+    if sys.argv[1] == "backup":
+        # Pass-through (like relay): the module owns its own argparse, so
+        # `nougen backup verify --full` etc. never touch the main parser.
+        from . import shard_backup
+        sys.exit(shard_backup.main(sys.argv[2:]))
     if sys.argv[1] == "open":
         cmd_open(argparse.Namespace(command="open", open_args=sys.argv[2:]))
         return
@@ -4830,11 +5034,12 @@ def main():
     args = parser.parse_args()
     cmds = {
         "init": cmd_init, "setup": cmd_setup, "add": cmd_add, "get": cmd_get, "search": cmd_search, "window": cmd_window, "assure": cmd_assure, "rd-accel": cmd_rd_accel, "subscribe": cmd_subscribe, "chat": cmd_chat,
-        "auth": cmd_auth, "mark": cmd_mark, "forget": cmd_forget, "recall-hook": cmd_recall_hook, "embed": cmd_embed, "transport": cmd_transport, "status": cmd_status, "models": cmd_models, "ctx": cmd_ctx,
+        "auth": cmd_auth, "mark": cmd_mark, "recall-rate": cmd_recall_rate, "forget": cmd_forget, "recall-hook": cmd_recall_hook, "embed": cmd_embed, "transport": cmd_transport, "status": cmd_status, "models": cmd_models, "ctx": cmd_ctx,
         "config": cmd_config, "connect": cmd_connect, "hook": cmd_hook, "ingest": cmd_ingest,
+        "import-chatgpt": lambda a: sys.exit(a.func(a)),
         "hi": cmd_hi, "bye": cmd_bye, "hijack": cmd_hijack, "time": cmd_time,
         "db": cmd_db, "node": cmd_node, "stats": cmd_stats, "router": cmd_router,
-        "doctor": cmd_doctor, "vault-unify": cmd_vault_unify, "agent-permissions": cmd_agent_permissions, "wishlist": cmd_wishlist, "brain": cmd_brain, "dream": cmd_dream, "evolve": cmd_evolve, "rsi": cmd_rsi,
+        "doctor": cmd_doctor, "vault-unify": cmd_vault_unify, "agent-permissions": cmd_agent_permissions, "wishlist": cmd_wishlist, "brain": cmd_brain, "dream": cmd_dream, "evolve": cmd_evolve, "rsi": cmd_rsi, "faithfulness": cmd_faithfulness,
         "dashboard": cmd_dashboard, "handoff": cmd_handoff, "usage": cmd_usage, "amv": cmd_amv,
         "tenant": cmd_tenant, "relay": cmd_relay, "pr": cmd_pr, "claim": cmd_claim,
         "tree": cmd_tree, "cua": cmd_cua, "tube": cmd_tube, "nougentube": cmd_tube, "arxiv": cmd_arxiv,

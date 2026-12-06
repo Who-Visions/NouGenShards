@@ -4,7 +4,7 @@ import os
 from pathlib import Path
 import sqlite3
 from nougen_shards import agents
-from typing import Optional, List
+from typing import Dict, Optional, List
 
 # Fallback wrapper for mcp dependency if missing
 class MockFastMCP:
@@ -1529,6 +1529,122 @@ def arxiv_paper(action: str, ref: str, pattern: Optional[str] = None,
     return json.dumps(res, default=str, indent=2)
 
 
+# --- Context7 Current-Library Docs ---
+# MCP SURFACE DECISION (2026-11-22): these native fleet tools ARE the
+# Context7 MCP surface. The official remote Context7 MCP server
+# (https://mcp.context7.com/mcp) is NOT wired as a lane: native tools keep
+# one server, one Keymaker auth path (CONTEXT7_API_KEY via
+# keymaker.get_secret at call time) and one tenant-policy label, matching
+# the arxiv_* / nougentube_* pattern. See nougen_shards/context7.py.
+# The Keymaker entry CONTEXT7_API_KEY does not exist yet (2026-11-22);
+# until the operator adds it, every tool below degrades to a clear
+# missing-key error naming the key and the Keymaker — no crash, no leak.
+
+@mcp.tool()
+def context7_search(query: str, libraries: Optional[List[str]] = None) -> str:
+    """
+    Search current library docs by question; Context7 picks the libraries
+    and returns ranked snippets. No library resolve step needed.
+
+    Args:
+        query: The question to answer from current docs (e.g. 'How do I cache in Next.js 15?').
+        libraries: Optional library name/ID hints (max 4, e.g. ['next.js']).
+    """
+    from .context7 import search_docs
+    return json.dumps(search_docs(query=query, libraries=libraries), default=str, indent=2)
+
+
+@mcp.tool()
+def context7_resolve(library_name: str, query: str = "") -> str:
+    """
+    Resolve a library name to its Context7 library ID before fetching docs
+    for a specific library.
+
+    Args:
+        library_name: Library name (e.g. 'next.js').
+        query: Optional topic to rank the matches by.
+    """
+    from .context7 import resolve_library
+    return json.dumps(resolve_library(library_name=library_name, query=query), default=str, indent=2)
+
+
+@mcp.tool()
+def context7_docs(library_id: str, query: str, tokens: int = 5000,
+                  language: str = "") -> str:
+    """
+    Fetch docs snippets for one Context7 library ID.
+
+    Args:
+        library_id: Context7 library ID (e.g. '/vercel/next.js'; pin a version
+            as '/owner/repo/<version>' or '/owner/repo@<version>').
+        query: Topic to fetch docs for (e.g. 'caching').
+        tokens: Snippet budget (default 5000, ceiling 10000).
+        language: Optional language to rank examples by (e.g. 'typescript').
+    """
+    from .context7 import fetch_docs
+    return json.dumps(fetch_docs(library_id=library_id, query=query, tokens=tokens,
+                                 language=language), default=str, indent=2)
+
+
+@mcp.tool()
+def context7_usage() -> str:
+    """
+    Read monthly Context7 usage for this key (plan, requests used, reset date).
+    Free; does not count as a request.
+    """
+    from .context7 import usage
+    return json.dumps(usage(), default=str, indent=2)
+
+
+# --- Email Templates (render-only) ---
+# DESIGN DECISION (2026-11-22): these tools RENDER email templates and
+# nothing else. There is no send tool on this surface, by design: sending
+# stays with the mail worker (Gmail / Muse Mail), which sends under
+# per-action approval from the operator. A fleet tool that could send
+# mail would bypass that approval and the CAN-SPAM checks that live at
+# send time ({{business_address}} replaced with a real postal address,
+# List-Unsubscribe headers, plain-text multipart). Rendering is safe to
+# expose; sending is not. See nougen_shards/email_templates.py and
+# docs/email-templates.md. Templates ship as data under
+# src/nougen_shards/email_templates/ (byte-identical copies of the
+# verified guest-pack templates); the canonical source is that
+# templates dir, and the copies must stay in sync.
+
+@mcp.tool()
+def email_template_list() -> str:
+    """
+    List the email templates shipped with the node and the variables
+    each one requires. Read-only; no rendering, no sending.
+
+    Returns JSON: {"status": "ok", "templates": [{"name", "parts",
+    "variables", "txt_missing"}]}.
+    """
+    from .email_templates import list_templates
+    return json.dumps(list_templates(), default=str, indent=2)
+
+
+@mcp.tool()
+def email_template_render(name: str, variables: Dict[str, str]) -> str:
+    """
+    Render one email template with the given variables, returning the
+    HTML and plain-text parts. Render-only: the result is text to hand
+    to the mail worker, never a sent email.
+
+    Args:
+        name: Template name (e.g. 'invite-tester').
+        variables: Variable names to string values. Every variable the
+            template uses is required; a missing variable is an error,
+            as is any {{placeholder}} left in the output. Pass
+            business_address as the literal string '{{business_address}}'
+            to preserve the address slot for verification — it is never
+            defaulted to a real address, and no send may happen until a
+            real postal address replaces it at send time.
+    """
+    from .email_templates import render_template
+    return json.dumps(render_template(name=name, variables=variables),
+                      default=str, indent=2)
+
+
 @mcp.tool()
 def morph_gate(ref: str, claims: List[str]) -> str:
     """
@@ -1834,6 +1950,100 @@ def rsi_rollback(version: int) -> str:
     if int(version) <= 0:
         return json.dumps({"error": "version must be a positive number"})
     return json.dumps(_run_review_ts(["rsi", "rollback", str(int(version))], timeout=120))
+
+
+@mcp.tool()
+def faithfulness_run(answers_json: str = "") -> str:
+    """Run the RSI faithfulness harness and persist a standalone faith_<timestamp>.json report.
+
+    Args:
+        answers_json: Optional JSON list of {probe_id, given, confidence} answers;
+            empty runs the harness in self-probe mode.
+    """
+    return _faithfulness_run_impl(answers_json)
+
+
+def _faithfulness_run_impl(answers_json: str = "") -> str:
+    """Run the harness (lazy rsi_faith import) and return the report as a JSON string."""
+    try:
+        from . import rsi_faith
+    except ImportError:
+        return json.dumps({"status": "error", "error": "rsi_faith module is not available in this checkout"})
+    from . import rsi
+    answers = None
+    if (answers_json or "").strip():
+        try:
+            answers = json.loads(answers_json)
+        except json.JSONDecodeError as exc:
+            return json.dumps({"status": "error", "error": f"answers_json is not valid JSON: {exc}"})
+        if not isinstance(answers, list):
+            return json.dumps({"status": "error", "error": "answers_json must hold a JSON list of answer objects"})
+    report = rsi_faith.run_faithfulness(answers=answers)
+    data = report.to_dict()
+    from datetime import datetime, timezone
+
+    # Microsecond resolution, matching cli._faithfulness_timestamp: two runs
+    # in the same second must not clobber each other's report.
+    report_path = rsi._reports_dir() / f"faith_{datetime.now(timezone.utc).strftime('%Y-%m-%dT%H%M%S%fZ')}.json"
+    report_path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    data["report_path"] = str(report_path)
+    return json.dumps(data, indent=2)
+
+
+@mcp.tool()
+def faithfulness_status() -> str:
+    """Latest RSI faithfulness report: standalone faith_*.json, else the faithfulness section of the latest rsi_*.json. Read-only."""
+    return _faithfulness_status_impl()
+
+
+def _faithfulness_status_impl() -> str:
+    """Read the latest faithfulness report and return it as a JSON string."""
+    from . import rsi
+    reports_dir = rsi._reports_dir()
+    faith_files = sorted(reports_dir.glob("faith_*.json"), reverse=True)
+    if faith_files:
+        try:
+            data = json.loads(faith_files[0].read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            return json.dumps({"status": "error", "error": str(exc)})
+        return json.dumps(data, indent=2)
+    rsi_files = sorted(reports_dir.glob("rsi_*.json"), reverse=True)
+    for path in rsi_files:
+        try:
+            latest = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        section = latest.get("faithfulness")
+        if isinstance(section, dict):
+            return json.dumps(section, indent=2)
+    return json.dumps({"status": "no_runs_yet"})
+
+
+@mcp.tool()
+def faithfulness_score(answers_json: str) -> str:
+    """Score an answers JSON list against the default probes without a full harness cycle.
+
+    Args:
+        answers_json: JSON list of {probe_id, given, confidence} answers.
+    """
+    return _faithfulness_score_impl(answers_json)
+
+
+def _faithfulness_score_impl(answers_json: str) -> str:
+    """Score answers via the lazy-imported rsi_faith module; return the result as a JSON string."""
+    try:
+        from . import rsi_faith
+    except ImportError:
+        return json.dumps({"status": "error", "error": "rsi_faith module is not available in this checkout"})
+    try:
+        answers = json.loads(answers_json)
+    except (json.JSONDecodeError, TypeError) as exc:
+        return json.dumps({"status": "error", "error": f"answers_json is not valid JSON: {exc}"})
+    if not isinstance(answers, list):
+        return json.dumps({"status": "error", "error": "answers_json must hold a JSON list of answer objects"})
+    result = rsi_faith.score_answers(answers, rsi_faith.DEFAULT_PROBES)
+    data = result.to_dict() if hasattr(result, "to_dict") else result
+    return json.dumps(data, indent=2)
 
 
 def _pr_tool(name: str):

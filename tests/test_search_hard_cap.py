@@ -274,11 +274,12 @@ def test_recall_memory_stats_keys(monkeypatch):
     try:
         stats = core.recall_memory_stats()
         expected_keys = {
-            "guard", "rss_bytes", "ro_pool_connections", "ro_cache_kb",
+            "guard", "rss_bytes", "private_bytes", "ro_pool_connections", "ro_cache_kb",
             "vector_matrix_bytes", "vector_matrices", "vector_builds_started", "search"
         }
         assert set(stats.keys()) == expected_keys
         assert isinstance(stats["rss_bytes"], int)
+        assert stats["private_bytes"] is None or (isinstance(stats["private_bytes"], int) and stats["private_bytes"] > 0)
         assert "stalled" in stats["search"]
     finally:
         core.reset_search_admission()
@@ -484,3 +485,22 @@ def test_matrix_bytes_count_block_backed_matrices(monkeypatch):
     finally:
         core.reset_search_admission()
 
+
+
+def test_private_bytes_ignores_mmapped_file_pages(tmp_path):
+    """Mapping a big file raises rss but not private bytes: the stat must not read the mapping as a leak."""
+    import mmap
+    f = tmp_path / "big.bin"
+    f.write_bytes(bytes(64 * 1024 * 1024))
+    before_priv = core.process_private_bytes()
+    if before_priv is None:
+        pytest.skip("no private-memory counter on this platform")
+    before_rss = core.process_rss_bytes()
+    with open(f, "rb") as fh, mmap.mmap(fh.fileno(), 0, access=mmap.ACCESS_READ) as m:
+        total = 0
+        for off in range(0, len(m), 4096):
+            total += m[off]            # touch every page so it becomes resident
+        after_priv = core.process_private_bytes()
+        after_rss = core.process_rss_bytes()
+    assert after_rss - before_rss > 32 * 1024 * 1024        # the mapping shows in rss
+    assert after_priv - before_priv < 16 * 1024 * 1024      # but not in private bytes
