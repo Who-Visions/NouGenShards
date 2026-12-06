@@ -40,6 +40,17 @@ class BackupError(RuntimeError):
     """A backup or verify step failed; the message is the operator report."""
 
 
+class VerifyError(BackupError):
+    """The fresh copy failed its restore test; older backups were left alone."""
+
+
+def _private(path: Path, mode: int) -> None:
+    try:
+        os.chmod(path, mode)
+    except OSError:  # filesystems without POSIX modes (exFAT etc.)
+        pass
+
+
 def default_vault() -> Path:
     env = os.environ.get("NOUGEN_VAULT_DIR")
     if env:
@@ -153,13 +164,28 @@ def backup_one(src_path: Path, dst_path: Path) -> None:
 
 def run_backup(vault: Path, dest_root: Path, keep: int = DEFAULT_KEEP,
                now: Optional[datetime] = None, free_override: Optional[int] = None,
-               log=print) -> Path:
+               log=print, verify_after: bool = False) -> Path:
+    """Copy -> (optional) verify -> prune. Prune only runs after success.
+
+    Everything is created owner-only (0700 dirs, 0600 files) whatever the umask.
+    """
+    old_umask = os.umask(0o077)
+    try:
+        return _run_backup(vault, dest_root, keep, now, free_override, log, verify_after)
+    finally:
+        os.umask(old_umask)
+
+
+def _run_backup(vault, dest_root, keep, now, free_override, log, verify_after) -> Path:
     dbs = discover_dbs(vault)
     if not dbs:
         raise BackupError(f"no shard databases found in {vault}")
     need = needed_bytes(dbs)
     require_mounted(dest_root)
-    dest_root.mkdir(parents=True, exist_ok=True)
+    created_root = not dest_root.exists()
+    dest_root.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if created_root:
+        _private(dest_root, 0o700)
     check_disk(dest_root, need, free_override)
     stamp = (now or datetime.now()).strftime("%Y%m%d-%H%M")
     final = dest_root / stamp
@@ -168,7 +194,8 @@ def run_backup(vault: Path, dest_root: Path, keep: int = DEFAULT_KEEP,
     tmp = dest_root / f".{stamp}.partial"
     if tmp.exists():
         raise BackupError(f"{tmp} exists from an interrupted run; inspect it first")
-    tmp.mkdir()
+    tmp.mkdir(mode=0o700)
+    _private(tmp, 0o700)
     started = time.time()
     entries = []
     try:
@@ -176,6 +203,7 @@ def run_backup(vault: Path, dest_root: Path, keep: int = DEFAULT_KEEP,
             t0 = time.time()
             dst = tmp / db.name
             backup_one(db, dst)
+            _private(dst, 0o600)
             conn = _ro(dst, immutable=True)
             try:
                 counts, schema = row_counts(conn), schema_info(conn)
@@ -192,10 +220,20 @@ def run_backup(vault: Path, dest_root: Path, keep: int = DEFAULT_KEEP,
             "excluded": ["secrets/shards_secrets.db (never backed up by this tool)"],
             "databases": entries}
         (tmp / MANIFEST).write_text(json.dumps(manifest, indent=2) + "\n")
+        _private(tmp / MANIFEST, 0o600)
         os.rename(tmp, final)
     except BaseException:
         shutil.rmtree(tmp, ignore_errors=True)  # only the partial dir this run just created
         raise
+    if verify_after:
+        fails = verify(final, log=log)
+        if fails:
+            # Park the bad copy under a name retention never matches, keep every older backup.
+            bad = dest_root / f"{stamp}.failed-verify"
+            if not bad.exists():
+                os.rename(final, bad)
+            raise VerifyError("verify failed, older backups kept: " + "; ".join(fails))
+        log("  verify ok (quick_check)")
     pruned = prune(dest_root, keep)
     for p in pruned:
         log(f"  retention removed {p.name}")
@@ -301,16 +339,10 @@ def main(argv: Optional[List[str]] = None) -> int:
             vault = (args.vault or default_vault()).expanduser()
             dest = (args.dest or default_dest_root()).expanduser()
             t0 = time.time()
-            out = run_backup(vault, dest, keep=args.keep)
+            out = run_backup(vault, dest, keep=args.keep, verify_after=args.verify)
             m = json.loads((out / MANIFEST).read_text())
             print(f"backup ok: {out} ({m['total_bytes']} bytes, {time.time() - t0:.1f}s)")
             print("note: secrets/shards_secrets.db is excluded from this backup")
-            if args.verify:
-                fails = verify(out)
-                if fails:
-                    print("VERIFY FAILED:\n  " + "\n  ".join(fails), file=sys.stderr)
-                    return 2
-                print("verify ok (quick_check)")
             return 0
         if cmd == "list":
             for p in list_backups((args.dest or default_dest_root()).expanduser()):
@@ -329,6 +361,9 @@ def main(argv: Optional[List[str]] = None) -> int:
             return 2
         print(f"verify ok: {target} ({'integrity_check' if args.full else 'quick_check'}, {time.time() - t0:.1f}s)")
         return 0
+    except VerifyError as exc:
+        print(f"VERIFY FAILED: {exc}", file=sys.stderr)
+        return 2
     except BackupError as exc:
         print(f"backup error: {exc}", file=sys.stderr)
         return 1

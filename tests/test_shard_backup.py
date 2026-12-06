@@ -160,3 +160,46 @@ def test_unmounted_volume_dest_fails_cleanly_without_fallback(vault, tmp_path, m
     monkeypatch.setattr(sb.os.path, "ismount", lambda p: str(p) == str(vols / "EXT DISK"))
     out = sb.run_backup(vault, dest, log=lambda *_: None)
     assert (out / "manifest.json").exists()
+
+
+def test_failed_verify_keeps_older_backups_and_exits_nonzero(vault, tmp_path, monkeypatch, capsys):
+    dest = tmp_path / "bk"
+    for day in (1, 2, 3):
+        sb.run_backup(vault, dest, keep=3, now=datetime(2026, 12, day, 3, 30), log=lambda *_: None)
+    older = [p.name for p in sb.list_backups(dest)]
+    assert len(older) == 3
+    # make the new copy fail its restore test (row-count mismatch vs manifest)
+    real_verify = sb.verify
+    monkeypatch.setattr(sb, "verify", lambda d, full=False, log=print: ["history.db: row counts drift"])
+    with pytest.raises(sb.VerifyError):
+        sb.run_backup(vault, dest, keep=1, now=datetime(2026, 12, 4, 3, 30), log=lambda *_: None,
+                      verify_after=True)
+    assert [p.name for p in sb.list_backups(dest)] == older  # nothing pruned, bad copy parked
+    assert (dest / "20261204-0330.failed-verify").is_dir()
+    # via the CLI path: damage the copy after it is recorded, then let the real verify run
+    def damaging_verify(d, full=False, log=print):
+        (d / "history.db").write_bytes(b"garbage")
+        return real_verify(d, full=full, log=log)
+
+    monkeypatch.setattr(sb, "verify", damaging_verify)
+    monkeypatch.setattr(sb, "datetime", type("D", (), {"now": staticmethod(lambda: datetime(2026, 12, 5, 3, 30))}))
+    rc = sb.main(["run", "--vault", str(vault), "--dest", str(dest), "--keep", "1", "--verify"])
+    assert rc == 2
+    assert [p.name for p in sb.list_backups(dest)] == older
+    assert "VERIFY FAILED" in capsys.readouterr().err
+
+
+def test_backup_is_owner_only_regardless_of_umask(vault, tmp_path):
+    import os
+    import stat
+    old = os.umask(0o000)
+    try:
+        dest = tmp_path / "newroot" / "bk"
+        out = sb.run_backup(vault, dest, log=lambda *_: None)
+    finally:
+        os.umask(old)
+    assert stat.S_IMODE(out.stat().st_mode) == 0o700
+    assert stat.S_IMODE(dest.stat().st_mode) == 0o700
+    for f in out.iterdir():
+        assert stat.S_IMODE(f.stat().st_mode) == 0o600, f.name
+    assert os.umask(old) == old  # umask restored
