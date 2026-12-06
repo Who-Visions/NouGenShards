@@ -14,9 +14,18 @@ def test_date_prefix_passes_through():
 
 
 def test_offset_datetime_converted_to_utc():
-    assert app._normalize_time_bound("2026-12-06T17:00:00-05:00") == "2026-12-06T22:00:00.000000Z"
-    assert app._normalize_time_bound("2026-12-06T22:00:00Z") == "2026-12-06T22:00:00.000000Z"
-    assert app._normalize_time_bound("2026-12-06 22:00:00") == "2026-12-06T22:00:00.000000Z"
+    assert app._normalize_time_bound("2026-12-06T17:00:00-05:00") == "2026-12-06T22:00:00"
+    assert app._normalize_time_bound("2026-12-06T17:00:00.5-05:00") == "2026-12-06T22:00:00.5"
+    assert app._normalize_time_bound("2026-12-06T22:00:00Z") == "2026-12-06T22:00:00"
+    assert app._normalize_time_bound("2026-12-06 22:00:00") == "2026-12-06T22:00:00"
+
+
+def test_partial_prefix_kept_unpadded():
+    # an hour prefix must still cover the whole hour as an upper bound
+    assert app._normalize_time_bound("2026-12-06T22") == "2026-12-06T22"
+    assert app._normalize_time_bound("2026-12-06T22:00+00:00") == "2026-12-06T22:00"
+    # a whole-second bound must include the same instant stored without a fraction
+    assert "2026-12-06T22:00:00Z" <= app._normalize_time_bound("2026-12-06T22:00:00Z") + "￿"
 
 
 @pytest.mark.parametrize("bad", ["yesterday", "12/06/2026", "2026-13-99T00:00:00Z"])
@@ -37,4 +46,4 @@ def test_earlier_bound_wins_and_terms_are_anded(monkeypatch):
     out = fn(query="a b", as_of="2026-12-06T21:00:00Z", event_before="2026-12-07")
     if asyncio.iscoroutine(out):
         asyncio.run(out)
-    assert seen["until"] == "2026-12-06T21:00:00.000000Z"
+    assert seen["until"] == "2026-12-06T21:00:00"

@@ -358,13 +358,23 @@ def _normalize_time_bound(value: Optional[str]) -> Optional[str]:
         if not re.fullmatch(r"\d{4}(-\d{2}(-\d{2})?)?", v):
             raise ValueError(f"unrecognised time bound {value!r}: use YYYY, YYYY-MM, YYYY-MM-DD or an ISO-8601 datetime")
         return v
+    v = v.replace(" ", "T", 1)
     try:
-        dt = datetime.datetime.fromisoformat(v.replace("Z", "+00:00").replace(" ", "T", 1))
+        dt = datetime.datetime.fromisoformat(v.replace("Z", "+00:00"))
     except ValueError:
         raise ValueError(f"unrecognised time bound {value!r}: use an ISO-8601 datetime such as 2026-12-06T22:00:00Z") from None
-    if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=datetime.timezone.utc)
-    return dt.astimezone(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+    # Return a zone-free prefix, never padded: "2026-12-06T22" must still
+    # cover the whole hour as an upper bound, and a whole-second bound must
+    # not sort before the same instant stored without a fraction.
+    m = re.match(r"^(.*?)(Z|[+-]\d{2}:?\d{2})?$", v)
+    body, zone = m.group(1), m.group(2)
+    if zone in (None, "Z") or dt.utcoffset() == datetime.timedelta(0):
+        return body
+    utc = dt.astimezone(datetime.timezone.utc)
+    out = utc.strftime("%Y-%m-%dT%H:%M:%S")
+    if utc.microsecond:
+        out += (".%06d" % utc.microsecond).rstrip("0")
+    return out
 
 
 def _window_search(query: str = "", since: Optional[str] = None,
@@ -3514,10 +3524,10 @@ def temporal_query(
     limit: int = 10
 ) -> list:
     """Bi-temporal memory query: retrieve shards as they existed as_of a timestamp or bounded by event era."""
-    bounds = [b for b in (_normalize_time_bound(event_before), _normalize_time_bound(as_of)) if b]
     # Both bounds cap the window, so the earlier one wins; previously as_of
     # was silently dropped whenever event_before was also given.
-    until = min(bounds) if bounds else None
+    until = min((b for b in (_normalize_time_bound(event_before),
+                             _normalize_time_bound(as_of)) if b), default=None)
     return _window_search(query=query, since=event_after, until=until, limit=limit)
 
 
