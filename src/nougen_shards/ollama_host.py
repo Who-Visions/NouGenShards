@@ -372,15 +372,14 @@ def ensure_ollama_url(*, autostart: bool | None = None,
         logger.warning("could not start %s serve: %s", binary, exc)
         return None
 
-    # The pre-spawn probes just failed on every candidate port; without this
-    # the failure memory would mask the just-ignited daemon for a whole TTL
-    # inside the wait loop below.
-    forget_failed_probes()
-
     deadline = time.monotonic() + (wait_s if wait_s is not None else float(
         os.environ.get("NOUGEN_OLLAMA_START_WAIT", "45")))
     while time.monotonic() < deadline:
         time.sleep(1.5)
+        # Every poll in this loop is a deliberate re-dial of a daemon we just
+        # spawned: a miss on one poll (still booting) must not mask it for a
+        # whole TTL on the next, so drop the failure memory before each poll.
+        forget_failed_probes()
         url = discover_ollama_url()
         if url:
             logger.info("ignited cold ollama daemon; live at %s", url)

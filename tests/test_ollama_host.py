@@ -271,3 +271,31 @@ def test_failed_probe_ttl_zero_disables_memory(monkeypatch, dead_url_env):
     assert len(spy.calls) == 2  # live_url probe + discovery re-probe
     assert ollama_host.live_url(dead, timeout=1) == dead
     assert len(spy.calls) == 4
+
+
+def test_ensure_wait_loop_redials_after_a_boot_miss(monkeypatch):
+    """A daemon still booting on the first post-spawn poll must be seen on the
+    next poll, not masked by the failed-probe memory for a whole TTL."""
+    url = "http://127.0.0.1:11436"
+    calls = {"n": 0}
+
+    class _Resp:
+        status = 200
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+
+    def fake_urlopen(*a, **k):
+        calls["n"] += 1
+        if calls["n"] < 3:  # pre-spawn probe + first poll: still cold
+            raise urllib.error.URLError("refused")
+        return _Resp()
+
+    ollama_host.forget_failed_probes()
+    monkeypatch.setenv("NOUGEN_OLLAMA_FAILED_PROBE_TTL", "30")
+    monkeypatch.setattr(ollama_host.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(ollama_host, "discover_ollama_url",
+                        lambda **kw: url if ollama_host.probe_url(url) else None)
+    monkeypatch.setattr(ollama_host.subprocess, "Popen", lambda *a, **k: None)
+    monkeypatch.setattr(ollama_host.time, "sleep", lambda s: None)
+    assert ensure_ollama_url(wait_s=10) == url
+    ollama_host.forget_failed_probes()
