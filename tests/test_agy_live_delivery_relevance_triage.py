@@ -122,3 +122,17 @@ def test_settings_are_read_per_call_not_at_import(monkeypatch):
     monkeypatch.setenv("NOUGEN_TRIAGE_TIMEOUT_S", "2.5")
     mod.relevance_triage("hello")
     assert seen == {"url": "http://127.0.0.1:1/x", "timeout": 2.5, "model": "other:model"}
+
+
+def test_timeout_default_allows_a_loaded_box_and_model_stays_resident(monkeypatch):
+    mod = _fresh_module(monkeypatch)
+    monkeypatch.delenv("NOUGEN_TRIAGE_TIMEOUT_S", raising=False)
+    seen = {}
+
+    def fake_urlopen(req, timeout=None):
+        seen["timeout"], seen["keep_alive"] = timeout, json.loads(req.data)["keep_alive"]
+        return io.BytesIO(json.dumps({"response": "DROP"}).encode())
+
+    monkeypatch.setattr(mod.urllib.request, "urlopen", fake_urlopen)
+    assert mod.relevance_triage("status") == "DROP"
+    assert seen["timeout"] >= 15 and seen["keep_alive"] == "30m"

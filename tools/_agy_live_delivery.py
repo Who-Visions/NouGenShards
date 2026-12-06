@@ -656,9 +656,9 @@ def _triage_url() -> str:
 
 def _triage_timeout_s() -> float:
     try:
-        return float(os.environ.get("NOUGEN_TRIAGE_TIMEOUT_S", "6") or 6)
+        return float(os.environ.get("NOUGEN_TRIAGE_TIMEOUT_S", "20") or 20)
     except ValueError:
-        return 6.0
+        return 20.0
 
 
 TRIAGE_PROMPT = (
@@ -681,6 +681,11 @@ def relevance_triage(text: str) -> str:
     that may is worth interrupting a session for. It fails open, so an
     unreachable, slow or unsure model keeps the message, and a dropped message
     is still in the durable inbox. NOUGEN_TRIAGE=0 turns it off.
+
+    The timeout is generous (20 s) because this runs on the elevated worker, not
+    the sender's request, and a loaded CPU box answers in 5-6 s or more: a 6 s
+    limit measured 2026-12-05 turned two of three calls into fail-open KEEPs, so
+    status leaked through. keep_alive holds the model resident between messages.
     """
     if os.environ.get("NOUGEN_TRIAGE", "1").strip().lower() in ("0", "false", "no", "off"):
         return "KEEP"
@@ -688,7 +693,7 @@ def relevance_triage(text: str) -> str:
         return "KEEP"
     try:
         body = json.dumps({"model": _triage_model(), "prompt": TRIAGE_PROMPT.format(msg=str(text)),
-                           "stream": False, "think": False,
+                           "stream": False, "think": False, "keep_alive": "30m",
                            "options": {"temperature": 0, "num_predict": 4}}).encode()
         req = urllib.request.Request(_triage_url(), body, {"Content-Type": "application/json"})
         with urllib.request.urlopen(req, timeout=_triage_timeout_s()) as r:
