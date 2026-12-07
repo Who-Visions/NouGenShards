@@ -310,6 +310,80 @@ test("shard tools: get, search, amend, retract and forget keep Drive and the ind
 
 // Ratchet for the full tenant surface (AGENTS.md, tenant nodes). Remove a name
 // from PENDING when the Drive node starts serving it.
+// Runs `during` while the first matching Drive request is still on the wire.
+function whileInFlight(method, during) {
+  const next = globalThis.fetch;
+  let fired = false;
+  globalThis.fetch = async (input, init = {}) => {
+    const url = String(typeof input === "string" ? input : input.url);
+    if (!fired && url.includes("/upload/drive/") && init.method === method) { fired = true; await during(); }
+    return next(input, init);
+  };
+}
+
+async function racer() {
+  const env = baseEnv();
+  const t = await provisionTenant(env, "race@x.com", "rt-race");
+  const run = async (name, args) => call(env, t, name, args);
+  const files = (g) => [...g.drives.get("at-rt-race").values()];
+  return { env, t, run, files };
+}
+
+test("a shard forgotten while its upload is in flight does not come back from Drive", async () => {
+  const g = fakeGoogle();
+  try {
+    const { run, files } = await racer();
+    whileInFlight("POST", () => run("shard_forget", { shard_id: 1, confirm_title: "secret" }));
+    await run("capture_experience", { title: "secret", content: "the spare key" });
+    assert.equal(files(g).length, 0);
+    await run("restore_from_drive", {});
+    assert.equal(JSON.parse(await run("get_shard", { shard_id: 1 })).found, false);
+  } finally { g.restore(); }
+});
+
+test("a shard amended while its upload is in flight reaches Drive with the amendment", async () => {
+  const g = fakeGoogle();
+  try {
+    const { env, run, files } = await racer();
+    whileInFlight("POST", () => run("shard_amend", { shard_id: 1, note: "moved to the shed" }));
+    await run("capture_experience", { title: "key", content: "under the mat" });
+    assert.equal(files(g).length, 1);
+    env.DB.raw.exec("DELETE FROM shards; DELETE FROM terms");
+    await run("restore_from_drive", {});
+    assert.match(JSON.parse(await run("get_shard", { shard_id: 1 })).content, /moved to the shed/);
+  } finally { g.restore(); }
+});
+
+test("when two edits overlap, Drive ends on the newest text", async () => {
+  const g = fakeGoogle();
+  try {
+    const { env, run } = await racer();
+    await run("capture_experience", { title: "list", content: "milk" });
+    whileInFlight("PATCH", () => run("shard_amend", { shard_id: 1, note: "eggs" }));
+    await run("shard_amend", { shard_id: 1, note: "bread" });
+    env.DB.raw.exec("DELETE FROM shards; DELETE FROM terms");
+    await run("restore_from_drive", {});
+    const back = JSON.parse(await run("get_shard", { shard_id: 1 })).content;
+    assert.match(back, /bread/);
+    assert.match(back, /eggs/);
+  } finally { g.restore(); }
+});
+
+test("a forgotten id is never reused, and a leftover file for it is not restored", async () => {
+  const g = fakeGoogle();
+  try {
+    const { run, files } = await racer();
+    await run("capture_experience", { title: "old", content: "gone soon" });
+    const [leftover] = files(g);
+    await run("shard_forget", { shard_id: 1, confirm_title: "old" });
+    g.drives.get("at-rt-race").set("orphan", leftover);
+    assert.match(await run("capture_experience", { title: "new", content: "kept" }), /id 2/);
+    await run("restore_from_drive", {});
+    assert.equal(JSON.parse(await run("get_shard", { shard_id: 1 })).found, false);
+    assert.equal(files(g).length, 1);
+  } finally { g.restore(); }
+});
+
 const PENDING = [
   "apply_skills", "create_destiny", "evaluate_evidence_template", "evaluate_quota", "evidence_assure",
   "get_destiny", "link_destiny", "link_shards", "list_skills", "load_skill", "mark_skill",

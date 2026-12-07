@@ -179,7 +179,8 @@ async function store(env, tenant, keys, s) {
     await seal(keys.aes, s.content), s.created_at, s.utility || 0, s.drive_id || null];
   const row = s.id == null
     ? await env.DB.prepare(`INSERT INTO shards (tenant_id, id, event_type, title_enc, tags_enc, body_enc, created_at, utility, drive_id)
-        SELECT ?1, COALESCE(MAX(id), 0) + 1, ?2, ?3, ?4, ?5, ?6, ?7, ?8 FROM shards WHERE tenant_id = ?1 RETURNING id`)
+        SELECT ?1, MAX(COALESCE((SELECT MAX(id) FROM shards WHERE tenant_id = ?1), 0),
+          COALESCE((SELECT MAX(id) FROM forgotten WHERE tenant_id = ?1), 0)) + 1, ?2, ?3, ?4, ?5, ?6, ?7, ?8 RETURNING id`)
         .bind(tenant.id, ...vals).first()
     : await env.DB.prepare(`INSERT INTO shards (tenant_id, id, event_type, title_enc, tags_enc, body_enc, created_at, utility, drive_id)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`).bind(tenant.id, s.id, ...vals).first();
@@ -209,9 +210,8 @@ export async function capture(env, tenant, args, deps = {}) {
   // still searchable here, and sync_drive pushes it later.
   try {
     const token = await (deps.accessToken || accessToken)(env, tenant);
-    const id = await driveUpload(token, `shard-${String(s.id).padStart(8, "0")}.json`,
-      JSON.stringify({ v: 1, id: s.id, sealed: await seal(keys.aes, JSON.stringify(s)) }));
-    await env.DB.prepare("UPDATE shards SET drive_id = ? WHERE tenant_id = ? AND id = ?").bind(id, tenant.id, s.id).run();
+    if (await pushNew(env, tenant, keys, token, s.id) === "busy")
+      return `Shard captured successfully (id ${s.id}). Drive copy pending: it kept changing`;
     return `Shard captured successfully (id ${s.id}, saved to your Google Drive).`;
   } catch (e) {
     return `Shard captured successfully (id ${s.id}). Drive copy pending: ${e.message}`;
@@ -245,6 +245,26 @@ async function recent(env, tenant, limit = 20) {
 }
 
 const driveDoc = async (keys, s) => JSON.stringify({ v: 1, id: s.id, sealed: await seal(keys.aes, JSON.stringify(s)) });
+
+// First copy of a shard to Drive. The file is recorded only if the row is still
+// the one that was uploaded: after a forget or an edit made while the upload was
+// in flight, the stale file is deleted and the current text is sent instead.
+async function pushNew(env, tenant, keys, token, shardId) {
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const row = await shardRow(env, tenant, shardId);
+    if (!row) return "gone";
+    if (row.drive_id) return "saved";
+    const s = await decode(keys, row);
+    const fileId = await driveUpload(token, `shard-${String(s.id).padStart(8, "0")}.json`,
+      await driveDoc(keys, { ...s, in_drive: undefined }));
+    const r = await env.DB.prepare(`UPDATE shards SET drive_id = ?
+      WHERE tenant_id = ? AND id = ? AND body_enc = ? AND drive_id IS NULL`)
+      .bind(fileId, tenant.id, s.id, row.body_enc).run();
+    if (r.meta.changes) return "saved";
+    await driveDelete(token, fileId);
+  }
+  return "busy";
+}
 
 // ------------------------------------------------------------------ one shard
 // A tenant has one index, so an id names one shard; db_index is not needed.
@@ -282,18 +302,29 @@ async function editShard(env, tenant, args, change, deps) {
     const sealed = [await seal(keys.aes, next.title), await seal(keys.aes, JSON.stringify(next.tags)),
       await seal(keys.aes, next.content), next.utility];
     // Only writes over the body that was just read, so two edits cannot drop one.
-    const r = await env.DB.prepare(`UPDATE shards SET title_enc = ?, tags_enc = ?, body_enc = ?, utility = ?
-      WHERE tenant_id = ? AND id = ? AND body_enc = ?`).bind(...sealed, tenant.id, s.id, row.body_enc).run();
-    if (!r.meta.changes) continue;
-    if (row.drive_id) {
+    // drive_id comes from the write itself: an upload may have just recorded it.
+    const wrote = await env.DB.prepare(`UPDATE shards SET title_enc = ?, tags_enc = ?, body_enc = ?, utility = ?
+      WHERE tenant_id = ? AND id = ? AND body_enc = ? RETURNING drive_id`)
+      .bind(...sealed, tenant.id, s.id, row.body_enc).first();
+    if (!wrote) continue;
+    if (wrote.drive_id) {
+      let token;
       try {
-        const token = await (deps.accessToken || accessToken)(env, tenant);
-        await driveUpdate(token, row.drive_id, await driveDoc(keys, { ...next, drive_id: undefined }));
+        token = await (deps.accessToken || accessToken)(env, tenant);
+        await driveUpdate(token, wrote.drive_id, await driveDoc(keys, { ...next, drive_id: undefined }));
       } catch (e) {
         await env.DB.prepare(`UPDATE shards SET title_enc = ?, tags_enc = ?, body_enc = ?, utility = ?
           WHERE tenant_id = ? AND id = ? AND body_enc = ?`)
           .bind(row.title_enc, row.tags_enc, row.body_enc, row.utility, tenant.id, s.id, sealed[2]).run();
         throw new Error(`Shard ${s.id} was NOT changed: ${e.message}`);
+      }
+      // An overlapping edit's write can land before this one: send the newest
+      // text again until the row stops moving.
+      for (let sent = sealed[2], i = 0; i < 5; i++) {
+        const now = await shardRow(env, tenant, s.id);
+        if (!now || now.body_enc === sent) break;
+        await driveUpdate(token, wrote.drive_id, await driveDoc(keys, { ...await decode(keys, now), in_drive: undefined }));
+        sent = now.body_enc;
       }
     }
     await reindex(env, tenant, keys, next);
@@ -336,8 +367,15 @@ async function forgetShard(env, tenant, args, deps) {
       throw new Error(`Shard ${s.id} was NOT forgotten: ${e.message}`);
     }
   }
+  await env.DB.prepare("INSERT OR IGNORE INTO forgotten (tenant_id, id, created_at) VALUES (?, ?, ?)")
+    .bind(tenant.id, s.id, s.created_at).run();
   await env.DB.prepare("DELETE FROM terms WHERE tenant_id = ? AND shard_id = ?").bind(tenant.id, s.id).run();
-  await env.DB.prepare("DELETE FROM shards WHERE tenant_id = ? AND id = ?").bind(tenant.id, s.id).run();
+  const gone = await env.DB.prepare("DELETE FROM shards WHERE tenant_id = ? AND id = ? RETURNING drive_id")
+    .bind(tenant.id, s.id).first();
+  // An upload finished while this ran. If this delete fails, restore skips and removes the file.
+  if (gone && gone.drive_id && !row.drive_id) {
+    try { await driveDelete(await (deps.accessToken || accessToken)(env, tenant), gone.drive_id); } catch {}
+  }
   return { forgotten: s.id, title: s.title };
 }
 
@@ -350,13 +388,9 @@ export async function syncDrive(env, tenant, deps = {}) {
   const { results } = await env.DB.prepare("SELECT * FROM shards WHERE tenant_id = ? AND drive_id IS NULL").bind(tenant.id).all();
   if (!results.length) return "Everything is already in your Google Drive.";
   const token = await (deps.accessToken || accessToken)(env, tenant);
-  for (const row of results) {
-    const s = await decode(keys, row);
-    const id = await driveUpload(token, `shard-${String(s.id).padStart(8, "0")}.json`,
-      JSON.stringify({ v: 1, id: s.id, sealed: await seal(keys.aes, JSON.stringify(s)) }));
-    await env.DB.prepare("UPDATE shards SET drive_id = ? WHERE tenant_id = ? AND id = ?").bind(id, tenant.id, s.id).run();
-  }
-  return `Copied ${results.length} shard(s) to your Google Drive.`;
+  let copied = 0;
+  for (const row of results) if (await pushNew(env, tenant, keys, token, row.id) === "saved") copied++;
+  return `Copied ${copied} shard(s) to your Google Drive.`;
 }
 
 // Rebuild this tenant's index from the files in their Drive (new device, wiped
@@ -367,11 +401,17 @@ export async function restoreFromDrive(env, tenant, deps = {}) {
   const files = await driveList(token);
   let restored = 0, unreadable = 0;
   const rows = [];
+  const dead = new Set((await env.DB.prepare("SELECT id, created_at FROM forgotten WHERE tenant_id = ?")
+    .bind(tenant.id).all()).results.map((r) => `${r.id} ${r.created_at}`));
   for (const f of files) {
+    let s;
     try {
       const env1 = JSON.parse(await driveGet(token, f.id));
-      rows.push({ ...JSON.parse(await open(keys.aes, env1.sealed)), drive_id: f.id });
-    } catch { unreadable++; }
+      s = JSON.parse(await open(keys.aes, env1.sealed));
+    } catch { unreadable++; continue; }
+    // A leftover file of a forgotten shard is removed, never restored.
+    if (dead.has(`${s.id} ${s.created_at}`)) await driveDelete(token, f.id).catch(() => {});
+    else rows.push({ ...s, drive_id: f.id });
   }
   // Only rows whose Drive copy was just read back are replaced. Kept as-is:
   // memories not yet in Drive (drive_id IS NULL: their only copy is here) and

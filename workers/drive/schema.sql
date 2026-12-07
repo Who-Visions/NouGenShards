@@ -21,6 +21,14 @@ CREATE TABLE IF NOT EXISTS shards (
   drive_id   TEXT,
   PRIMARY KEY (tenant_id, id)
 );
+-- Shards the person forgot (id and time only, no content). Ids here are never
+-- reused, and restore_from_drive deletes any file still holding one.
+CREATE TABLE IF NOT EXISTS forgotten (
+  tenant_id  TEXT NOT NULL,
+  id         INTEGER NOT NULL,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (tenant_id, id, created_at)
+);
 CREATE TABLE IF NOT EXISTS terms (
   tenant_id TEXT NOT NULL,
   shard_id  INTEGER NOT NULL,
