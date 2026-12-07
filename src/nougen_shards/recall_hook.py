@@ -295,9 +295,14 @@ def recall_hook(message: str, *, limit: int = DEFAULT_LIMIT, budget_ms: int = DE
     # the empty-answer grace window, so a hung node still costs only that window.
     full_start_at = started + (min(_full_delay_s(), _empty_grace_s()) if remote else 0.0)
 
+    def remote_answered() -> bool:
+        return bool(node and node[-1] is None) or bool(gateway and gateway[-1] is None)
+
     def start_full_if_due() -> None:
-        if t_full.ident is None and (time.monotonic() >= full_start_at
-                                     or not any(t.is_alive() for t in remote)):
+        # A remote lane that already answered means there is nothing to fall back to.
+        if t_full.ident is not None or remote_answered():
+            return
+        if time.monotonic() >= full_start_at or not any(t.is_alive() for t in remote):
             t_full.start()
 
     start_full_if_due()

@@ -132,6 +132,29 @@ def test_healthy_node_never_starts_the_in_process_vector_lane(vault, monkeypatch
     assert started == []
 
 
+def test_an_instant_node_answer_never_starts_the_in_process_lane(vault, monkeypatch):
+    # Review #1283: a node thread that already finished successfully at the first
+    # check must not be read as "all remote lanes failed".
+    import time
+    monkeypatch.setenv("NOUGEN_RECALL_HOOK_NODE", "1")
+    monkeypatch.setattr(recall_hook, "_node_search",
+                        lambda q, limit, timeout_s, token=None: [{"id": 7, "_db_index": 1, "title": "node hit"}])
+    real_start = recall_hook.threading.Thread.start
+
+    def start_and_settle(self):
+        real_start(self)
+        if self.name == "recall-hook-node":
+            self.join()  # the node lane is done before the first check runs
+
+    started = []
+    monkeypatch.setattr(recall_hook.threading.Thread, "start", start_and_settle)
+    monkeypatch.setattr(core, "retrieve", lambda *a, **k: started.append(1) or [])
+    r = recall_hook.recall_hook("warm index please", budget_ms=3000)
+    time.sleep(0.1)
+    assert r["tier"] == "node"
+    assert started == []
+
+
 def test_slow_node_still_gets_the_in_process_lane_after_the_head_start(vault, monkeypatch):
     import time
     monkeypatch.setenv("NOUGEN_RECALL_HOOK_NODE", "1")
