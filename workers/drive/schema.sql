@@ -26,5 +26,15 @@ CREATE TABLE IF NOT EXISTS terms (
   shard_id  INTEGER NOT NULL,
   h         TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS relay_legs (
+  tenant_id  TEXT NOT NULL,
+  leg_id     TEXT NOT NULL,
+  doc_enc    TEXT NOT NULL,
+  claim_enc  TEXT,
+  ack_enc    TEXT,
+  created_at TEXT NOT NULL,
+  closed_at  TEXT,
+  PRIMARY KEY (tenant_id, leg_id)
+);
 CREATE INDEX IF NOT EXISTS terms_lookup ON terms (tenant_id, h);
 CREATE INDEX IF NOT EXISTS shards_recent ON shards (tenant_id, created_at);

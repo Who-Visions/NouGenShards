@@ -5,7 +5,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
-import worker, { provisionTenant, words, DRIVE_SCOPE } from "../../workers/drive/worker.js";
+import worker, { provisionTenant, words, DRIVE_SCOPE, TOOLS } from "../../workers/drive/worker.js";
 
 const SCHEMA = readFileSync(new URL("../../workers/drive/schema.sql", import.meta.url), "utf8");
 
@@ -232,4 +232,51 @@ test("restore_from_drive survives id collisions and leaves no stray search terms
       assert.deepEqual([...out.matchAll(/#\d+ (\w+)/g)].map((m) => m[1]), [title]);
     }
   } finally { g.restore(); }
+});
+
+test("relay legs: sealed, per tenant, claimed once, closed only with proof", async () => {
+  const env = baseEnv();
+  const a = await provisionTenant(env, "a@x.com", "ra");
+  const b = await provisionTenant(env, "b@x.com", "rb");
+  const run = async (t, name, args) => JSON.parse(await call(env, t, name, args));
+  const { leg_id } = await run(a, "relay_create_leg", { goal: "ship the kettle", body: "secret plan" });
+
+  const stored = JSON.stringify(env.DB.raw.prepare("SELECT * FROM relay_legs").all());
+  assert.ok(!stored.includes("kettle") && !stored.includes("secret plan"));
+  assert.deepEqual(await run(b, "relay_open_legs", {}), []);
+  assert.equal((await run(b, "relay_claim_leg", { leg_id })).status, "not_found");
+  assert.equal((await run(b, "relay_ack_leg", { leg_id, code_artifact: "x", test_result: "y" })).status, "not_found");
+
+  assert.equal((await run(a, "relay_claim_leg", { leg_id, claimed_by: "one" })).status, "claimed");
+  const second = await run(a, "relay_claim_leg", { leg_id, claimed_by: "two" });
+  assert.deepEqual([second.status, second.claimed_by], ["already_claimed", "one"]);
+  const [openLeg] = await run(a, "relay_open_legs", {});
+  assert.deepEqual([openLeg.goal, openLeg.claimed_by], ["ship the kettle", "one"]);
+
+  assert.match(await call(env, a, "relay_ack_leg", { leg_id }), /are required/);
+  assert.equal((await run(a, "relay_ack_leg", { leg_id, code_artifact: "abc123", test_result: "pass" })).status, "closed");
+  assert.equal((await run(a, "relay_ack_leg", { leg_id, code_artifact: "z", test_result: "z" })).status, "already_closed");
+  assert.deepEqual(await run(a, "relay_open_legs", {}), []);
+});
+
+// Ratchet for the full tenant surface (AGENTS.md, tenant nodes). Remove a name
+// from PENDING when the Drive node starts serving it.
+const PENDING = [
+  "apply_skills", "create_destiny", "evaluate_evidence_template", "evaluate_quota", "evidence_assure",
+  "get_destiny", "get_shard", "link_destiny", "link_shards", "list_skills", "load_skill", "mark_skill",
+  "morph_atom_catalog", "morph_gate", "morph_holistic_gate", "node_status", "nougen_skill_get",
+  "nougen_skill_search", "nougen_time_format", "nougen_time_now", "nougen_translate_response",
+  "nougen_verse_analyze", "nougen_verse_plan", "nougen_verse_repair", "nougen_verse_score", "nougenmsg",
+  "nougenmsg_inbox", "nougenmsg_latest", "nougenmsg_read", "nougenmsg_search", "recall_graph",
+  "recall_layered", "recall_related", "search", "search_destinies", "shard_amend", "shard_forget",
+  "shard_retract", "substrate_coverage", "temporal_query", "unfinished_destinies", "update_destiny",
+  "vault_list", "vault_put",
+];
+test("tenant tool surface: every tenant-scoped tool is served or listed as pending", () => {
+  const policy = readFileSync(new URL("../../src/nougen_shards/tenant_policy.py", import.meta.url), "utf8").replace(/#.*$/gm, "");
+  const block = policy.match(/^TENANT_SCOPED\b[^{]*\{([^}]*)\}/m)[1];
+  const scoped = [...block.matchAll(/"([a-z0-9_]+)"/g)].map((m) => m[1]);
+  assert.ok(scoped.length > 40);
+  const served = new Set(TOOLS.map((t) => t.name));
+  assert.deepEqual(scoped.filter((n) => !served.has(n)).sort(), [...PENDING].sort());
 });

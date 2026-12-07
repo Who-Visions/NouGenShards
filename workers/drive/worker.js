@@ -290,6 +290,60 @@ export async function restoreFromDrive(env, tenant, deps = {}) {
   return `Restored ${restored} shard(s) from your Google Drive${unreadable ? `; ${unreadable} file(s) could not be read and were left as they were` : ""}.`;
 }
 
+// ------------------------------------------------------------------ relay legs
+// The tenant's own handoff board, same four tools as app.py. Leg text is sealed
+// with the tenant key. Legs live in D1 only: restore_from_drive does not bring
+// them back.
+async function legRow(env, tenant, legId) {
+  return env.DB.prepare("SELECT * FROM relay_legs WHERE tenant_id = ? AND leg_id = ?").bind(tenant.id, String(legId || "")).first();
+}
+
+async function relayCreate(env, tenant, args) {
+  const goal = String(args.goal || "").trim();
+  if (!goal) throw new Error("goal is required");
+  const keys = await tenantKeys(env, tenant.id);
+  const now = new Date().toISOString();
+  const legId = `${now.replace(/[-:]|\.\d+/g, "")}__drive__${rand(4)}`;
+  const doc = { goal, target: String(args.target || "@all"), body: String(args.body || ""),
+    branch: String(args.branch || "main"), stack: String(args.stack || "python") };
+  await env.DB.prepare("INSERT INTO relay_legs (tenant_id, leg_id, doc_enc, created_at) VALUES (?, ?, ?, ?)")
+    .bind(tenant.id, legId, await seal(keys.aes, JSON.stringify(doc)), now).run();
+  return { leg_id: legId, status: "created" };
+}
+
+async function relayOpen(env, tenant, args) {
+  const keys = await tenantKeys(env, tenant.id);
+  const { results } = await env.DB.prepare(`SELECT * FROM relay_legs WHERE tenant_id = ? AND closed_at IS NULL
+    ORDER BY created_at DESC LIMIT ?`).bind(tenant.id, Math.max(1, Math.min(100, Number(args.limit) || 15))).all();
+  return Promise.all(results.map(async (r) => ({ leg_id: r.leg_id, ...JSON.parse(await open(keys.aes, r.doc_enc)),
+    claimed_by: r.claim_enc ? await open(keys.aes, r.claim_enc) : null })));
+}
+
+// One UPDATE with the condition in it, so two overlapping claims cannot both win.
+async function relayClaim(env, tenant, args) {
+  const keys = await tenantKeys(env, tenant.id);
+  const by = String(args.claimed_by || "unnamed");
+  const r = await env.DB.prepare(`UPDATE relay_legs SET claim_enc = ?
+    WHERE tenant_id = ? AND leg_id = ? AND claim_enc IS NULL AND closed_at IS NULL`)
+    .bind(await seal(keys.aes, by), tenant.id, String(args.leg_id || "")).run();
+  if (r.meta && r.meta.changes) return { status: "claimed", leg_id: args.leg_id, claimed_by: by };
+  const row = await legRow(env, tenant, args.leg_id);
+  if (!row) return { status: "not_found", leg_id: args.leg_id };
+  if (row.closed_at) return { status: "closed", leg_id: args.leg_id };
+  return { status: "already_claimed", leg_id: args.leg_id, claimed_by: await open(keys.aes, row.claim_enc) };
+}
+
+async function relayAck(env, tenant, args) {
+  const proof = { code_artifact: String(args.code_artifact || "").trim(), test_result: String(args.test_result || "").trim(),
+    observer_node: String(args.observer_node || "unnamed") };
+  if (!proof.code_artifact || !proof.test_result) throw new Error("code_artifact and test_result are required");
+  const keys = await tenantKeys(env, tenant.id);
+  const r = await env.DB.prepare("UPDATE relay_legs SET ack_enc = ?, closed_at = ? WHERE tenant_id = ? AND leg_id = ? AND closed_at IS NULL")
+    .bind(await seal(keys.aes, JSON.stringify(proof)), new Date().toISOString(), tenant.id, String(args.leg_id || "")).run();
+  if (r.meta && r.meta.changes) return { status: "closed", leg_id: args.leg_id, proof };
+  return { status: (await legRow(env, tenant, args.leg_id)) ? "already_closed" : "not_found", leg_id: args.leg_id };
+}
+
 // ------------------------------------------------------------------ MCP
 const str = (description) => ({ type: "string", description });
 const int = (description) => ({ type: "integer", description });
@@ -311,6 +365,16 @@ export const TOOLS = [
     inputSchema: { type: "object", properties: {} } },
   { name: "restore_from_drive", description: "Rebuild the search index from the memory files in your Google Drive.",
     inputSchema: { type: "object", properties: {} } },
+  { name: "relay_create_leg", description: "Create a handoff leg on your own relay board.",
+    inputSchema: { type: "object", required: ["goal"], properties: { goal: str("One-line goal"), target: str("Who it is for (default @all)"),
+      body: str("Details"), branch: str("Branch (default main)"), stack: str("Stack (default python)") } } },
+  { name: "relay_open_legs", description: "List your open handoff legs, newest first.",
+    inputSchema: { type: "object", properties: { limit: int("Max results (default 15)") } } },
+  { name: "relay_claim_leg", description: "Claim an open leg so two agents do not do the same work.",
+    inputSchema: { type: "object", required: ["leg_id"], properties: { leg_id: str("Leg id"), claimed_by: str("Who is claiming it") } } },
+  { name: "relay_ack_leg", description: "Close a leg with proof of the work.",
+    inputSchema: { type: "object", required: ["leg_id", "code_artifact", "test_result"], properties: { leg_id: str("Leg id"),
+      code_artifact: str("What was changed"), test_result: str("How it was verified"), observer_node: str("Who verified it") } } },
 ];
 
 export async function callTool(env, tenant, name, args = {}, deps = {}) {
@@ -336,6 +400,10 @@ export async function callTool(env, tenant, name, args = {}, deps = {}) {
     }
     case "sync_drive": return syncDrive(env, tenant, deps);
     case "restore_from_drive": return restoreFromDrive(env, tenant, deps);
+    case "relay_create_leg": return JSON.stringify(await relayCreate(env, tenant, args));
+    case "relay_open_legs": return JSON.stringify(await relayOpen(env, tenant, args));
+    case "relay_claim_leg": return JSON.stringify(await relayClaim(env, tenant, args));
+    case "relay_ack_leg": return JSON.stringify(await relayAck(env, tenant, args));
     default: throw Object.assign(new Error("Unknown tool: " + name), { code: -32602 });
   }
 }
