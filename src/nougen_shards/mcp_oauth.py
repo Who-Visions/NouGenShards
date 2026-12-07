@@ -91,6 +91,43 @@ _APP_SCHEMES = ("vscode", "vscode-insiders", "cursor", "windsurf", "cursor-url")
 _SCOPES = ["fleet"]
 
 
+# Published client ids, same table as nougen-fleet-mcp staticClients (#134). A client
+# that cannot register dynamically (Muse asks for a client ID) uses one of these; the
+# redirect must be https on a listed host, or loopback http for nougen-local only.
+_LOOPBACK = ("localhost", "127.0.0.1", "::1")
+STATIC_CLIENTS: Dict[str, dict] = {
+    "nougen-muse": {"name": "Muse", "hosts": ("muse.ai", "www.muse.ai", "api.muse.ai", "app.muse.ai")},
+    "nougen-claude": {"name": "Claude", "hosts": ("claude.ai", "claude.com", "www.claude.ai")},
+    "nougen-chatgpt": {"name": "ChatGPT", "hosts": ("chatgpt.com", "chat.openai.com", "platform.openai.com")},
+    "nougen-local": {"name": "Local client", "hosts": _LOOPBACK},
+}
+
+
+def static_client(client_id: str, redirect_uri: str) -> Optional[dict]:
+    entry = STATIC_CLIENTS.get(client_id)
+    if not entry:
+        return None
+    try:
+        parsed = urlparse(str(redirect_uri))
+        host = parsed.hostname
+    except ValueError:
+        return None
+    if parsed.scheme == "https":
+        ok = host in entry["hosts"]
+    else:
+        ok = parsed.scheme == "http" and host in _LOOPBACK and entry["hosts"] is _LOOPBACK
+    return {"client_name": entry["name"], "redirect_uris": [redirect_uri]} if ok else None
+
+
+def published_clients() -> dict:
+    return {cid: {"name": e["name"], "redirect_hosts": list(e["hosts"])} for cid, e in STATIC_CLIENTS.items()}
+
+
+def lookup_client(client_id: str, redirect_uri: str) -> Optional[dict]:
+    """A published client pinned to this redirect, else a dynamically registered one."""
+    return static_client(client_id, redirect_uri) or _clients.get(client_id)
+
+
 def _now() -> int:
     return int(time.time())
 
@@ -451,6 +488,7 @@ def install(
             "code_challenge_methods_supported": ["S256"],
             "token_endpoint_auth_methods_supported": ["none"],
             "scopes_supported": _SCOPES,
+            "nougen_published_clients": published_clients(),
         })
 
     @app.post("/register", status_code=201)
@@ -497,7 +535,7 @@ def install(
         )
 
     def _check_authorize_params(client_id: str, redirect_uri: str, code_challenge: str) -> dict:
-        client = _clients.get(client_id)
+        client = lookup_client(client_id, redirect_uri)
         if not client:
             raise HTTPException(status_code=400, detail="Unknown client_id.")
         # Exact match, not prefix: a prefix check would let a registered
@@ -525,8 +563,7 @@ def install(
             raise HTTPException(status_code=400, detail="Only response_type=code is supported.")
         if code_challenge_method != "S256":
             raise HTTPException(status_code=400, detail="Only code_challenge_method=S256 is supported.")
-        _check_authorize_params(client_id, redirect_uri, code_challenge)
-        client = _clients[client_id]
+        client = _check_authorize_params(client_id, redirect_uri, code_challenge)
         google = ""
         route = "fleet" if _fleet_config() else ("google" if _google_config() else "")
         if route:
@@ -556,7 +593,7 @@ def install(
         # sink is closed even if a future caller skips _check_authorize_params.
         # Exact match against the client's registered redirect_uris, same as
         # _check_authorize_params. Silences the CodeQL open-redirect alert.
-        client = _clients.get(client_id)
+        client = lookup_client(client_id, redirect_uri)
         if not client or redirect_uri not in client["redirect_uris"]:
             raise HTTPException(status_code=400, detail="redirect_uri not registered.")
         code = secrets.token_urlsafe(32)
@@ -646,7 +683,7 @@ def install(
 
     def _ask_consent(request: Request, pending: dict, tenant_id: str) -> HTMLResponse:
         _prune()
-        client = _clients.get(pending["client_id"])
+        client = lookup_client(pending["client_id"], pending["redirect_uri"])
         if not client:
             raise HTTPException(status_code=400, detail="Sign-in request expired; start again from your app.")
         grant, csrf = secrets.token_urlsafe(24), secrets.token_urlsafe(24)
