@@ -161,3 +161,12 @@ def test_every_sealed_query_spends_budget_then_epoch_closes(home):
     assert spent and max(spent) <= 2
     # once spent, the same corpus gets no more sealed looks; new tasks open a new epoch
     assert any(r["outcome"] == "epoch_budget_spent" for r in rec) or len({r["epoch"] for r in rec}) > 1
+
+
+def test_unanchored_verifier_refuses_to_gate(home):
+    always_pass = ev.EvolveConfig(checks=[{"kind": "max_chars", "n": 10**9}])
+    assert ev.anchored(ev.EvolveConfig())
+    r = ev.cycle(always_pass, ev.RuleExecutor(), ev.RuleProposer(random.Random(0)),
+                 bridges=Sinks().bridges(), task_texts=_texts(), key=b"a" * 32,
+                 ledger=EvaluationLedger(home / "l.sqlite"))
+    assert r["outcome"] == "verifier_unanchored"

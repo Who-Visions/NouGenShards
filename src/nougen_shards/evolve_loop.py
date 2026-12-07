@@ -80,6 +80,16 @@ FLEET_MESSAGE_CHECKS: List[Dict[str, Any]] = [
 ]
 
 
+# Known-negative and known-positive controls for the fleet-message checks: the verifier must
+# call the bad one bad and the good one good before it may gate anything (an always-pass
+# grader is caught here, not after it promotes junk).
+FLEET_MESSAGE_ANCHORS: List[Tuple[str, str, bool]] = [
+    ("Situation \u2014 PR #1281 merged at 06:38:41Z, sha e4360ab1. Done.", "", False),
+    ("Situation: PR #1281 merged at 1:38 AM EST, sha e4360ab1.\nAsk: none.\nDone when: node restarted.",
+     "Situation: PR #1281 merged at 1:38 AM EST, sha e4360ab1.\nAsk: none.\nDone when: node restarted.", True),
+]
+
+
 @dataclass(frozen=True)
 class Task:
     task_id: str
@@ -572,6 +582,16 @@ class EvolveConfig:
     harvest_limit: int = 200
     seed: int = 0
     max_model_calls: int = 60   # per cycle; the stop rule for any model backend
+    anchors: List[Tuple[str, str, bool]] = field(default_factory=lambda: list(FLEET_MESSAGE_ANCHORS))
+
+
+def anchored(cfg: "EvolveConfig") -> bool:
+    """Every anchor (output, source, expect_pass) must be judged as expected by the check set."""
+    for output, source, expect in cfg.anchors:
+        t = Task.make(source or output, cfg.checks)
+        if (score(output, t)[0] >= 1.0 - EPS) != expect:
+            return False
+    return bool(cfg.anchors)
 
 
 SEED_SKILL = """---
@@ -617,6 +637,8 @@ def cycle(cfg: EvolveConfig, executor, proposer, bridges: Optional[Bridges] = No
     bridges = bridges or Bridges()
     rng = rng or random.Random(cfg.seed)
     archive = Archive(cfg.skill_id, root)
+    if not anchored(cfg):
+        return {"skill_id": cfg.skill_id, "outcome": "verifier_unanchored", "at": _now()}
     tasks, harvest_info = harvest(cfg, bridges, task_texts)
     if not tasks:
         return {"skill_id": cfg.skill_id, "outcome": "no_tasks", "harvest": harvest_info}
