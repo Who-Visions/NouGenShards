@@ -260,7 +260,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         json.dump(payload, sys.stdout, indent=2)
         print()
     print(f"{summary['succeeded']}/{summary['total']} succeeded, "
-          f"{summary['failed']} failed, mean {summary['mean_latency_s']}s/task")
+          f"{summary['failed']} failed, mean {summary['mean_latency_s']}s/task",
+          file=sys.stderr)
     return 0
 
 

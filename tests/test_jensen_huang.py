@@ -1,8 +1,8 @@
 """JensenHuang: 50-lane fan-out, failure isolation, and the no-key path.
 
-All NIM calls are stubbed; no live key or network is needed. The one
-exception is the missing-key test, which uses the real client with no key
-resolved — on a keyless box that path never touches the network.
+All NIM calls are stubbed; no live key or network is needed. The
+missing-key tests use the real client with Keymaker resolution stubbed out,
+so they take the keyless path even on a box that holds a key.
 """
 import json
 import threading
@@ -12,6 +12,12 @@ import pytest
 
 from nougen_shards import jensen_huang as jh
 from nougen_shards.nvidia_nim import VERIFIED_CHAT_MODELS, NvidiaNimClient
+
+
+@pytest.fixture
+def keyless(monkeypatch):
+    """No key resolves, whatever the host's Keymaker or environment holds."""
+    monkeypatch.setattr("nougen_shards.keymaker.get_secret", lambda *a, **k: None)
 
 
 def _agent(monkeypatch, chat):
@@ -102,9 +108,9 @@ def test_one_failing_task_is_isolated(monkeypatch):
     assert by_id["task-0"]["status"] == "ok"
 
 
-def test_missing_key_records_clean_per_task_errors():
-    # Real client, no key resolves on this box: chat() answers with the
-    # missing-key error string and makes no network call.
+def test_missing_key_records_clean_per_task_errors(keyless):
+    # Real client, no key resolves: chat() answers with the missing-key
+    # error string and makes no network call.
     agent = jh.JensenHuang()
     assert not agent._new_client().is_alive()
     results = agent.fan_out(_tasks(3), lanes=3)
@@ -204,7 +210,18 @@ def test_cli_writes_results_json(monkeypatch, tmp_path):
     assert [r["id"] for r in payload["results"]] == ["a", "b", "line-3", "c"]
 
 
-def test_cli_probe_reports_key_missing(capsys):
-    # No key on this box: probe must say so and exit 0 without network.
+def test_cli_stdout_is_json_only(monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(NvidiaNimClient, "chat",
+                        lambda self, *a, **k: "answer")
+    task_file = tmp_path / "tasks.jsonl"
+    task_file.write_text('{"id": "a", "prompt": "one"}\n', encoding="utf-8")
+    assert jh.main(["--tasks", str(task_file), "--lanes", "1"]) == 0
+    captured = capsys.readouterr()
+    assert json.loads(captured.out)["summary"]["succeeded"] == 1
+    assert "1/1 succeeded" in captured.err
+
+
+def test_cli_probe_reports_key_missing(keyless, capsys):
+    # No key resolves: probe must say so and exit 0 without network.
     assert jh.main(["--probe"]) == 0
     assert "NVIDIA_API_KEY missing" in capsys.readouterr().out
