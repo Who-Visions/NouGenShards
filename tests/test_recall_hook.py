@@ -112,6 +112,86 @@ def test_node_lane_wins_when_it_answers(vault, monkeypatch):
     assert r["elapsed_ms"] < 500
 
 
+def test_healthy_node_never_starts_the_in_process_vector_lane(vault, monkeypatch):
+    # The local lane holds the GIL for seconds on a large vault; beside a node
+    # that answers inside its head start it must not run at all.
+    import time
+    monkeypatch.setenv("NOUGEN_RECALL_HOOK_NODE", "1")
+    monkeypatch.setenv("NOUGEN_RECALL_HOOK_FULL_DELAY_MS", "1500")
+    monkeypatch.setenv("NOUGEN_RECALL_HOOK_EMPTY_GRACE_MS", "1200")
+
+    def node(q, limit, timeout_s, token=None):
+        time.sleep(0.2)
+        return [{"id": 7, "_db_index": 1, "title": "node hit", "content": "warm"}]
+
+    started = []
+    monkeypatch.setattr(recall_hook, "_node_search", node)
+    monkeypatch.setattr(core, "retrieve", lambda *a, **k: started.append(1) or [])
+    r = recall_hook.recall_hook("warm index please", budget_ms=3000)
+    assert r["tier"] == "node"
+    assert started == []
+
+
+def test_an_instant_node_answer_never_starts_the_in_process_lane(vault, monkeypatch):
+    # Review #1283: a node thread that already finished successfully at the first
+    # check must not be read as "all remote lanes failed".
+    import time
+    monkeypatch.setenv("NOUGEN_RECALL_HOOK_NODE", "1")
+    monkeypatch.setattr(recall_hook, "_node_search",
+                        lambda q, limit, timeout_s, token=None: [{"id": 7, "_db_index": 1, "title": "node hit"}])
+    real_start = recall_hook.threading.Thread.start
+
+    def start_and_settle(self):
+        real_start(self)
+        if self.name == "recall-hook-node":
+            self.join()  # the node lane is done before the first check runs
+
+    started = []
+    monkeypatch.setattr(recall_hook.threading.Thread, "start", start_and_settle)
+    monkeypatch.setattr(core, "retrieve", lambda *a, **k: started.append(1) or [])
+    r = recall_hook.recall_hook("warm index please", budget_ms=3000)
+    time.sleep(0.1)
+    assert r["tier"] == "node"
+    assert started == []
+
+
+def test_slow_node_still_gets_the_in_process_lane_after_the_head_start(vault, monkeypatch):
+    import time
+    monkeypatch.setenv("NOUGEN_RECALL_HOOK_NODE", "1")
+    monkeypatch.setenv("NOUGEN_RECALL_HOOK_FULL_DELAY_MS", "100")
+
+    def hanging(q, limit, timeout_s, token=None):
+        time.sleep(timeout_s)
+        raise TimeoutError("node hung")
+
+    started = []
+    monkeypatch.setattr(recall_hook, "_node_search", hanging)
+    monkeypatch.setattr(core, "retrieve", lambda *a, **k: started.append(1) or [])
+    recall_hook.recall_hook("node hangs here", budget_ms=800)
+    assert started == [1]
+
+
+def test_the_head_start_leaves_the_in_process_lane_time_inside_a_short_budget(vault, monkeypatch):
+    """Default 1500 ms head start, 800 ms budget, hanging node: the local lane must still start
+    well before the deadline (review on #1283)."""
+    import time
+    monkeypatch.setenv("NOUGEN_RECALL_HOOK_NODE", "1")
+    monkeypatch.delenv("NOUGEN_RECALL_HOOK_FULL_DELAY_MS", raising=False)
+
+    def hanging(q, limit, timeout_s, token=None):
+        time.sleep(timeout_s)
+        raise TimeoutError("node hung")
+
+    t0 = []
+    started_at = []
+    monkeypatch.setattr(recall_hook, "_node_search", hanging)
+    monkeypatch.setattr(core, "retrieve", lambda *a, **k: started_at.append(time.monotonic()) or [])
+    t0.append(time.monotonic())
+    recall_hook.recall_hook("node hangs, short budget", budget_ms=800)
+    assert started_at, "the in-process lane never started"
+    assert started_at[0] - t0[0] <= 0.5
+
+
 def test_node_down_falls_through_to_in_process_lanes(vault, monkeypatch):
     monkeypatch.setenv("NOUGEN_RECALL_HOOK_NODE", "1")
 

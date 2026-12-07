@@ -192,6 +192,17 @@ def _empty_grace_s() -> float:
         return DEFAULT_EMPTY_GRACE_MS / 1000.0
 
 
+DEFAULT_FULL_DELAY_MS = 1500
+
+
+def _full_delay_s() -> float:
+    """Head start the remote lanes get before the in-process vector lane runs."""
+    try:
+        return max(0, int(os.environ.get("NOUGEN_RECALL_HOOK_FULL_DELAY_MS", DEFAULT_FULL_DELAY_MS))) / 1000.0
+    except ValueError:
+        return DEFAULT_FULL_DELAY_MS / 1000.0
+
+
 def recall_hook(message: str, *, limit: int = DEFAULT_LIMIT, budget_ms: int = DEFAULT_BUDGET_MS,
                 snippet: int = DEFAULT_SNIPPET) -> dict[str, Any]:
     """Return ``{tier, partial, shards, elapsed_ms, mark, ...}`` within ``budget_ms``.
@@ -272,13 +283,35 @@ def recall_hook(message: str, *, limit: int = DEFAULT_LIMIT, budget_ms: int = DE
         t_node.start()
     if t_gw:
         t_gw.start()
-    t_full.start()
     t_kw.start()
     deadline = started + budget_ms / 1000.0
+    remote = [t for t in (t_node, t_gw) if t]
+    # The in-process vector lane loads and sha256-checks every saved matrix,
+    # holding the GIL for seconds on a large vault (4.5 s measured on phoebus
+    # 2026-12-07). Started beside a healthy node it starved the thread waiting
+    # on the node's ~1 s answer, so prompts took 4-7 s. With a remote lane it
+    # now starts only once the remote lanes have all failed or the head start
+    # (NOUGEN_RECALL_HOOK_FULL_DELAY_MS) runs out. The head start never passes
+    # the empty-answer grace window, so a hung node still costs only that window.
+    # The head start never takes more than half the budget, so a hanging remote still leaves the
+    # in-process lane real time to answer before the deadline (review on #1283).
+    head_start = min(_full_delay_s(), _empty_grace_s(), budget_ms / 2000.0)
+    full_start_at = started + (head_start if remote else 0.0)
+
+    def remote_answered() -> bool:
+        return bool(node and node[-1] is None) or bool(gateway and gateway[-1] is None)
+
+    def start_full_if_due() -> None:
+        # A remote lane that already answered means there is nothing to fall back to.
+        if t_full.ident is not None or remote_answered():
+            return
+        if time.monotonic() >= full_start_at or not any(t.is_alive() for t in remote):
+            t_full.start()
+
+    start_full_if_due()
 
     hits: list = []
     node_done = gw_done = False
-    remote = [t for t in (t_node, t_gw) if t]
     if remote:
         # Wait for the warm remote lanes first: they are the only ones that
         # return vector hits inside the budget on a large vault. The local node
@@ -298,6 +331,7 @@ def recall_hook(message: str, *, limit: int = DEFAULT_LIMIT, budget_ms: int = DE
                 break
             if not any(t.is_alive() for t in remote):
                 break
+            start_full_if_due()
             time.sleep(0.02)
         node_done = bool(t_node) and not t_node.is_alive() and bool(node) and node[-1] is None
         gw_done = bool(t_gw) and not t_gw.is_alive() and bool(gateway) and gateway[-1] is None
@@ -306,6 +340,8 @@ def recall_hook(message: str, *, limit: int = DEFAULT_LIMIT, budget_ms: int = DE
     elif gw_done:
         hits, result["tier"] = gateway[:-1], "gateway"
     else:
+        if t_full.ident is None:
+            t_full.start()
         t_full.join(max(0.0, deadline - time.monotonic()))
     if hits or result["tier"] in ("node", "gateway"):
         pass
