@@ -127,6 +127,17 @@ async function driveGet(token, id) {
   return r.text();
 }
 
+async function driveUpdate(token, id, content) {
+  const r = await fetch(`${DRIVE_UPLOAD}/files/${encodeURIComponent(id)}?uploadType=media`, { method: "PATCH",
+    headers: { authorization: "Bearer " + token, "content-type": "application/json" }, body: content });
+  if (!r.ok) throw new Error("Drive update " + r.status);
+}
+
+async function driveDelete(token, id) {
+  const r = await fetch(`${DRIVE}/files/${encodeURIComponent(id)}`, { method: "DELETE", headers: { authorization: "Bearer " + token } });
+  if (!r.ok && r.status !== 404) throw new Error("Drive delete " + r.status);
+}
+
 // ------------------------------------------------------------------ tenants
 export async function provisionTenant(env, email, refreshToken) {
   email = String(email || "").trim().toLowerCase();
@@ -173,6 +184,10 @@ async function store(env, tenant, keys, s) {
     : await env.DB.prepare(`INSERT INTO shards (tenant_id, id, event_type, title_enc, tags_enc, body_enc, created_at, utility, drive_id)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`).bind(tenant.id, s.id, ...vals).first();
   s.id = Number(row.id);
+  await reindex(env, tenant, keys, s);
+}
+
+async function reindex(env, tenant, keys, s) {
   const hs = await termHashes(keys.mac, `${s.title} ${(s.tags || []).join(" ")} ${s.content}`);
   // This id may have held another shard before: its words must not carry over.
   await env.DB.prepare("DELETE FROM terms WHERE tenant_id = ? AND shard_id = ?").bind(tenant.id, s.id).run();
@@ -227,6 +242,103 @@ async function recent(env, tenant, limit = 20) {
   const { results } = await env.DB.prepare("SELECT * FROM shards WHERE tenant_id = ? ORDER BY created_at DESC LIMIT ?")
     .bind(tenant.id, Math.max(1, Math.min(100, Number(limit) || 20))).all();
   return Promise.all(results.map((r) => decode(keys, r)));
+}
+
+const driveDoc = async (keys, s) => JSON.stringify({ v: 1, id: s.id, sealed: await seal(keys.aes, JSON.stringify(s)) });
+
+// ------------------------------------------------------------------ one shard
+// A tenant has one index, so an id names one shard; db_index is not needed.
+// Edits keep the Drive file and the index the same: if Drive refuses, nothing
+// changes, so restore_from_drive can never bring an old version back.
+async function shardRow(env, tenant, shardId) {
+  return env.DB.prepare("SELECT * FROM shards WHERE tenant_id = ? AND id = ?").bind(tenant.id, Number(shardId)).first();
+}
+
+const notFound = (shardId) => ({ found: false, shard_id: Number(shardId) });
+
+// confirm_title guards against editing the wrong id. content_hash is the
+// computer node's proof format; it is refused here rather than ignored.
+function checkTarget(s, args) {
+  if (args.content_hash) throw new Error("content_hash is not available on a Drive node; pass confirm_title instead");
+  if (args.confirm_title && args.confirm_title !== s.title)
+    throw new Error(`Title mismatch for shard ${s.id}: it is "${s.title}". Nothing was changed.`);
+}
+
+async function getShard(env, tenant, args) {
+  const row = await shardRow(env, tenant, args.shard_id);
+  return row ? decode(await tenantKeys(env, tenant.id), row) : notFound(args.shard_id);
+}
+
+// change(s) returns the edited shard, or null when there is nothing to do.
+async function editShard(env, tenant, args, change, deps) {
+  const keys = await tenantKeys(env, tenant.id);
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const row = await shardRow(env, tenant, args.shard_id);
+    if (!row) return notFound(args.shard_id);
+    const s = await decode(keys, row);
+    checkTarget(s, args);
+    const next = change(s);
+    if (!next) return { shard_id: s.id, title: s.title, already: true };
+    const sealed = [await seal(keys.aes, next.title), await seal(keys.aes, JSON.stringify(next.tags)),
+      await seal(keys.aes, next.content), next.utility];
+    // Only writes over the body that was just read, so two edits cannot drop one.
+    const r = await env.DB.prepare(`UPDATE shards SET title_enc = ?, tags_enc = ?, body_enc = ?, utility = ?
+      WHERE tenant_id = ? AND id = ? AND body_enc = ?`).bind(...sealed, tenant.id, s.id, row.body_enc).run();
+    if (!r.meta.changes) continue;
+    if (row.drive_id) {
+      try {
+        const token = await (deps.accessToken || accessToken)(env, tenant);
+        await driveUpdate(token, row.drive_id, await driveDoc(keys, { ...next, drive_id: undefined }));
+      } catch (e) {
+        await env.DB.prepare(`UPDATE shards SET title_enc = ?, tags_enc = ?, body_enc = ?, utility = ?
+          WHERE tenant_id = ? AND id = ? AND body_enc = ?`)
+          .bind(row.title_enc, row.tags_enc, row.body_enc, row.utility, tenant.id, s.id, sealed[2]).run();
+        throw new Error(`Shard ${s.id} was NOT changed: ${e.message}`);
+      }
+    }
+    await reindex(env, tenant, keys, next);
+    return { shard_id: s.id, title: next.title };
+  }
+  throw new Error(`Shard ${args.shard_id} is being edited right now; nothing was changed, try again.`);
+}
+
+const today = () => new Date().toISOString().slice(0, 10);
+
+async function amendShard(env, tenant, args, deps) {
+  const note = String(args.note || "").trim();
+  if (!note) throw new Error("note is required");
+  const out = await editShard(env, tenant, args,
+    (s) => ({ ...s, content: `${s.content}\n\n--- UPDATE ${today()} ---\n${note}` }), deps);
+  return out.found === false ? out : { amended: out.shard_id, title: out.title, added_chars: note.length };
+}
+
+async function retractShard(env, tenant, args, deps) {
+  const reason = String(args.reason || "").trim();
+  if (!reason) throw new Error("reason is required");
+  const out = await editShard(env, tenant, args, (s) => s.title.startsWith("[RETRACTED]") ? null : {
+    ...s, title: `[RETRACTED] ${s.title}`, content: `${s.content}\n\n--- RETRACTED ${today()} ---\n${reason}`,
+    tags: s.tags.includes("retracted") ? s.tags : [...s.tags, "retracted"], utility: -1 }, deps);
+  return out.found === false ? out : { retracted: out.shard_id, title: out.title, ...(out.already ? { already: true } : {}) };
+}
+
+// Permanent. The Drive file goes first (skipping the Drive trash), because a
+// file left there would come back on the next restore.
+async function forgetShard(env, tenant, args, deps) {
+  if (!args.confirm_title && !args.content_hash) throw new Error("shard_forget requires confirm_title");
+  const row = await shardRow(env, tenant, args.shard_id);
+  if (!row) return notFound(args.shard_id);
+  const s = await decode(await tenantKeys(env, tenant.id), row);
+  checkTarget(s, args);
+  if (row.drive_id) {
+    try {
+      await driveDelete(await (deps.accessToken || accessToken)(env, tenant), row.drive_id);
+    } catch (e) {
+      throw new Error(`Shard ${s.id} was NOT forgotten: ${e.message}`);
+    }
+  }
+  await env.DB.prepare("DELETE FROM terms WHERE tenant_id = ? AND shard_id = ?").bind(tenant.id, s.id).run();
+  await env.DB.prepare("DELETE FROM shards WHERE tenant_id = ? AND id = ?").bind(tenant.id, s.id).run();
+  return { forgotten: s.id, title: s.title };
 }
 
 const fmt = (rows, empty) => rows.length
@@ -355,6 +467,19 @@ export const TOOLS = [
     inputSchema: { type: "object", required: ["query"], properties: { query: str("What to look for"), limit: int("Max results (default 3)") } } },
   { name: "search_context", description: "Search memories by words in them.",
     inputSchema: { type: "object", required: ["query"], properties: { query: str("Words to search for"), limit: int("Max results (default 5)") } } },
+  { name: "search", description: "Search memories. Same as recall_memory, for clients that expect this name.",
+    inputSchema: { type: "object", required: ["query"], properties: { query: str("What to look for"), limit: int("Max results (default 5)") } } },
+  { name: "get_shard", description: "Read one memory in full by its id.",
+    inputSchema: { type: "object", required: ["shard_id"], properties: { shard_id: int("Shard id") } } },
+  { name: "shard_amend", description: "Add a dated note to a memory. Nothing already there is rewritten.",
+    inputSchema: { type: "object", required: ["shard_id", "note"], properties: { shard_id: int("Shard id"), note: str("What to add"),
+      confirm_title: str("Current title, to be sure of the target") } } },
+  { name: "shard_retract", description: "Mark a memory as no longer true, keeping it with the reason.",
+    inputSchema: { type: "object", required: ["shard_id", "reason"], properties: { shard_id: int("Shard id"), reason: str("Why"),
+      confirm_title: str("Current title, to be sure of the target") } } },
+  { name: "shard_forget", description: "Permanently delete a memory, including its Google Drive file. Cannot be undone.",
+    inputSchema: { type: "object", required: ["shard_id", "confirm_title"], properties: { shard_id: int("Shard id"),
+      confirm_title: str("The memory's exact current title") } } },
   { name: "recall_window", description: "Most recent memories, newest first; optionally filtered by a query.",
     inputSchema: { type: "object", properties: { query: str("Optional filter"), limit: int("Max results (default 20)") } } },
   { name: "mark_utility", description: "Mark whether a memory was useful, so it ranks higher or lower.",
@@ -380,6 +505,11 @@ export const TOOLS = [
 export async function callTool(env, tenant, name, args = {}, deps = {}) {
   switch (name) {
     case "capture_experience": return capture(env, tenant, args, deps);
+    case "get_shard": return JSON.stringify(await getShard(env, tenant, args));
+    case "shard_amend": return JSON.stringify(await amendShard(env, tenant, args, deps));
+    case "shard_retract": return JSON.stringify(await retractShard(env, tenant, args, deps));
+    case "shard_forget": return JSON.stringify(await forgetShard(env, tenant, args, deps));
+    case "search": return fmt(await search(env, tenant, args.query, args.limit || 5), "No matching memories.");
     case "recall_memory": return fmt(await search(env, tenant, args.query, args.limit || 3), "No matching memories.");
     case "search_context": {
       const rows = await search(env, tenant, args.query, args.limit || 5);

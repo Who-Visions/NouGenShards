@@ -37,6 +37,13 @@ function fakeGoogle() {
     if (down) return new Response("unavailable", { status: 503 });
     if (!drives.has(tok)) drives.set(tok, new Map());
     const files = drives.get(tok);
+    const edit = url.pathname.match(/^\/(?:upload\/)?drive\/v3\/files\/(.+)$/);
+    if (edit && (init.method === "PATCH" || init.method === "DELETE")) {
+      if (!files.has(edit[1])) return new Response("nf", { status: 404 });
+      if (init.method === "DELETE") { files.delete(edit[1]); return new Response(null, { status: 204 }); }
+      files.set(edit[1], String(init.body));
+      return Response.json({ id: edit[1] });
+    }
     if (url.pathname.startsWith("/upload/drive/v3/files")) {
       const body = String(init.body);
       const parts = body.split(/--ngs[0-9a-f]+/);
@@ -259,17 +266,58 @@ test("relay legs: sealed, per tenant, claimed once, closed only with proof", asy
   assert.deepEqual(await run(a, "relay_open_legs", {}), []);
 });
 
+test("shard tools: get, search, amend, retract and forget keep Drive and the index the same", async () => {
+  const g = fakeGoogle();
+  try {
+    const env = baseEnv();
+    const a = await provisionTenant(env, "a@x.com", "ra");
+    const b = await provisionTenant(env, "b@x.com", "rb");
+    const run = async (t, name, args) => JSON.parse(await call(env, t, name, args));
+    await call(env, a, "capture_experience", { title: "kettle", content: "it is blue" });
+    const files = () => g.drives.get("at-ra");
+
+    assert.equal((await run(a, "get_shard", { shard_id: 1 })).content, "it is blue");
+    assert.match(await call(env, a, "search", { query: "kettle" }), /it is blue/);
+    for (const [name, args] of [["get_shard", {}], ["shard_amend", { note: "x" }], ["shard_retract", { reason: "x" }],
+      ["shard_forget", { confirm_title: "kettle" }]])
+      assert.deepEqual(await run(b, name, { shard_id: 1, ...args }), { found: false, shard_id: 1 });
+
+    assert.match(await call(env, a, "shard_amend", { shard_id: 1, note: "x", confirm_title: "toaster" }), /Title mismatch/);
+    g.setDown(true);
+    assert.match(await call(env, a, "shard_amend", { shard_id: 1, note: "descaled" }), /NOT changed/);
+    assert.match(await call(env, a, "shard_forget", { shard_id: 1, confirm_title: "kettle" }), /NOT forgotten/);
+    g.setDown(false);
+    assert.equal((await run(a, "get_shard", { shard_id: 1 })).content, "it is blue");
+
+    await Promise.all([run(a, "shard_amend", { shard_id: 1, note: "descaled" }), run(a, "shard_amend", { shard_id: 1, note: "rewired" })]);
+    assert.equal((await run(a, "shard_retract", { shard_id: 1, reason: "sold it" })).title, "[RETRACTED] kettle");
+    assert.equal((await run(a, "shard_retract", { shard_id: 1, reason: "again" })).already, true);
+    assert.equal(files().size, 1);
+
+    env.DB.raw.exec("DELETE FROM shards; DELETE FROM terms");
+    await call(env, a, "restore_from_drive", {});
+    const back = await run(a, "get_shard", { shard_id: 1 });
+    assert.equal(back.title, "[RETRACTED] kettle");
+    for (const word of ["descaled", "rewired", "sold it"]) assert.ok(back.content.includes(word), word);
+    assert.match(await call(env, a, "search", { query: "descaled" }), /RETRACTED/);
+
+    assert.match(await call(env, a, "shard_forget", { shard_id: 1 }), /requires confirm_title/);
+    assert.equal((await run(a, "shard_forget", { shard_id: 1, confirm_title: back.title })).forgotten, 1);
+    assert.equal(files().size, 0);
+    assert.equal(env.DB.raw.prepare("SELECT COUNT(*) AS n FROM terms").get().n, 0);
+  } finally { g.restore(); }
+});
+
 // Ratchet for the full tenant surface (AGENTS.md, tenant nodes). Remove a name
 // from PENDING when the Drive node starts serving it.
 const PENDING = [
   "apply_skills", "create_destiny", "evaluate_evidence_template", "evaluate_quota", "evidence_assure",
-  "get_destiny", "get_shard", "link_destiny", "link_shards", "list_skills", "load_skill", "mark_skill",
+  "get_destiny", "link_destiny", "link_shards", "list_skills", "load_skill", "mark_skill",
   "morph_atom_catalog", "morph_gate", "morph_holistic_gate", "node_status", "nougen_skill_get",
   "nougen_skill_search", "nougen_time_format", "nougen_time_now", "nougen_translate_response",
   "nougen_verse_analyze", "nougen_verse_plan", "nougen_verse_repair", "nougen_verse_score", "nougenmsg",
   "nougenmsg_inbox", "nougenmsg_latest", "nougenmsg_read", "nougenmsg_search", "recall_graph",
-  "recall_layered", "recall_related", "search", "search_destinies", "shard_amend", "shard_forget",
-  "shard_retract", "substrate_coverage", "temporal_query", "unfinished_destinies", "update_destiny",
+  "recall_layered", "recall_related", "search_destinies", "substrate_coverage", "temporal_query", "unfinished_destinies", "update_destiny",
   "vault_list", "vault_put",
 ];
 test("tenant tool surface: every tenant-scoped tool is served or listed as pending", () => {
