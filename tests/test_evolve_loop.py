@@ -1,0 +1,163 @@
+"""The evolve loop: deterministic checks, sealed sign-test gate, contracts, rollback, write-back."""
+import json
+import random
+
+import pytest
+
+from nougen_shards import evolve_loop as ev
+from nougen_shards.rsi_evaluation_ledger import EvaluationLedger
+
+BAD = [
+    "Situation — PR 1281 merged at 06:38:41Z, sha e4360ab1, 48 OAuth tests pass.\nAsk: none.",
+    "**Situation:** trckr deployed 0bb81345 at 04:45Z — probe 200.\n**Done when:** msgs lists ids.",
+    "Merged #134 eaec901 at 2026-12-07T04:25:00Z — phoebus owns deploy.",
+    "## Situation\nfleet-mcp #134 live – shard 33557@db7. Done.",
+]
+
+
+def _texts(n=60):
+    rng = random.Random(7)
+    out = []
+    for i in range(n):
+        base = rng.choice(BAD)
+        out.append((base + f" leg m-{i:08x}ab", f"test:{i}"))
+    return out
+
+
+class Sinks:
+    def __init__(self):
+        self.shards, self.dream, self.destiny, self.loss_inputs = [], [], [], []
+
+    def bridges(self, destiny_checks=()):
+        def capture(event_type, title, content, tags, utility):
+            self.shards.append((event_type, title, content))
+            if event_type == "EVOLVE_LOSS":
+                self.loss_inputs.append(json.loads(content)["input"])
+            return f"shard:{len(self.shards)}"
+        return ev.Bridges(
+            capture=capture,
+            shard_tasks=lambda sid, lim: [(t, "shard:loss") for t in self.loss_inputs],
+            dream_rules=lambda sid: [f"skill:{sid}: {p}" for p in self.dream],
+            dream_write=lambda sid, pred: self.dream.append(pred) or f"dream:{len(self.dream)}",
+            destiny_checks=lambda sid: list(destiny_checks),
+            destiny_write=lambda sid, rec, ref: self.destiny.append((rec["outcome"], ref)) or "destiny:1",
+        )
+
+
+@pytest.fixture
+def home(tmp_path, monkeypatch):
+    monkeypatch.setattr(ev.core, "GLOBAL_DIR", tmp_path)
+    return tmp_path
+
+
+def test_checks_are_deterministic_and_catch_the_gms_rules():
+    t = ev.Task.make(BAD[0], ev.FLEET_MESSAGE_CHECKS)
+    s, failed = ev.score(t.input, t)
+    assert s < 1 and "no em or en dashes" in failed and "times in 12-hour Eastern, not Z" in failed
+    fixed = ev.RuleExecutor()(ev.with_rules(ev.SEED_SKILL, [
+        "dashes_to_commas", "utc_to_eastern", "normalize_sections", "add_missing_sections",
+        "label_unverified_claims"]), t)
+    assert ev.score(fixed, t) == (1.0, [])
+    assert "1:38 AM EST" in fixed and "e4360ab1" in fixed
+
+
+def test_gutting_the_message_cannot_pass():
+    t = ev.Task.make(BAD[2], ev.FLEET_MESSAGE_CHECKS)
+    s, failed = ev.score("Situation: ok\nAsk: none\nDone when: x", t)
+    assert "every shard id, sha, PR and leg id survives" in failed
+    assert "no gutting the message to pass checks" in failed
+
+
+def test_gate_needs_significance_gain_and_no_broken_contract():
+    ids = [f"t{i}" for i in range(10)]
+    inc = {i: 0.5 for i in ids}
+    win = {i: 1.0 for i in ids}
+    g = ev.gate(win, inc, ids, [], win, 0.05, 8, 0.02)
+    assert g.promote and g.wins == 10 and g.p_value == pytest.approx(0.5 ** 10)
+    few = ids[:5]  # 0.5**5 = 0.031 > 0.05/8: five straight wins are still noise
+    assert not ev.gate(win, inc, few, [], win, 0.05, 8, 0.02).promote
+    broken = dict(win, t0=0.9)
+    g = ev.gate(broken, inc, ids[1:], ["t0"], broken, 0.05, 8, 0.02)
+    assert not g.promote and g.broken_contracts == 1
+
+
+def test_loop_promotes_rejects_and_feeds_itself(home):
+    sinks = Sinks()
+    cfg = ev.EvolveConfig(seed=3)
+    rec = ev.loop(cfg, ev.RuleExecutor(), ev.RuleProposer(random.Random(3)), cycles=12,
+                  bridges=sinks.bridges(), task_texts=_texts(), key=b"k" * 32,
+                  ledger=EvaluationLedger(home / "l.sqlite"))
+    outcomes = [r["outcome"] for r in rec]
+    assert "promoted" in outcomes
+    first, last = rec[0], rec[-1]
+    assert last["sealed_mean_champion"] > ev.mean(  # strictly better than the seed on sealed
+        [0.0]) and last["sealed_mean_champion"] >= first.get("gate", {}).get("mean_incumbent", 0)
+    # write-back reached all three substrates every cycle
+    assert all(r["write_back"]["shard"] and r["write_back"]["dream"] and r["write_back"]["destiny"] for r in rec)
+    # ouroboros: loss shards from cycle k are harvested as tasks in cycle k+1
+    assert rec[1]["harvest"]["from_shards"] > 0
+    # dream rules written by earlier cycles are read back by later ones
+    assert rec[-1]["harvest"]["dream_rules"] >= len(rec) - 1
+    skill = (home / "skills" / "fleet-message" / "SKILL.md").read_text()
+    assert "nougen-rules" in skill
+
+
+def test_sealed_contents_never_written_back(home):
+    sinks = Sinks()
+    key = b"s" * 32
+    texts = _texts()
+    ev.cycle(ev.EvolveConfig(), ev.RuleExecutor(), ev.RuleProposer(random.Random(0)),
+             bridges=sinks.bridges(), task_texts=texts, key=key, ledger=EvaluationLedger(home / "l.sqlite"))
+    sealed_inputs = {t for t, _ in texts if ev.is_sealed(ev.Task.make(t, []).task_id, key, 0.4)}
+    assert sealed_inputs
+    assert not (set(sinks.loss_inputs) & sealed_inputs)
+
+
+def test_rollback_restores_previous_champion(home):
+    a = ev.Archive("fleet-message")
+    h1 = a.add(ev.SEED_SKILL, None, "seed")
+    a.deploy(h1, "seed")
+    h2 = a.add(ev.with_rules(ev.SEED_SKILL, ["dashes_to_commas"]), h1, "test")
+    a.deploy(h2, "test")
+    assert a.rollback() == h1
+    assert a.champion == h1 and a.data["versions"][h2]["status"] == "rolled_back"
+    assert (home / "skills" / "fleet-message" / "SKILL.md").read_text() == ev.SEED_SKILL
+
+
+def test_canary_rolls_back_a_champion_its_parent_now_beats(home):
+    sinks = Sinks()
+    a = ev.Archive("fleet-message")
+    good = a.add(ev.with_rules(ev.SEED_SKILL, ["dashes_to_commas", "utc_to_eastern"]), None, "seed")
+    a.deploy(good, "seed")
+    bad = a.add(ev.with_rules(ev.SEED_SKILL, []), good, "test")
+    a.deploy(bad, "forced bad promotion")
+    r = ev.cycle(ev.EvolveConfig(), ev.RuleExecutor(), ev.RuleProposer(random.Random(0)),
+                 bridges=sinks.bridges(), task_texts=_texts(), key=b"c" * 32,
+                 ledger=EvaluationLedger(home / "l.sqlite"))
+    assert r["outcome"] == "rolled_back" and r["champion"] == good
+
+
+def test_destiny_checks_join_the_check_set(home):
+    sinks = Sinks()
+    extra = [{"kind": "max_chars", "n": 5}]
+    r = ev.cycle(ev.EvolveConfig(), ev.RuleExecutor(), ev.RuleProposer(random.Random(0)),
+                 bridges=sinks.bridges(destiny_checks=extra), task_texts=_texts(), key=b"d" * 32,
+                 ledger=EvaluationLedger(home / "l.sqlite"))
+    assert r["harvest"]["destiny_checks"] == 1
+
+
+def test_unsafe_skill_id_rejected(home):
+    with pytest.raises(ValueError):
+        ev.Archive("../etc")
+
+
+def test_every_sealed_query_spends_budget_then_epoch_closes(home):
+    sinks = Sinks()
+    cfg = ev.EvolveConfig(budget=2)
+    led = EvaluationLedger(home / "l.sqlite")
+    rec = ev.loop(cfg, ev.RuleExecutor(), ev.RuleProposer(random.Random(1)), cycles=6,
+                  bridges=sinks.bridges(), task_texts=_texts(), key=b"b" * 32, ledger=led)
+    spent = [r.get("sealed_queries_spent") for r in rec if r.get("sealed_queries_spent")]
+    assert spent and max(spent) <= 2
+    # once spent, the same corpus gets no more sealed looks; new tasks open a new epoch
+    assert any(r["outcome"] == "epoch_budget_spent" for r in rec) or len({r["epoch"] for r in rec}) > 1

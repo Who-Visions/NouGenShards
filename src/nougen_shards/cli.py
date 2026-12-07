@@ -2329,24 +2329,50 @@ def cmd_dream(args):
 
 
 def cmd_evolve(args):
-    """Universal Open-World Skill Evolution (OpenSkill)."""
-    if args.action == "run":
-        is_json = getattr(args, 'json', False)
+    """Gated, recursive skill evolution: real held-out verification (evolve_loop)."""
+    import random as _random
+    from . import evolve_loop
+
+    is_json = getattr(args, "json", False)
+    skill_id = getattr(args, "skill", "fleet-message") or "fleet-message"
+    if args.action == "status":
+        a = evolve_loop.Archive(skill_id)
+        out = {"skill_id": skill_id, "champion": a.champion, "versions": len(a.data["versions"]),
+               "history": a.data["history"][-10:]}
+        print(json.dumps(out, indent=2) if is_json else
+              f"{skill_id}: champion {a.champion}, {out['versions']} versions, {len(a.data['history'])} deployments")
+        return
+    if args.action == "rollback":
+        restored = evolve_loop.Archive(skill_id).rollback("cli rollback")
+        print(json.dumps({"skill_id": skill_id, "restored": restored}) if is_json else
+              (f"Rolled back {skill_id} to {restored}" if restored else f"Nothing to roll back for {skill_id}"))
+        return
+
+    cfg = evolve_loop.EvolveConfig(skill_id=skill_id, seed=getattr(args, "seed", 0),
+                                   max_model_calls=getattr(args, "max_model_calls", 60))
+    if args.action == "run" and args.instruction:
+        seed = evolution.run_autonomous_evolution(args.instruction, verbose=not is_json)
         if not is_json:
-            print("[EXPERIMENTAL: OpenSkill acquisition + verification are simulated stubs]")
-            print(f"[*] Evolution: Initiating OpenSkill cycle for '{args.instruction}'...")
-        summary = evolution.run_autonomous_evolution(args.instruction, verbose=not is_json)
-        if is_json:
-            print(json.dumps(summary, indent=2))
-        else:
-            if summary.get("verified"):
-                print("\n[Evolution Cycle Complete]")
-                print(f" - Skill ID: {summary['skill_id']}")
-                print(f" - Grounding: {summary['grounding_source']}")
-                print(" - Status: Verified in Sandbox.")
-                print(f" - Path: {summary['path']}")
-            else:
-                print(f"\n[Evolution Failed]: {summary.get('error')}")
+            print(f"[*] Seed skill grounded from shards: {seed.get('skill_id') or seed.get('error')}")
+    if getattr(args, "backend", "rules") == "ollama":
+        executor = evolve_loop.OllamaExecutor(model=args.model)
+        proposer = evolve_loop.ReflectiveProposer(executor)
+    else:
+        executor = evolve_loop.RuleExecutor()
+        proposer = evolve_loop.RuleProposer(_random.Random(cfg.seed))
+    texts = evolve_loop.load_task_file(Path(args.tasks)) if getattr(args, "tasks", None) else []
+    cycles = 1 if args.action == "run" else getattr(args, "cycles", 1)
+    receipts = evolve_loop.loop(cfg, executor, proposer, cycles=cycles,
+                                sleep_s=getattr(args, "sleep", 0.0), task_texts=texts)
+    if is_json:
+        print(json.dumps(receipts, indent=2, default=str))
+        return
+    for r in receipts:
+        g = r.get("gate", {})
+        print(f"[{evolve_loop.fmt_et(r.get('at'))}] {r['skill_id']}: {r['outcome']} | tasks {r.get('tasks')} "
+              f"(search {r.get('search')}, sealed {r.get('sealed')}) | sealed wins {g.get('wins')} "
+              f"losses {g.get('losses')} p {g.get('p_value')} | champion {r.get('champion')} | "
+              f"write-back {r.get('write_back')}")
 
 
 def cmd_rsi(args):
@@ -2953,8 +2979,18 @@ def get_parser():
     p_dream.add_argument("--json", action="store_true", help="Machine-readable output")
 
     p_evolve = subparsers.add_parser("evolve", help="Universal Open-World Skill Evolution (OpenSkill)")
-    p_evolve.add_argument("action", choices=["run"])
-    p_evolve.add_argument("instruction", help="The task instruction to evolve a skill for")
+    p_evolve.add_argument("action", choices=["run", "loop", "status", "rollback"])
+    p_evolve.add_argument("instruction", nargs="?", default=None,
+                          help="run: optional instruction to seed a new skill before the gated cycle")
+    p_evolve.add_argument("--skill", default="fleet-message", help="Skill id to evolve (default fleet-message)")
+    p_evolve.add_argument("--tasks", default=None, help="JSONL task file ({input, source} per line), added to the shard harvest")
+    p_evolve.add_argument("--cycles", type=int, default=1, help="loop: cycles to run, 0 = forever (the ouroboros)")
+    p_evolve.add_argument("--sleep", type=float, default=0.0, help="loop: seconds between cycles")
+    p_evolve.add_argument("--backend", choices=["rules", "ollama"], default="rules",
+                          help="rules = deterministic rule programs; ollama = local free-lane model")
+    p_evolve.add_argument("--model", default="gemma4:e4b", help="Ollama model for --backend ollama")
+    p_evolve.add_argument("--seed", type=int, default=0)
+    p_evolve.add_argument("--max-model-calls", type=int, default=60, help="Per-cycle model call cap (stop rule)")
     p_evolve.add_argument("--json", action="store_true", help="Machine-readable output")
 
     p_rsi = subparsers.add_parser("rsi", help="Recursive Self-Improvement lane (gate-don't-write, same family as dream/evolve)")
