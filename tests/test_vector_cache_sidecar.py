@@ -1,3 +1,4 @@
+import os
 """The vector matrix survives a restart on disk instead of being rebuilt.
 
 whoart 2026-11-12: a cold rebuild of the ~950 MB grid took ~160 s and peaked at
@@ -170,6 +171,26 @@ def test_bytes_changed_after_verification_still_fail_the_checksum(db, monkeypatc
     m[0, 0] = 99.0
     np.save(npy, m)  # same path rewritten: mtime moves, so the stamp no longer matches
     assert core._load_vector_sidecar(1, str(tmp / "grid.db"), conn) is None
+
+
+def test_a_file_swapped_in_during_the_load_is_never_stamped(db, monkeypatch):
+    """Another process replaces the .npy between our load and our stamp: the stamp must not bind
+    the old checksum to the new file (review on #1284)."""
+    conn, sig, tmp = db
+    core._vector_cache_entry(1, conn)
+    npy, _ = _sidecar(tmp)
+    real_load = np.load
+
+    def load_then_swap(path, *a, **k):
+        m = real_load(path, *a, **k)
+        other = np.array(real_load(path)) + 1.0
+        np.save(str(npy) + ".swap.npy", other)
+        os.replace(str(npy) + ".swap.npy", npy)
+        return m
+
+    monkeypatch.setattr(core.np, "load", load_then_swap)
+    core._load_vector_sidecar(1, str(tmp / "grid.db"), conn)
+    assert not os.path.exists(str(npy) + ".verified")
 
 
 def test_verify_full_always_rehashes(db, monkeypatch):

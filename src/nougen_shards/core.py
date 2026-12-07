@@ -3662,7 +3662,7 @@ def _sidecar_stamp_key(npy_path: str, sha: Optional[str]) -> Optional[dict]:
     return {"sha256": sha, "size": st.st_size, "mtime_ns": st.st_mtime_ns, "ino": st.st_ino}
 
 
-def _sidecar_stamp_ok(npy_path: str, sha: Optional[str]) -> bool:
+def _sidecar_stamp_ok(npy_path: str, sha: Optional[str], key: Optional[dict] = None) -> bool:
     """True when this exact matrix file already passed its sha256 check.
 
     The full check reads every byte and costs seconds per DB on a large vault,
@@ -3675,13 +3675,12 @@ def _sidecar_stamp_ok(npy_path: str, sha: Optional[str]) -> bool:
         return False
     try:
         with open(npy_path + ".verified", encoding="utf-8") as fh:
-            return json.load(fh) == _sidecar_stamp_key(npy_path, sha)
+            return key is not None and json.load(fh) == key
     except (OSError, ValueError):
         return False
 
 
-def _write_sidecar_stamp(npy_path: str, sha: Optional[str]) -> None:
-    key = _sidecar_stamp_key(npy_path, sha)
+def _write_sidecar_stamp(npy_path: str, key: Optional[dict]) -> None:
     if key is None:
         return
     tmp = npy_path + ".verified.tmp"
@@ -3708,17 +3707,23 @@ def _load_vector_sidecar(i: int, path: str, conn=None) -> Optional[dict]:
     try:
         with open(paths[1], encoding="utf-8") as fh:
             meta = json.load(fh)
+        # Bracket the load with two stats: a stamp may only be trusted or written for the file
+        # that was actually loaded, never for one another process swapped in meanwhile.
+        before = _sidecar_stamp_key(paths[0], meta.get("sha256"))
         matrix = np.load(paths[0], mmap_mode="r" if _vector_sidecar_mmap() else None)
+        after = _sidecar_stamp_key(paths[0], meta.get("sha256"))
+        loaded_key = before if before == after else None
         n = len(meta["ids"])
         if meta.get("v") != 2 or os.path.normcase(meta["path"]) != os.path.normcase(path) or matrix.shape != (n, meta["dim"]) \
                 or not (len(meta["ts"]) == len(meta["util"]) == len(meta["dom"]) == len(meta["etype"]) == n):
             logger.info("grid DB %s: vector cache on disk does not match this build; rebuilding", i)
             return None
-        if not _sidecar_stamp_ok(paths[0], meta.get("sha256")):
+        if not _sidecar_stamp_ok(paths[0], meta.get("sha256"), loaded_key):
             if _matrix_sha256(matrix) != meta.get("sha256"):
                 logger.warning("grid DB %s: vector cache on disk failed its checksum; rebuilding", i)
                 return None
-            _write_sidecar_stamp(paths[0], meta.get("sha256"))
+            if loaded_key is not None and _sidecar_stamp_key(paths[0], meta.get("sha256")) == loaded_key:
+                _write_sidecar_stamp(paths[0], loaded_key)
         legacy = [(r[0], r[1], r[2], r[3], r[4],
                    bytes.fromhex(r[5]["hex"]) if isinstance(r[5], dict) else r[5])
                   for r in meta.get("legacy", [])]
