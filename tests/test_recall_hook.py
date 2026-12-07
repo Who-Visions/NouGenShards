@@ -171,6 +171,27 @@ def test_slow_node_still_gets_the_in_process_lane_after_the_head_start(vault, mo
     assert started == [1]
 
 
+def test_the_head_start_leaves_the_in_process_lane_time_inside_a_short_budget(vault, monkeypatch):
+    """Default 1500 ms head start, 800 ms budget, hanging node: the local lane must still start
+    well before the deadline (review on #1283)."""
+    import time
+    monkeypatch.setenv("NOUGEN_RECALL_HOOK_NODE", "1")
+    monkeypatch.delenv("NOUGEN_RECALL_HOOK_FULL_DELAY_MS", raising=False)
+
+    def hanging(q, limit, timeout_s, token=None):
+        time.sleep(timeout_s)
+        raise TimeoutError("node hung")
+
+    t0 = []
+    started_at = []
+    monkeypatch.setattr(recall_hook, "_node_search", hanging)
+    monkeypatch.setattr(core, "retrieve", lambda *a, **k: started_at.append(time.monotonic()) or [])
+    t0.append(time.monotonic())
+    recall_hook.recall_hook("node hangs, short budget", budget_ms=800)
+    assert started_at, "the in-process lane never started"
+    assert started_at[0] - t0[0] <= 0.5
+
+
 def test_node_down_falls_through_to_in_process_lanes(vault, monkeypatch):
     monkeypatch.setenv("NOUGEN_RECALL_HOOK_NODE", "1")
 

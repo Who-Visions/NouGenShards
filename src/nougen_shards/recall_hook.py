@@ -293,7 +293,10 @@ def recall_hook(message: str, *, limit: int = DEFAULT_LIMIT, budget_ms: int = DE
     # now starts only once the remote lanes have all failed or the head start
     # (NOUGEN_RECALL_HOOK_FULL_DELAY_MS) runs out. The head start never passes
     # the empty-answer grace window, so a hung node still costs only that window.
-    full_start_at = started + (min(_full_delay_s(), _empty_grace_s()) if remote else 0.0)
+    # The head start never takes more than half the budget, so a hanging remote still leaves the
+    # in-process lane real time to answer before the deadline (review on #1283).
+    head_start = min(_full_delay_s(), _empty_grace_s(), budget_ms / 2000.0)
+    full_start_at = started + (head_start if remote else 0.0)
 
     def remote_answered() -> bool:
         return bool(node and node[-1] is None) or bool(gateway and gateway[-1] is None)
