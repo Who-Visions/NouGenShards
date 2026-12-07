@@ -32,7 +32,13 @@ const PROTOCOL = "2025-06-18";
 const ID_RE = /^[a-z0-9][a-z0-9-]{2,62}$/;
 
 // ------------------------------------------------------------------ crypto
-const b64 = (u8) => btoa(String.fromCharCode(...u8));
+// Chunked: spreading a whole large ciphertext into one call overflows the stack.
+const B64_CHUNK = 0x8000;
+const b64 = (u8) => {
+  let bin = "";
+  for (let i = 0; i < u8.length; i += B64_CHUNK) bin += String.fromCharCode(...u8.subarray(i, i + B64_CHUNK));
+  return btoa(bin);
+};
 const unb64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
 const hex = (buf) => [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
 export const sha256Hex = async (s) => hex(await crypto.subtle.digest("SHA-256", enc.encode(s)));
@@ -151,6 +157,9 @@ async function tenantFor(env, id, token) {
 }
 
 // ------------------------------------------------------------------ memory ops
+// Rows per terms INSERT: D1 allows 100 bound parameters, three per row.
+const TERM_ROWS = 33;
+
 // Inserts the shard and returns its id. With s.id unset, the id is allocated
 // inside the INSERT itself (one statement, so overlapping captures, including
 // a JSON-RPC batch, cannot both take the same MAX(id) + 1).
@@ -165,7 +174,13 @@ async function store(env, tenant, keys, s) {
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`).bind(tenant.id, s.id, ...vals).first();
   s.id = Number(row.id);
   const hs = await termHashes(keys.mac, `${s.title} ${(s.tags || []).join(" ")} ${s.content}`);
-  for (const h of hs) await env.DB.prepare("INSERT INTO terms (tenant_id, shard_id, h) VALUES (?, ?, ?)").bind(tenant.id, s.id, h).run();
+  // This id may have held another shard before: its words must not carry over.
+  await env.DB.prepare("DELETE FROM terms WHERE tenant_id = ? AND shard_id = ?").bind(tenant.id, s.id).run();
+  for (let i = 0; i < hs.length; i += TERM_ROWS) {
+    const part = hs.slice(i, i + TERM_ROWS);
+    await env.DB.prepare("INSERT INTO terms (tenant_id, shard_id, h) VALUES " + part.map(() => "(?, ?, ?)").join(", "))
+      .bind(...part.flatMap((h) => [tenant.id, s.id, h])).run();
+  }
 }
 
 export async function capture(env, tenant, args, deps = {}) {
@@ -258,8 +273,17 @@ export async function restoreFromDrive(env, tenant, deps = {}) {
     }
   }
   const kept = new Set((await env.DB.prepare("SELECT id FROM shards WHERE tenant_id = ?").bind(tenant.id).all()).results.map((r) => r.id));
+  // An id can already be held by a kept local memory, or claimed by two Drive
+  // files. Those get a new id, and only after every other row has its own, so a
+  // new id can never take one that a later file still needs.
+  const moved = [];
   for (const s of rows) {
-    if (kept.has(s.id)) s.id = null; // a kept local memory holds this id; give the Drive copy a new one
+    if (kept.has(s.id)) moved.push(s);
+    else kept.add(s.id);
+  }
+  const placed = rows.filter((s) => !moved.includes(s));
+  for (const s of moved) s.id = null;
+  for (const s of [...placed, ...moved]) {
     await store(env, tenant, keys, s);
     restored++;
   }

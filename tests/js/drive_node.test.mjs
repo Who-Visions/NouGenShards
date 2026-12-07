@@ -200,3 +200,36 @@ test("re-provisioning the same email keeps the tenant and rotates the token", as
 test("words() lowercases and dedupes", () => {
   assert.deepEqual(words("Hello hello WORLD a"), ["hello", "world"]);
 });
+
+test("capture and restore handle a memory too large to spread into one call", async () => {
+  const env = baseEnv(), g = fakeGoogle();
+  try {
+    const t = await provisionTenant(env, "a@x.com", "rt-a");
+    const big = "orchid ".repeat(40000); // ~280 KB
+    assert.match(await call(env, t, "capture_experience", { title: "big", content: big }), /saved to your Google Drive/);
+    assert.match(await call(env, t, "restore_from_drive", {}), /Restored 1 shard/);
+    assert.ok((await call(env, t, "search_context", { query: "orchid" })).includes(big.trim()));
+  } finally { g.restore(); }
+});
+
+test("restore_from_drive survives id collisions and leaves no stray search terms", async () => {
+  const env = baseEnv(), g = fakeGoogle();
+  try {
+    const t = await provisionTenant(env, "a@x.com", "rt-a");
+    await call(env, t, "capture_experience", { title: "one", content: "alpha" });
+    await call(env, t, "capture_experience", { title: "two", content: "bravo" });
+    env.DB.raw.exec("DELETE FROM terms; DELETE FROM shards");
+    g.setDown(true);
+    await call(env, t, "capture_experience", { title: "local", content: "charlie" }); // takes id 1, never reached Drive
+    g.setDown(false);
+    // The Drive copy of id 1 must move aside without stealing id 2 from the next file.
+    assert.match(await call(env, t, "restore_from_drive", {}), /Restored 2 shard/);
+    await call(env, t, "sync_drive", {});
+    // A second restore sees two Drive files that both say id 1.
+    assert.match(await call(env, t, "restore_from_drive", {}), /Restored 3 shard/);
+    for (const [word, title] of [["alpha", "one"], ["bravo", "two"], ["charlie", "local"]]) {
+      const out = await call(env, t, "search_context", { query: word });
+      assert.deepEqual([...out.matchAll(/#\d+ (\w+)/g)].map((m) => m[1]), [title]);
+    }
+  } finally { g.restore(); }
+});
