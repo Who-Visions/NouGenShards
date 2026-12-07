@@ -1,3 +1,4 @@
+import os
 """The vector matrix survives a restart on disk instead of being rebuilt.
 
 whoart 2026-11-12: a cold rebuild of the ~950 MB grid took ~160 s and peaked at
@@ -145,6 +146,63 @@ def _sidecar(tmp):
     return npy, npy.with_suffix(".json")
 
 
+def _count_hashes(monkeypatch):
+    calls = []
+    real = core._matrix_sha256
+    monkeypatch.setattr(core, "_matrix_sha256", lambda m: calls.append(1) or real(m))
+    return calls
+
+
+def test_a_verified_sidecar_is_not_rehashed_by_the_next_process(db, monkeypatch):
+    conn, sig, tmp = db
+    core._vector_cache_entry(1, conn)
+    calls = _count_hashes(monkeypatch)
+    assert core._load_vector_sidecar(1, str(tmp / "grid.db"), conn) is not None
+    assert core._load_vector_sidecar(1, str(tmp / "grid.db"), conn) is not None
+    assert calls == [1]
+
+
+def test_bytes_changed_after_verification_still_fail_the_checksum(db, monkeypatch):
+    conn, sig, tmp = db
+    core._vector_cache_entry(1, conn)
+    assert core._load_vector_sidecar(1, str(tmp / "grid.db"), conn) is not None  # writes the stamp
+    npy, _ = _sidecar(tmp)
+    m = np.load(npy)
+    m[0, 0] = 99.0
+    np.save(npy, m)  # same path rewritten: mtime moves, so the stamp no longer matches
+    assert core._load_vector_sidecar(1, str(tmp / "grid.db"), conn) is None
+
+
+def test_a_file_swapped_in_during_the_load_is_never_stamped(db, monkeypatch):
+    """Another process replaces the .npy between our load and our stamp: the stamp must not bind
+    the old checksum to the new file (review on #1284)."""
+    conn, sig, tmp = db
+    core._vector_cache_entry(1, conn)
+    npy, _ = _sidecar(tmp)
+    real_load = np.load
+
+    def load_then_swap(path, *a, **k):
+        m = real_load(path, *a, **k)
+        other = np.array(real_load(path)) + 1.0
+        np.save(str(npy) + ".swap.npy", other)
+        os.replace(str(npy) + ".swap.npy", npy)
+        return m
+
+    monkeypatch.setattr(core.np, "load", load_then_swap)
+    core._load_vector_sidecar(1, str(tmp / "grid.db"), conn)
+    assert not os.path.exists(str(npy) + ".verified")
+
+
+def test_verify_full_always_rehashes(db, monkeypatch):
+    conn, sig, tmp = db
+    core._vector_cache_entry(1, conn)
+    core._load_vector_sidecar(1, str(tmp / "grid.db"), conn)
+    monkeypatch.setenv("NOUGEN_VECTOR_SIDECAR_VERIFY", "full")
+    calls = _count_hashes(monkeypatch)
+    assert core._load_vector_sidecar(1, str(tmp / "grid.db"), conn) is not None
+    assert calls == [1]
+
+
 def test_flipped_matrix_bytes_fail_the_checksum_and_rebuild(db, monkeypatch):
     conn, sig, tmp = db
     core._vector_cache_entry(1, conn)
@@ -223,7 +281,8 @@ def test_two_processes_saving_at_once_leave_a_valid_pair(tmp_path, monkeypatch):
     monkeypatch.setenv("NOUGEN_VECTOR_SIDECAR_DIR", str(tmp_path / "vec"))
     got = core._load_vector_sidecar(1, grid)
     assert got is not None and got["matrix"].shape == (2000, 8)  # checksum matched its own metadata
-    leftovers = [p.name for p in (tmp_path / "vec").iterdir() if p.suffix not in (".npy", ".json")]
+    # .verified is the load-time checksum stamp, not a save leftover.
+    leftovers = [p.name for p in (tmp_path / "vec").iterdir() if p.suffix not in (".npy", ".json", ".verified")]
     assert leftovers == []
 
 
