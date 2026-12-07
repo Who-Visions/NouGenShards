@@ -272,3 +272,48 @@ def test_gate_503s_when_node_token_unset(gated):
         assert r.status_code == 503
     finally:
         node.NODE_TOKEN = saved
+
+
+def _post_authorize(client, client_id, redirect_uri, challenge):
+    return client.post(
+        "/authorize",
+        data={"node_token": NODE_TOKEN, "client_id": client_id, "redirect_uri": redirect_uri,
+              "state": "s", "code_challenge": challenge},
+        follow_redirects=False,
+    )
+
+
+def test_metadata_lists_published_client_ids(client):
+    meta = client.get("/.well-known/oauth-authorization-server").json()
+    assert set(meta["nougen_published_clients"]) == {"nougen-muse", "nougen-claude", "nougen-chatgpt", "nougen-local"}
+    assert "app.muse.ai" in meta["nougen_published_clients"]["nougen-muse"]["redirect_hosts"]
+
+
+def test_published_client_needs_no_registration(client):
+    verifier, challenge = _pkce()
+    cb = "https://app.muse.ai/oauth/callback"
+    r = _post_authorize(client, "nougen-muse", cb, challenge)
+    assert r.status_code == 303
+    assert r.headers["location"].startswith(cb + "?")
+    code = r.headers["location"].split("code=")[1].split("&")[0]
+    tok = client.post("/token", data={"grant_type": "authorization_code", "code": code, "redirect_uri": cb,
+                                      "client_id": "nougen-muse", "code_verifier": verifier})
+    assert tok.status_code == 200 and tok.json()["token_type"] == "Bearer"
+
+
+@pytest.mark.parametrize("client_id,redirect_uri", [
+    ("nougen-muse", "https://attacker.example/cb"),
+    ("nougen-muse", "http://127.0.0.1:8080/cb"),
+    ("nougen-claude", "https://claude.ai.attacker.example/cb"),
+    ("nougen-local", "https://claude.ai/cb"),
+    ("__class__", "https://claude.ai/cb"),
+])
+def test_published_client_redirect_is_pinned(client, client_id, redirect_uri):
+    _, challenge = _pkce()
+    assert _post_authorize(client, client_id, redirect_uri, challenge).status_code == 400
+
+
+def test_local_published_client_takes_loopback(client):
+    _, challenge = _pkce()
+    r = _post_authorize(client, "nougen-local", "http://127.0.0.1:33418/callback", challenge)
+    assert r.status_code == 303
