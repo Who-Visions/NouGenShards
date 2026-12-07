@@ -3551,7 +3551,7 @@ def _save_vector_sidecar(i: int, entry: dict) -> None:
     if emptied:
         # Nothing embedded any more: drop the old copy (under the lock) rather
         # than reload and prune it to empty on every restart.
-        for stale in (meta, npy, lock_path):
+        for stale in (meta, npy, npy + ".verified", lock_path):
             try:
                 os.remove(stale)
             except OSError:
@@ -3654,6 +3654,45 @@ def _vector_sidecar_mmap() -> bool:
     return os.name != "nt"
 
 
+def _sidecar_stamp_key(npy_path: str, sha: Optional[str]) -> Optional[dict]:
+    try:
+        st = os.stat(npy_path)
+    except OSError:
+        return None
+    return {"sha256": sha, "size": st.st_size, "mtime_ns": st.st_mtime_ns, "ino": st.st_ino}
+
+
+def _sidecar_stamp_ok(npy_path: str, sha: Optional[str]) -> bool:
+    """True when this exact matrix file already passed its sha256 check.
+
+    The full check reads every byte and costs seconds per DB on a large vault,
+    paid again by every short-lived process (each prompt's recall hook). A save
+    replaces the file (new inode and mtime), so a stamp naming the same size,
+    mtime, inode and recorded sha256 means nothing has been written since it
+    was verified. NOUGEN_VECTOR_SIDECAR_VERIFY=full always re-hashes.
+    """
+    if not sha or os.environ.get("NOUGEN_VECTOR_SIDECAR_VERIFY", "").strip().lower() == "full":
+        return False
+    try:
+        with open(npy_path + ".verified", encoding="utf-8") as fh:
+            return json.load(fh) == _sidecar_stamp_key(npy_path, sha)
+    except (OSError, ValueError):
+        return False
+
+
+def _write_sidecar_stamp(npy_path: str, sha: Optional[str]) -> None:
+    key = _sidecar_stamp_key(npy_path, sha)
+    if key is None:
+        return
+    tmp = npy_path + ".verified.tmp"
+    try:
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump(key, fh)
+        os.replace(tmp, npy_path + ".verified")
+    except OSError:
+        pass  # best effort: the next load just verifies in full again
+
+
 def _load_vector_sidecar(i: int, path: str, conn=None) -> Optional[dict]:
     """Return DB i's saved matrix as a stale entry (sig=None), or None to rebuild.
 
@@ -3675,9 +3714,11 @@ def _load_vector_sidecar(i: int, path: str, conn=None) -> Optional[dict]:
                 or not (len(meta["ts"]) == len(meta["util"]) == len(meta["dom"]) == len(meta["etype"]) == n):
             logger.info("grid DB %s: vector cache on disk does not match this build; rebuilding", i)
             return None
-        if _matrix_sha256(matrix) != meta.get("sha256"):
-            logger.warning("grid DB %s: vector cache on disk failed its checksum; rebuilding", i)
-            return None
+        if not _sidecar_stamp_ok(paths[0], meta.get("sha256")):
+            if _matrix_sha256(matrix) != meta.get("sha256"):
+                logger.warning("grid DB %s: vector cache on disk failed its checksum; rebuilding", i)
+                return None
+            _write_sidecar_stamp(paths[0], meta.get("sha256"))
         legacy = [(r[0], r[1], r[2], r[3], r[4],
                    bytes.fromhex(r[5]["hex"]) if isinstance(r[5], dict) else r[5])
                   for r in meta.get("legacy", [])]
