@@ -112,6 +112,42 @@ def test_node_lane_wins_when_it_answers(vault, monkeypatch):
     assert r["elapsed_ms"] < 500
 
 
+def test_healthy_node_never_starts_the_in_process_vector_lane(vault, monkeypatch):
+    # The local lane holds the GIL for seconds on a large vault; beside a node
+    # that answers inside its head start it must not run at all.
+    import time
+    monkeypatch.setenv("NOUGEN_RECALL_HOOK_NODE", "1")
+    monkeypatch.setenv("NOUGEN_RECALL_HOOK_FULL_DELAY_MS", "1500")
+    monkeypatch.setenv("NOUGEN_RECALL_HOOK_EMPTY_GRACE_MS", "1200")
+
+    def node(q, limit, timeout_s, token=None):
+        time.sleep(0.2)
+        return [{"id": 7, "_db_index": 1, "title": "node hit", "content": "warm"}]
+
+    started = []
+    monkeypatch.setattr(recall_hook, "_node_search", node)
+    monkeypatch.setattr(core, "retrieve", lambda *a, **k: started.append(1) or [])
+    r = recall_hook.recall_hook("warm index please", budget_ms=3000)
+    assert r["tier"] == "node"
+    assert started == []
+
+
+def test_slow_node_still_gets_the_in_process_lane_after_the_head_start(vault, monkeypatch):
+    import time
+    monkeypatch.setenv("NOUGEN_RECALL_HOOK_NODE", "1")
+    monkeypatch.setenv("NOUGEN_RECALL_HOOK_FULL_DELAY_MS", "100")
+
+    def hanging(q, limit, timeout_s, token=None):
+        time.sleep(timeout_s)
+        raise TimeoutError("node hung")
+
+    started = []
+    monkeypatch.setattr(recall_hook, "_node_search", hanging)
+    monkeypatch.setattr(core, "retrieve", lambda *a, **k: started.append(1) or [])
+    recall_hook.recall_hook("node hangs here", budget_ms=800)
+    assert started == [1]
+
+
 def test_node_down_falls_through_to_in_process_lanes(vault, monkeypatch):
     monkeypatch.setenv("NOUGEN_RECALL_HOOK_NODE", "1")
 
