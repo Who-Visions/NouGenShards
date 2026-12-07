@@ -651,7 +651,12 @@ def _triage_model() -> str:
 
 
 def _triage_url() -> str:
-    return os.environ.get("NOUGEN_TRIAGE_URL", "http://127.0.0.1:11434/api/generate")
+    """NOUGEN_TRIAGE_URL, else this machine's local model server, else the stock port."""
+    url = os.environ.get("NOUGEN_TRIAGE_URL")
+    if url:
+        return url
+    base = os.environ.get("NOUGEN_OLLAMA_URL") or "http://127.0.0.1:11434"
+    return base.rstrip("/") + "/api/generate"
 
 
 def _triage_timeout_s() -> float:

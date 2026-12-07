@@ -136,3 +136,12 @@ def test_timeout_default_allows_a_loaded_box_and_model_stays_resident(monkeypatc
     monkeypatch.setattr(mod.urllib.request, "urlopen", fake_urlopen)
     assert mod.relevance_triage("status") == "DROP"
     assert seen["timeout"] >= 15 and seen["keep_alive"] == "30m"
+
+
+def test_triage_url_follows_this_machines_model_server(monkeypatch):
+    mod = _fresh_module(monkeypatch)
+    monkeypatch.delenv("NOUGEN_TRIAGE_URL", raising=False)
+    monkeypatch.setenv("NOUGEN_OLLAMA_URL", "http://127.0.0.1:6634/")
+    assert mod._triage_url() == "http://127.0.0.1:6634/api/generate"
+    monkeypatch.delenv("NOUGEN_OLLAMA_URL")
+    assert mod._triage_url() == "http://127.0.0.1:11434/api/generate"
