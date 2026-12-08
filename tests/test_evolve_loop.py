@@ -239,8 +239,11 @@ def test_first_cycle_seeds_from_the_installed_skill_instead_of_wiping_it(home):
 def test_changed_budget_on_the_same_sealed_set_is_reported_not_a_crash(home):
     kw = dict(bridges=Sinks().bridges(), task_texts=_texts(), key=b"k" * 32,
               ledger=EvaluationLedger(home / "l.sqlite"))
-    run = lambda budget: ev.cycle(ev.EvolveConfig(budget=budget), ev.RuleExecutor(),
-                                  ev.RuleProposer(random.Random(0)), **kw)
+
+    def run(budget):
+        return ev.cycle(ev.EvolveConfig(budget=budget), ev.RuleExecutor(),
+                        ev.RuleProposer(random.Random(0)), **kw)
+
     first = run(8)
     assert first.get("sealed_queries_spent") == 1
     # a fresh sinks object keeps the harvested task set identical for the second cycle
