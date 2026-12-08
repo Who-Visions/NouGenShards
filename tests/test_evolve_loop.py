@@ -209,3 +209,18 @@ def test_pick_model_prefers_a_served_custom_e4b(monkeypatch):
     monkeypatch.delenv("NOUGEN_EVOLVE_MODEL", raising=False)
     monkeypatch.setattr(ev.urllib.request, "urlopen", lambda *a, **k: io.BytesIO(json.dumps(tags).encode()))
     assert ev.pick_model("http://x") == "sol-ai:e4b"
+
+
+@pytest.mark.parametrize("reply", [
+    "```markdown\n---\nname: \"fleet-message\"\n---\n\n# Fleet message\nNo dashes.\n```",
+    "Here is the revised skill:\n---\nname: \"fleet-message\"\n---\n\n# Fleet message\nNo dashes.",
+    "# Fleet message\nNo dashes.",
+])
+def test_reflective_reply_becomes_a_candidate_not_the_parent(reply):
+    out = ev.parse_skill_reply(reply, ev.SEED_SKILL)
+    assert out != ev.SEED_SKILL
+    assert out.startswith("---") and "No dashes." in out and "```" not in out
+
+
+def test_empty_reflective_reply_keeps_parent():
+    assert ev.parse_skill_reply("   ", ev.SEED_SKILL) == ev.SEED_SKILL

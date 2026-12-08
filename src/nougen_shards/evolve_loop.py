@@ -440,7 +440,32 @@ class ReflectiveProposer:
             "You improve agent skills. Return only the full revised SKILL.md, keeping its frontmatter.",
             f"Current skill:\n{parent_text}\n\nDream invariants:\n" + "\n".join(self.grounding[:10])
             + f"\n\nCases it failed:\n{shown}\n\nRevise the skill so it passes these checks.")
-        return new.strip() + "\n" if new.strip().startswith("---") else parent_text
+        return parse_skill_reply(new, parent_text)
+
+
+_FENCE = re.compile(r"^```[A-Za-z0-9_-]*\s*\n(.*?)\n```\s*$", re.S)
+
+
+def parse_skill_reply(reply: str, parent_text: str) -> str:
+    """Turn a model's rewrite into a SKILL.md candidate.
+
+    Small local models wrap the file in a code fence, add a preface line, or drop the
+    frontmatter. Before this, any of those returned the parent unchanged, so every live
+    cycle ended ``no_new_candidate`` without a candidate ever reaching the gate.
+    """
+    text = (reply or "").strip()
+    m = _FENCE.search(text)
+    if m:
+        text = m.group(1).strip()
+    start = text.find("---\n")
+    if start > 0 and text[start:].count("---") >= 2:
+        text = text[start:]  # drop a preface line before the frontmatter
+    if not text:
+        return parent_text
+    if not text.startswith("---"):
+        fm = re.match(r"^---\n.*?\n---\n", parent_text, re.S)
+        text = (fm.group(0) if fm else "") + "\n" + text
+    return text.strip() + "\n"
 
 
 @dataclass
