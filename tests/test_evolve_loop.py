@@ -355,3 +355,11 @@ def test_evolve_run_gates_the_drafted_skill_unless_told_otherwise(home, monkeypa
     monkeypatch.setattr(ev, "loop", lambda cfg, *a, **kw: seen.append(cfg.skill_id) or [])
     cli.cmd_evolve(cli.get_parser().parse_args(["evolve", "run", "write a thing", "--json", *extra]))
     assert seen == [gated]
+
+
+def test_task_file_with_a_bom_loads(tmp_path):
+    # PowerShell 5.1 `Set-Content -Encoding utf8` writes a BOM; json.loads rejects it.
+    p = tmp_path / "tasks.jsonl"
+    p.write_bytes(b"\xef\xbb\xbf" + json.dumps({"input": "hello", "source": "s1"}).encode() + b"\n"
+                  + json.dumps({"input": "world"}).encode() + b"\n")
+    assert ev.load_task_file(p) == [("hello", "s1"), ("world", str(p))]

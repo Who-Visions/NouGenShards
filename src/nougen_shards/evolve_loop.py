@@ -921,9 +921,9 @@ def loop(cfg: EvolveConfig, executor, proposer, cycles: int = 1, sleep_s: float 
 
 
 def load_task_file(path: Path) -> List[Tuple[str, str]]:
-    """JSONL with {"input": ..., "source": ...} per line."""
+    """JSONL with {"input": ..., "source": ...} per line. A leading BOM (PowerShell 5.1 utf8) is dropped."""
     rows = []
-    for line in Path(path).read_text(encoding="utf-8").splitlines():
+    for line in Path(path).read_text(encoding="utf-8-sig").splitlines():
         if line.strip():
             d = json.loads(line)
             rows.append((d["input"], d.get("source", str(path))))
