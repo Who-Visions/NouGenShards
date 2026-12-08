@@ -718,7 +718,10 @@ def cycle(cfg: EvolveConfig, executor, proposer, bridges: Optional[Bridges] = No
     sealed_ids = [t.task_id for t in sealed]
 
     if archive.champion is None:
-        archive.deploy(archive.add(SEED_SKILL, None, "seed"), "seed")
+        # A skill already installed under this id is the seed: deploying must never wipe it.
+        existing = core.GLOBAL_DIR / "skills" / cfg.skill_id / "SKILL.md"
+        seed_text = existing.read_text(encoding="utf-8") if existing.is_file() else SEED_SKILL
+        archive.deploy(archive.add(seed_text, None, "seed"), "seed")
     # Dream invariants for this skill ground the proposer (dream -> evolve).
     dream_rules = bridges.dream_rules(cfg.skill_id)
     if hasattr(proposer, "grounding"):
@@ -788,7 +791,13 @@ def cycle(cfg: EvolveConfig, executor, proposer, bridges: Optional[Bridges] = No
     reservation = None
     if sealed_ids:
         ctx = EvaluationContext(epoch, ev_hash, ds_hash, champ, cfg.skill_id, executor.name)
-        ledger.start_epoch(epoch, ev_hash, ds_hash, cfg.budget)
+        try:
+            ledger.start_epoch(epoch, ev_hash, ds_hash, cfg.budget)
+        except ValueError:
+            # Same sealed set, different evaluator, checks or budget: no look and no refill.
+            receipt.update({"outcome": "epoch_conflict", "champion": archive.champion})
+            archive.save()
+            return _write_back(cfg, bridges, receipt, archive, search, champ_detail)
         try:
             reservation = ledger.reserve(ctx, cand, f"{cfg.skill_id}:{parent_h}")
         except BudgetExhausted:

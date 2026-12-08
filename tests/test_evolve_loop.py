@@ -224,3 +224,25 @@ def test_reflective_reply_becomes_a_candidate_not_the_parent(reply):
 
 def test_empty_reflective_reply_keeps_parent():
     assert ev.parse_skill_reply("   ", ev.SEED_SKILL) == ev.SEED_SKILL
+
+
+def test_first_cycle_seeds_from_the_installed_skill_instead_of_wiping_it(home):
+    installed = home / "skills" / "fleet-message" / "SKILL.md"
+    installed.parent.mkdir(parents=True)
+    installed.write_text("---\nname: fleet-message\n---\nHAND WRITTEN\n", encoding="utf-8")
+    ev.cycle(ev.EvolveConfig(), ev.RuleExecutor(), ev.RuleProposer(random.Random(0)),
+             bridges=Sinks().bridges(), task_texts=_texts(), key=b"k" * 32,
+             ledger=EvaluationLedger(home / "l.sqlite"))
+    assert "HAND WRITTEN" in installed.read_text(encoding="utf-8")
+
+
+def test_changed_budget_on_the_same_sealed_set_is_reported_not_a_crash(home):
+    kw = dict(bridges=Sinks().bridges(), task_texts=_texts(), key=b"k" * 32,
+              ledger=EvaluationLedger(home / "l.sqlite"))
+    run = lambda budget: ev.cycle(ev.EvolveConfig(budget=budget), ev.RuleExecutor(),
+                                  ev.RuleProposer(random.Random(0)), **kw)
+    first = run(8)
+    assert first.get("sealed_queries_spent") == 1
+    # a fresh sinks object keeps the harvested task set identical for the second cycle
+    kw["bridges"] = Sinks().bridges()
+    assert run(9)["outcome"] == "epoch_conflict"
