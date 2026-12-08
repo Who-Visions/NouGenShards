@@ -1,5 +1,5 @@
 {
-  "doc": "/home/hatch/workspace/research-lab/bench/xda-bonsai-studio-local-image-model.md",
+  "doc": "~/workspace/research-lab/bench/xda-bonsai-studio-local-image-model.md",
   "question": "How large is the 1-bit version of Bonsai Image 4B, and what phone does PrismML recommend for the app?",
   "model": "claude-haiku-5-5",
   "prices": {

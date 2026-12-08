@@ -1,5 +1,5 @@
 {
-  "doc": "/home/hatch/workspace/research-lab/bench/xda-bonsai-studio-local-image-model.md",
+  "doc": "~/workspace/research-lab/bench/xda-bonsai-studio-local-image-model.md",
   "question": "What does the author use Bonsai Studio for, and how does unlimited generation change that?",
   "model": "claude-haiku-5-5",
   "prices": {

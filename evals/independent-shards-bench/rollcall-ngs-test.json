@@ -1,6 +1,6 @@
 {
  "engine": "NGS prototype, mid-r4-fix (driver recompiled by r4 agent against in-progress nougenshards.c; re-run when r4 lands)",
- "store": "/home/hatch/workspace/research-lab/bench/ngs-store-rollcall",
+ "store": "~/workspace/research-lab/bench/ngs-store-rollcall",
  "ns": "bench",
  "k": 10,
  "token_budget": 4000,

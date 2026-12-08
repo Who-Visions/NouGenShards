@@ -17,10 +17,10 @@ ground-truth markdown doc for the Shards bench.
   with '#' get a leading space.
 No summarising: the output is the paper's own text, cleaned.
 """
-import re, sys
+import os, re, sys
 
-SRC = "/home/hatch/workspace/research-lab/bench/arxiv-2607.26637-filesystem-memory.txt"
-DST = "/home/hatch/workspace/research-lab/bench/arxiv-2607.26637-filesystem-memory.md"
+SRC = os.path.expanduser("~/workspace/research-lab/bench/arxiv-2607.26637-filesystem-memory.txt")
+DST = os.path.expanduser("~/workspace/research-lab/bench/arxiv-2607.26637-filesystem-memory.md")
 MAX_CHUNK = 5800
 
 def deletter(s):

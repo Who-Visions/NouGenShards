@@ -1,5 +1,5 @@
 {
-  "doc": "/home/hatch/workspace/research-lab/bench/xda-bonsai-studio-local-image-model.md",
+  "doc": "~/workspace/research-lab/bench/xda-bonsai-studio-local-image-model.md",
   "question": "In the 'OPEN LATE' neon sign test, how did Firefly, ChatGPT, Niji Journey, and Bonsai Studio each handle the text and its reflection in the puddle?",
   "model": "claude-haiku-5-5",
   "prices": {

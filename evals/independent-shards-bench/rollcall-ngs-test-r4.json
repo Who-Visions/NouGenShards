@@ -1,6 +1,6 @@
 {
  "engine": "NGS prototype, r4-final (budget binds, best-fit skip, presence-weighted keyword arm; tests 2834 green)",
- "store": "/home/hatch/workspace/research-lab/bench/ngs-store-rollcall-r4",
+ "store": "~/workspace/research-lab/bench/ngs-store-rollcall-r4",
  "ns": "bench",
  "k": 10,
  "token_budget": 4000,

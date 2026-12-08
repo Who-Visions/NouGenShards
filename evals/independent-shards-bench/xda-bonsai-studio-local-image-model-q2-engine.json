@@ -1,5 +1,5 @@
 {
-  "doc": "/home/hatch/workspace/research-lab/bench/xda-bonsai-studio-local-image-model.md",
+  "doc": "~/workspace/research-lab/bench/xda-bonsai-studio-local-image-model.md",
   "question": "How does the ternary compression work, and what size does it bring the model down to?",
   "model": "claude-haiku-5-5",
   "prices": {
