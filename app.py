@@ -338,6 +338,45 @@ def node_status() -> dict:
             "redaction_fingerprint": _redaction.pattern_fingerprint()}
 
 
+def _normalize_time_bound(value: Optional[str]) -> Optional[str]:
+    """Turn a caller's time bound into something comparable to stored stamps.
+
+    Shard timestamps are stored as UTC ISO strings ending in Z, and the window
+    filter compares them as text. A date prefix ("2026-12", "2026-12-06")
+    compares correctly as-is. A full datetime with an offset ("...-05:00",
+    "...+00:00") does not: compared as text it is read as if it were UTC.
+    Full datetimes are therefore parsed and rewritten as UTC Z. Anything that
+    is not a date prefix or a parseable datetime raises instead of silently
+    returning an empty window.
+    """
+    if value is None:
+        return None
+    v = str(value).strip()
+    if not v:
+        return None
+    if "T" not in v and " " not in v:
+        if not re.fullmatch(r"\d{4}(-\d{2}(-\d{2})?)?", v):
+            raise ValueError(f"unrecognised time bound {value!r}: use YYYY, YYYY-MM, YYYY-MM-DD or an ISO-8601 datetime")
+        return v
+    v = v.replace(" ", "T", 1)
+    try:
+        dt = datetime.datetime.fromisoformat(v.replace("Z", "+00:00"))
+    except ValueError:
+        raise ValueError(f"unrecognised time bound {value!r}: use an ISO-8601 datetime such as 2026-12-06T22:00:00Z") from None
+    # Return a zone-free prefix, never padded: "2026-12-06T22" must still
+    # cover the whole hour as an upper bound, and a whole-second bound must
+    # not sort before the same instant stored without a fraction.
+    m = re.match(r"^(.*?)(Z|[+-]\d{2}:?\d{2})?$", v)
+    body, zone = m.group(1), m.group(2)
+    if zone in (None, "Z") or dt.utcoffset() == datetime.timedelta(0):
+        return body
+    utc = dt.astimezone(datetime.timezone.utc)
+    out = utc.strftime("%Y-%m-%dT%H:%M:%S")
+    if utc.microsecond:
+        out += (".%06d" % utc.microsecond).rstrip("0")
+    return out
+
+
 def _window_search(query: str = "", since: Optional[str] = None,
                    until: Optional[str] = None, limit: int = 10) -> list:
     """Retrieve inside a time window, newest first.
@@ -354,6 +393,8 @@ def _window_search(query: str = "", since: Optional[str] = None,
     and compares lexicographically -- so a bare date like "2026-03" or
     "2026-03-14" works as a bound with no parsing.
     """
+    since = _normalize_time_bound(since)
+    until = _normalize_time_bound(until)
     where, params = [], []
     if since:
         where.append("timestamp >= ?")
@@ -380,8 +421,15 @@ def _window_search(query: str = "", since: Optional[str] = None,
             if q:
                 # Trigram FTS: match on the phrase, quoted so punctuation in the
                 # query cannot be read as FTS operator syntax.
+                # Each word must appear, in any order, rather than the whole
+                # query as one contiguous phrase. Every term is quoted so
+                # punctuation cannot be read as FTS operator syntax. The
+                # trigram index cannot match terms under 3 characters, so
+                # those are dropped (a query made only of them falls back
+                # to the whole phrase).
+                terms = [t for t in q.split() if len(t) >= 3] or [q]
                 clauses.append("id IN (SELECT rowid FROM shards_fts WHERE shards_fts MATCH ?)")
-                args.append('"' + q.replace('"', '""') + '"')
+                args.append(" AND ".join('"' + t.replace('"', '""') + '"' for t in terms))
             sql = ("SELECT id, timestamp, event_type, title, content, tags, utility_score "
                    "FROM shards")
             if clauses:
@@ -1733,6 +1781,30 @@ def debug_leakwatch_check(_owner: tenants.Tenant = Depends(_leakwatch_owner)):
     if w is None:
         return {"enabled": False, "hint": "start the node with NOUGEN_LEAKWATCH=1"}
     return {"enabled": True, "report": w.check()}
+
+
+@app.get("/help")
+async def help_page(request: Request):
+    """How to connect. Public on purpose, and deliberately NOT an API map: the node keeps
+    /docs, /redoc and /openapi.json off when network-exposed (see the exposure guard), so this
+    names only the connect surface a user needs. The live tool list comes from MCP tools/list."""
+    base = mcp_oauth.public_base_url(request)
+    return {
+        "service": "nougen-shards-node",
+        "summary": "NouGenShards memory node: fleet shards, relay legs and messages over the Model Context Protocol.",
+        "connect": {
+            "mcp_endpoint": f"{base}/mcp",
+            "transport": "streamable-http (POST JSON-RPC)",
+            "auth": "A node token (X-NGS-Token header) or an OAuth sign-in where the host offers one. Without one, /mcp answers 401.",
+            "tools": "Send tools/list to /mcp for the live tool set; it is not duplicated here so it cannot drift.",
+        },
+        "endpoints": {
+            "/mcp": "MCP JSON-RPC endpoint (needs a token)",
+            "/health": "Readiness (200 when up)",
+            "/help": "This page",
+        },
+        "support": "https://github.com/Who-Visions/NouGenShards/issues",
+    }
 
 
 @app.get("/health")
@@ -3452,7 +3524,15 @@ def temporal_query(
     limit: int = 10
 ) -> list:
     """Bi-temporal memory query: retrieve shards as they existed as_of a timestamp or bounded by event era."""
-    return _window_search(query=query, since=event_after, until=event_before or as_of, limit=limit)
+    # Both bounds cap the window, so the earlier one wins; previously as_of
+    # was silently dropped whenever event_before was also given.
+    until = min((b for b in (_normalize_time_bound(event_before),
+                             _normalize_time_bound(as_of)) if b),
+                default=None,
+                # Compare as the padded upper bounds the filter applies, so a
+                # coarse prefix ("2026-12") does not beat a finer, earlier one.
+                key=lambda b: b + "￿")
+    return _window_search(query=query, since=event_after, until=until, limit=limit)
 
 
 # --- 2. Prospective Memory & Destiny Store (destiny.py) ------------------
@@ -3560,12 +3640,97 @@ def _relay_handoffs_dir() -> "Path":
     return Path(core.active_home()) / "relay" / ".handoffs"
 
 
+def _relay_registry_root() -> "Optional[Path]":
+    """The owner's NouGenRelay git clone, so legs land where the fleet reads them.
+
+    ``NOUGEN_RELAY_REGISTRY`` names it explicitly. Otherwise the canonical discovery in
+    ``relay_registry.find_relay_registry`` decides (``NOUGEN_RELAY_DIR`` / ``FLEET_RELAY_DIR``,
+    then the standard clone locations), so this tool and the relay CLI agree on one board.
+    Only a git checkout qualifies, because legs are committed and pushed. None means no
+    registry clone on this box, and legs fall back to the unpublished ``active_home()/relay`` board.
+    """
+    from pathlib import Path
+    explicit = os.environ.get("NOUGEN_RELAY_REGISTRY", "").strip()
+    if explicit:
+        root = Path(explicit).expanduser()
+        return root if (root / ".git").exists() else None
+    try:
+        from nougen_shards.relay_registry import find_relay_registry
+        root = find_relay_registry()
+    except Exception:
+        root = None
+    if root is None:
+        legacy = Path.home() / "NouGen" / "nougenrelay"
+        root = legacy if legacy.is_dir() else None
+    return root if root is not None and (root / ".git").exists() else None
+
+
+def _relay_board() -> "tuple[Path, Optional[Path]]":
+    """(handoffs dir, registry clone or None) for the active identity.
+
+    The owner with a registry clone reads and publishes legs on that clone's ``.handoffs``;
+    a tenant, or a box with no clone, uses its own ``active_home()/relay`` board. Creation
+    and listing both go through here so a published leg is visible to the lane that wrote it.
+    """
+    registry = None if core.is_tenant_context() else _relay_registry_root()
+    board = registry / ".handoffs" if registry is not None else _relay_handoffs_dir()
+    return board, registry
+
+
+def _relay_identity(agent: str = "") -> "tuple[str, str]":
+    """(machine, agent) for a leg byline, using the relay CLI's conventions.
+
+    Machine: NOUGEN_MACHINE, then the fleet node name, then the hostname.
+    Agent: the caller's value, then NOUGEN_AGENT, then "mcp". Never a hardcoded lane.
+    """
+    import socket
+
+    def slug(value: str) -> str:
+        return re.sub(r"[^a-z0-9._-]+", "-", value.strip().lower()).strip("-")
+
+    machine = os.environ.get("NOUGEN_MACHINE", "").strip()
+    if not machine:
+        try:
+            from nougen_shards.nougenmsg import get_current_node
+            node = get_current_node()
+        except Exception:
+            node = "standalone"
+        machine = node if node and node != "standalone" else socket.gethostname().split(".")[0]
+    agent = agent.strip() or os.environ.get("NOUGEN_AGENT", "").strip() or "mcp"
+    return slug(machine) or "unknown-machine", slug(agent) or "mcp"
+
+
+def _relay_publish(root: "Path", files: "list", message: str, attempts: int = 3) -> dict:
+    """Commit ``files`` in the registry clone and push, rebasing on a race. Never raises."""
+    def git(*args: str) -> "subprocess.CompletedProcess":
+        return subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, timeout=120)
+
+    rels = [str(f.relative_to(root)) for f in files]
+    added = git("add", "--", *rels)
+    if added.returncode != 0:
+        return {"published": False, "error": added.stderr.strip()[-300:]}
+    committed = git("commit", "-m", message, "--", *rels)
+    if committed.returncode != 0:
+        return {"published": False, "error": (committed.stderr or committed.stdout).strip()[-300:]}
+    error = ""
+    for _ in range(attempts):
+        pushed = git("push", "-q")
+        if pushed.returncode == 0:
+            sha = git("rev-parse", "--short=9", "HEAD").stdout.strip()
+            return {"published": True, "sha": sha}
+        error = pushed.stderr.strip()[-300:]
+        if git("pull", "-q", "--rebase").returncode != 0:
+            git("rebase", "--abort")
+            break
+    return {"published": False, "committed": True, "error": error or "rebase failed; leg is committed locally"}
+
+
 @node_mcp.tool()
 @_offloaded
 def relay_open_legs(limit: int = 15) -> list:
     """List open cross-node handoff legs from the NouGenRelay board."""
     from pathlib import Path
-    handoffs_dir = _relay_handoffs_dir()
+    handoffs_dir, _registry = _relay_board()
     if not handoffs_dir.exists():
         return []
     legs = []
@@ -3596,9 +3761,10 @@ def _safe_claims_path(claims_dir: "Path", leg_id: str, suffix: str) -> "Path":
 
 @node_mcp.tool()
 @_offloaded
-def relay_claim_leg(leg_id: str, claimed_by: str = "phoebus/antigravity") -> dict:
+def relay_claim_leg(leg_id: str, claimed_by: str = "") -> dict:
     """Claim an open relay leg atomically to prevent duplicate swarm execution."""
     from pathlib import Path
+    claimed_by = claimed_by.strip() or "/".join(_relay_identity())
     claims_dir = _relay_handoffs_dir() / "claims"
     claims_dir.mkdir(parents=True, exist_ok=True)
     claim_path = _safe_claims_path(claims_dir, leg_id, "__autonomous.json")
@@ -3620,15 +3786,26 @@ def relay_create_leg(
     target: str = "@all",
     body: str = "",
     branch: str = "main",
-    stack: str = "python"
+    stack: str = "python",
+    agent: str = "",
+    publish: bool = True
 ) -> dict:
-    """Create and publish a new coordination handoff leg on the NouGenRelay board."""
+    """Create and publish a new coordination handoff leg on the NouGenRelay board.
+
+    The leg is bylined with this box's lane (NOUGEN_MACHINE / fleet node / hostname)
+    and ``agent`` (or NOUGEN_AGENT), written as the .md + .json pair the relay CLI
+    reads, and, for the owner with a registry clone, committed and pushed.
+    """
     from pathlib import Path
-    stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    leg_id = f"{stamp}__phoebus__antigravity"
-    handoffs_dir = _relay_handoffs_dir()
+    now = datetime.datetime.now(datetime.timezone.utc)
+    stamp = now.strftime("%Y%m%dT%H%M%SZ")
+    machine, agent = _relay_identity(agent)
+    leg_id = f"{stamp}__{machine}__{agent}"
+    # Owner legs go into the registry clone the fleet pulls; tenants keep their own vault board.
+    board, registry = _relay_board()
+    handoffs_dir = board if publish else _relay_handoffs_dir()
     handoffs_dir.mkdir(parents=True, exist_ok=True)
-    md_content = f"""# 🤝 Git Handoff — phoebus / antigravity
+    md_content = f"""# 🤝 Git Handoff — {machine} / {agent}
 
 **Goal**: {goal}
 **Target**: {target}
@@ -3646,7 +3823,33 @@ Verified and acknowledged by target nodes.
     leg_file = handoffs_dir / f"{leg_id}.md"
     with open(leg_file, "w", encoding="utf-8") as f:
         f.write(md_content)
-    return {"leg_id": leg_id, "file": str(leg_file), "status": "created"}
+    meta = {
+        "id": leg_id,
+        "machine": machine,
+        "agent": agent,
+        "goal": goal,
+        "target": target,
+        "branch": branch,
+        "created_utc": now.isoformat(),
+        "stack": {"manifests": [], "frameworks": [stack] if stack else []},
+        "status": "open",
+        "relay": [],
+    }
+    meta_file = handoffs_dir / f"{leg_id}.json"
+    with open(meta_file, "w", encoding="utf-8") as f:
+        json.dump(meta, f, indent=2)
+        f.write("\n")
+    result = {"leg_id": leg_id, "file": str(leg_file), "meta_file": str(meta_file), "status": "created"}
+
+    if not publish:
+        result["published"] = False
+    elif registry is None and core.is_tenant_context():
+        result["published"] = False  # a tenant's board is its own vault by design, not a misconfiguration
+    elif registry is None:
+        result.update(published=False, error="no NouGenRelay git clone (set NOUGEN_RELAY_REGISTRY or NOUGEN_RELAY_DIR); leg is local only")
+    else:
+        result.update(_relay_publish(registry, [leg_file, meta_file], f"handoff({machine}): {goal}"[:200]))
+    return result
 
 
 @node_mcp.tool()
@@ -3655,10 +3858,11 @@ def relay_ack_leg(
     leg_id: str,
     code_artifact: str,
     test_result: str,
-    observer_node: str = "phoebus"
+    observer_node: str = ""
 ) -> dict:
     """Settle and acknowledge an open relay leg with mandatory Hardcade proof tuple."""
     from pathlib import Path
+    observer_node = observer_node.strip() or _relay_identity()[0]
     claims_dir = _relay_handoffs_dir() / "claims"
     claims_dir.mkdir(parents=True, exist_ok=True)
     ack_path = _safe_claims_path(claims_dir, leg_id, "__ack.json")

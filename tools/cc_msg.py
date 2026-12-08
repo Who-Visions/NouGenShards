@@ -48,6 +48,23 @@ def _known_nodes() -> dict:
 KNOWN_NODES = _known_nodes()
 
 
+def resolve_route(target: str, known_nodes: Optional[dict] = None) -> Tuple[str, str, str]:
+    """Split a bare target into (host, node, lane) for the HTTP hop.
+
+    A node-scoped lane such as ``blade:codex`` or ``phoebus:ollama:gemma4``
+    used to be looked up whole in the node table, miss, and fall back to
+    localhost, so the message went to the wrong node. The node part picks the
+    host; the full target still travels in the payload so the receiving node
+    routes the lane. A model lane first (``ollama:gemma4``) is not a node.
+    """
+    nodes = KNOWN_NODES if known_nodes is None else known_nodes
+    raw = (target or "").strip().lstrip("@").lower()
+    head, sep, rest = raw.partition(":")
+    if sep and head in nodes:
+        return nodes[head], head, rest
+    return nodes.get(raw, DEFAULT_LOCAL_HOST), (raw if raw in nodes else ""), ("" if raw in nodes else raw)
+
+
 def send_http(host: str, port: int, payload: dict) -> dict:
     url = f"http://{host}:{port}/msg"
     data = json.dumps(payload).encode("utf-8")
@@ -179,7 +196,7 @@ def main() -> int:
     summary = parsed.summary if parsed.summary else text_body.splitlines()[0]
     full_text = text_body if text_body else summary
 
-    host = KNOWN_NODES.get(target_raw, DEFAULT_LOCAL_HOST)
+    host, _route_node, _route_lane = resolve_route(target_raw)
 
     payload = {
         "text": full_text,

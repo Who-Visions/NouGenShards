@@ -74,6 +74,13 @@ def isolated_recall_budget(tmp_path_factory, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def isolated_recall_metrics(tmp_path_factory, monkeypatch):
+    """Recall hit-rate events a test triggers must never land in the real ~/.nougen/metrics
+    (2026-11-29: gate runs wrote 102 fake recalls into the live baseline)."""
+    monkeypatch.setenv("NOUGEN_METRICS_DIR", str(tmp_path_factory.mktemp("recall-metrics")))
+
+
+@pytest.fixture(autouse=True)
 def dpapi_stand_in(monkeypatch):
     """Returns ``apply(module)`` so tests that reload keymaker can re-patch it."""
     def apply(module):
@@ -216,6 +223,16 @@ def _target_resolver_isolation(monkeypatch, tmp_path):
     monkeypatch.setenv("NOUGEN_MSG_RESOLVE_PROBE", "0")
     monkeypatch.setenv("NOUGEN_MSG_RESOLVE_TTL_S", "0")
     monkeypatch.setenv("NOUGEN_LANE_PRESENCE_FILE", str(tmp_path / "lane_presence.json"))
+
+
+@pytest.fixture(autouse=True)
+def _context_call_isolation(monkeypatch, tmp_path):
+    """The per-prompt context call reaches for the fleet gateway, writes receipts and
+    can restart a node. Keep tests off the gateway, out of ~/.nougen and away from any
+    supervisor; a test of those paths opts back in itself."""
+    monkeypatch.setenv("NOUGEN_RECALL_HOOK_GATEWAY", "0")
+    monkeypatch.setenv("NOUGEN_CONTEXT_CALL_REPAIR", "0")
+    monkeypatch.setenv("NOUGEN_CONTEXT_CALL_DIR", str(tmp_path / "context_call"))
 
 
 @pytest.fixture(scope="session")

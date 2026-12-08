@@ -516,6 +516,9 @@ def _maybe_wake(msg: dict, verdict: dict) -> dict:
     if not approved:
         return {"attempted": False, "wake": "not approved",
                 "reason_code": verdict.get("reason_code")}
+    if verdict.get("triage") == "drop":
+        # Triage judged it status-only: it is not pushed live, so it must not start an agent either.
+        return {"attempted": False, "wake": "triaged out"}
     target = str(msg.get("wake_target") or "").strip()
     if not target:
         return {"attempted": False, "wake": "no target"}
@@ -778,7 +781,8 @@ def _run_elevated(msg: dict) -> None:
             message_id=msg.get("message_id"),  # honored if the sender provides one
             origin=str(msg.get("origin", "peer")),
             origin_proof=msg.get("origin_proof"),
-            label=_delivery_label(msg))  # banner only; authorization reads the raw sender
+            label=_delivery_label(msg),  # banner only; authorization reads the raw sender
+            triage=True)  # peer status that asks nothing is not pushed live; the inbox file keeps it
         # Waking STARTS an agent where delivery only reaches one that is
         # already live, so it runs strictly after the same gates and only
         # on their approval. Never reachable for an unapproved message,

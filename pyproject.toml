@@ -105,7 +105,9 @@ where = ["src"]
 nougen_shards = ["wargames/scenarios/*.json", "wargames/schema/*.json", "sfx/*.json",
                  # Email templates ship as data (byte-identical copies of the
                  # verified guest-pack templates; see email_templates.py).
-                 "email_templates/*.html", "email_templates/*.txt"]
+                 "email_templates/*.html", "email_templates/*.txt",
+                 # Fleet and role identities for the Mirror and Vanity loops.
+                 "selfmodel/identity/*.json"]
 nougen_verse = ["data/*.json", "data/*.txt", "schemas/*.json"]
 
 [tool.pytest.ini_options]

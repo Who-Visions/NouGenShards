@@ -133,6 +133,15 @@ class FederatedResult(list):
         return not self.lane_failures
 
 
+LOCAL_ONLY_ENV = "NOUGEN_LOCAL_ONLY"
+
+
+def local_only() -> bool:
+    """True when recall must stay inside the active vault (no sibling vaults,
+    external DBs or cloud nodes)."""
+    return os.environ.get(LOCAL_ONLY_ENV, "").strip().lower() in ("1", "true", "yes", "on")
+
+
 def federated_retrieve(query: str, limit: int = 3, query_embedding: Optional[List[float]] = None,
                        domain_key: Optional[str] = None,
                        sweep_report: Optional[dict] = None,
@@ -165,6 +174,14 @@ def federated_retrieve(query: str, limit: int = 3, query_embedding: Optional[Lis
         vault_configs = keymaker.list_local_vaults()
     else:
         vault_configs = []
+
+    # Local-only: the registries above are machine-wide, so pointing
+    # NOUGEN_VAULT_DIR at another vault does not stop the owner's sibling
+    # vaults, external DBs and cloud nodes from answering. NOUGEN_LOCAL_ONLY
+    # keeps a recall inside the active vault (a demo, a tenant's own box).
+    if local_only():
+        external_configs, cloud_configs, vault_configs = [], [], []
+        sweep_report["local_only"] = True
 
     # Coverage honesty. A lane that errors or misses the deadline is a HOLE IN
     # THE CORPUS, and a hole that reaches only a log line is invisible to the
@@ -239,11 +256,7 @@ def federated_retrieve(query: str, limit: int = 3, query_embedding: Optional[Lis
     # caller's transport gives up (MCP connectors were timing out while lanes
     # dawdled). Lanes that miss the deadline are skipped with a log line and
     # the partial answer ships. Env-first (Rule 0.2), logged fallback.
-    try:
-        deadline_s = float(_os.environ.get("NOUGEN_RECALL_DEADLINE_S", "20.0"))
-    except ValueError:
-        logger.warning("NOUGEN_RECALL_DEADLINE_S invalid; falling back to 20.0")
-        deadline_s = 20.0
+    deadline_s = core.recall_deadline_s()
 
     import time as _time
     started = _time.monotonic()
