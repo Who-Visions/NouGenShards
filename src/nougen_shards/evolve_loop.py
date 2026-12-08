@@ -250,6 +250,10 @@ def pick_model(host: str) -> str:
     return min(small, key=lambda n: ("gemma" in n, "e4b" not in n, "/" in n, n))
 
 
+class CallCapReached(RuntimeError):
+    """The cycle's model-call cap was hit; no further call is made."""
+
+
 class OllamaExecutor:
     """Local free-lane backend: the skill is the system prompt; temperature 0, fixed seed."""
     name = "ollama"
@@ -257,8 +261,13 @@ class OllamaExecutor:
     def __init__(self, model: Optional[str] = None, host: Optional[str] = None, timeout: Optional[float] = None):
         self.host = (host or resolve_ollama_url()).rstrip("/")
         self.model = model or pick_model(self.host)
-        self.timeout = float(timeout or os.environ.get("NOUGEN_EVOLVE_TIMEOUT") or DEFAULT_MODEL_TIMEOUT)
+        if timeout is None:
+            timeout = os.environ.get("NOUGEN_EVOLVE_TIMEOUT") or DEFAULT_MODEL_TIMEOUT
+        self.timeout = float(timeout)
+        if not 0 < self.timeout < float("inf"):
+            raise ValueError(f"model timeout must be positive seconds, got {self.timeout}")
         self.model_calls = 0
+        self.call_limit: Optional[int] = None  # model_calls value at which the cycle stops calling
 
     def chat(self, system: str, user: str) -> str:
         body = json.dumps({"model": self.model, "stream": False,
@@ -266,6 +275,8 @@ class OllamaExecutor:
                            "messages": [{"role": "system", "content": system},
                                         {"role": "user", "content": user}]}).encode()
         req = urllib.request.Request(f"{self.host}/api/chat", body, {"Content-Type": "application/json"})
+        if self.call_limit is not None and self.model_calls >= self.call_limit:
+            raise CallCapReached(f"model call cap reached at {self.model_calls}")
         self.model_calls += 1  # a call that times out still spends the cycle's call budget
         with urllib.request.urlopen(req, timeout=self.timeout) as r:  # local host only
             return json.loads(r.read())["message"]["content"]
@@ -290,7 +301,8 @@ class Archive:
         if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,119}", skill_id):
             raise ValueError(f"unsafe skill id: {skill_id!r}")
         self.skill_id = skill_id
-        self.root = (root or core.GLOBAL_DIR) / "evolve" / skill_id
+        self.base = Path(root or core.GLOBAL_DIR)
+        self.root = self.base / "evolve" / skill_id
         self.path = self.root / "archive.json"
         self.data: Dict[str, Any] = json.loads(self.path.read_text()) if self.path.exists() else \
             {"skill_id": skill_id, "versions": {}, "champion": None, "history": []}
@@ -326,7 +338,7 @@ class Archive:
         self.data["versions"][h]["status"] = "champion"
         self.data["champion"] = h
         self.data["history"].append({"at": _now(), "champion": h, "previous": prev, "reason": reason})
-        skill_dir = (core.GLOBAL_DIR / "skills").resolve()
+        skill_dir = (self.base / "skills").resolve()
         target = (skill_dir / self.skill_id / "SKILL.md").resolve()
         if skill_dir not in target.parents:
             raise ValueError("skill path escaped skills/")
@@ -453,6 +465,11 @@ class ReflectiveProposer:
 _FENCE = re.compile(r"^```[A-Za-z0-9_-]*\s*\n(.*?)\n```\s*$", re.S)
 
 
+# A markdown fence (or a bare one opening on frontmatter) wrapping the file after a preface line.
+# Greedy, so fences inside the skill stay.
+_OUTER_FENCE = re.compile(r"^```(?:(?:markdown|md)[ \t]*\n|(?:yaml)?[ \t]*\n(?=---\n))(.*)\n```[ \t]*$", re.S | re.M)
+
+
 def parse_skill_reply(reply: str, parent_text: str) -> str:
     """Turn a model's rewrite into a SKILL.md candidate.
 
@@ -461,7 +478,10 @@ def parse_skill_reply(reply: str, parent_text: str) -> str:
     cycle ended ``no_new_candidate`` without a candidate ever reaching the gate.
     """
     text = (reply or "").strip()
-    m = _FENCE.search(text)
+    m = _OUTER_FENCE.search(text)
+    fm_at = text.find("---\n")
+    if m is None or 0 <= fm_at < m.start():  # a fence below the frontmatter is part of the skill
+        m = _FENCE.search(text)
     if m:
         text = m.group(1).strip()
     start = text.find("---\n")
@@ -705,11 +725,25 @@ def _timeouts(detail: Dict[str, Tuple[str, List[str]]]) -> int:
 
 
 def cycle(cfg: EvolveConfig, executor, proposer, bridges: Optional[Bridges] = None,
+          **kw) -> Dict[str, Any]:
+    """One cycle, never making more than ``cfg.max_model_calls`` model calls."""
+    bridges = bridges or Bridges()
+    if hasattr(executor, "call_limit"):
+        executor.call_limit = executor.model_calls + cfg.max_model_calls
+    try:
+        return _cycle(cfg, executor, proposer, bridges, **kw)
+    except CallCapReached:
+        archive = Archive(cfg.skill_id, kw.get("root"))
+        receipt = {"skill_id": cfg.skill_id, "at": _now(), "backend": executor.name,
+                   "outcome": "model_call_cap", "champion": archive.champion}
+        return _write_back(cfg, bridges, receipt, archive, [], {})
+
+
+def _cycle(cfg: EvolveConfig, executor, proposer, bridges: Bridges,
           task_texts: Sequence[Tuple[str, str]] = (), key: Optional[bytes] = None,
           ledger: Optional[EvaluationLedger] = None, root: Optional[Path] = None,
           rng: Optional[random.Random] = None) -> Dict[str, Any]:
     """One full turn of the ouroboros. Returns the receipt (also written as a shard)."""
-    bridges = bridges or Bridges()
     rng = rng or random.Random(cfg.seed)
     archive = Archive(cfg.skill_id, root)
     if not anchored(cfg):
@@ -726,7 +760,7 @@ def cycle(cfg: EvolveConfig, executor, proposer, bridges: Optional[Bridges] = No
 
     if archive.champion is None:
         # A skill already installed under this id is the seed: deploying must never wipe it.
-        existing = core.GLOBAL_DIR / "skills" / cfg.skill_id / "SKILL.md"
+        existing = archive.base / "skills" / cfg.skill_id / "SKILL.md"
         seed_text = existing.read_text(encoding="utf-8") if existing.is_file() else SEED_SKILL
         archive.deploy(archive.add(seed_text, None, "seed"), "seed")
     # Dream invariants for this skill ground the proposer (dream -> evolve).
@@ -833,7 +867,7 @@ def cycle(cfg: EvolveConfig, executor, proposer, bridges: Optional[Bridges] = No
     if g.promote:
         archive.deploy(cand, g.reason)
         receipt["outcome"] = "promoted"
-        _, champ_detail = _eval(executor, cand_text, search, limit)
+        champ_detail = {t.task_id: cand_detail[t.task_id] for t in search}
     else:
         archive.data["versions"][cand]["status"] = "candidate_kept" if any(
             cand_all[t.task_id] > champ_all[t.task_id] + EPS for t in search) else "rejected"

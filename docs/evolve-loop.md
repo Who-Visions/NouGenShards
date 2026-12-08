@@ -39,8 +39,9 @@ so cycle k's output is cycle k+1's input. `--cycles 0` runs forever.
 
 - `--backend rules`: the skill carries a `nougen-rules` program; deterministic, no model, no network.
 - `--backend ollama`: the skill is the system prompt on the local free lane (temperature 0, seed 0);
-  the reflective proposer rewrites the skill from SEARCH failures. `--max-model-calls` is the
-  per-cycle stop rule.
+  the reflective proposer rewrites the skill from SEARCH failures. `--max-model-calls` is a hard
+  per-cycle ceiling: the cycle ends as `model_call_cap`. A full cycle costs about
+  2 x tasks + sealed + 1 calls.
 
 ## Local check
 

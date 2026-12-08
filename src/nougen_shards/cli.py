@@ -2992,7 +2992,12 @@ def get_parser():
                           help="rules = deterministic rule programs; ollama = local free-lane model")
     p_evolve.add_argument("--model", default=None,
                           help="Ollama model for --backend ollama (default: NOUGEN_EVOLVE_MODEL or a served e4b/e2b)")
-    p_evolve.add_argument("--timeout", type=float, default=None,
+    def positive_seconds(value):
+        if not 0 < float(value) < float("inf"):
+            raise argparse.ArgumentTypeError("must be a finite number greater than 0")
+        return float(value)
+
+    p_evolve.add_argument("--timeout", type=positive_seconds, default=None,
                           help="Seconds per model call (default: NOUGEN_EVOLVE_TIMEOUT or 300)")
     p_evolve.add_argument("--seed", type=int, default=0)
     p_evolve.add_argument("--max-model-calls", type=int, default=60, help="Per-cycle model call cap (stop rule)")
