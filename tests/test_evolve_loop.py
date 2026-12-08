@@ -1,9 +1,11 @@
 """The evolve loop: deterministic checks, sealed sign-test gate, contracts, rollback, write-back."""
+import io
 import json
 import random
 
 import pytest
 
+from nougen_shards import cli
 from nougen_shards import evolve_loop as ev
 from nougen_shards.rsi_evaluation_ledger import EvaluationLedger
 
@@ -299,3 +301,57 @@ def test_cached_promotion_does_not_survive_a_broken_contract(home, monkeypatch):
                    bridges=Sinks().bridges(), task_texts=_texts(), key=b"k" * 32,
                    ledger=Cached(home / "l.sqlite"))
     assert rec["outcome"] == "rejected"
+
+
+def test_model_call_cap_is_a_hard_ceiling(home, monkeypatch):
+    class Reply(io.BytesIO):
+        pass
+
+    monkeypatch.setattr(ev.urllib.request, "urlopen",
+                        lambda req, timeout: Reply(json.dumps({"message": {"content": "x"}}).encode()))
+    ex = ev.OllamaExecutor(model="m", host="http://127.0.0.1:9")
+    sinks = Sinks()
+    rec = ev.cycle(ev.EvolveConfig(max_model_calls=5), ex, ev.ReflectiveProposer(ex),
+                   bridges=sinks.bridges(), task_texts=_texts(), key=b"k" * 32,
+                   ledger=EvaluationLedger(home / "l.sqlite"))
+    assert rec["outcome"] == "model_call_cap" and ex.model_calls == 5
+    assert sinks.destiny[-1][0] == "model_call_cap" and not sinks.loss_inputs
+
+
+def test_isolated_root_never_touches_the_global_skills(home, tmp_path_factory):
+    root = tmp_path_factory.mktemp("isolated")
+    ev.cycle(ev.EvolveConfig(), ev.RuleExecutor(), ev.RuleProposer(random.Random(0)),
+             bridges=Sinks().bridges(), task_texts=_texts(), key=b"k" * 32,
+             ledger=EvaluationLedger(root / "l.sqlite"), root=root)
+    assert (root / "skills" / "fleet-message" / "SKILL.md").is_file()
+    assert not (home / "skills").exists()
+
+
+@pytest.mark.parametrize("lang", ["markdown", "md", ""])
+def test_preface_before_a_fenced_reply_leaves_no_stray_fence(lang):
+    body = "---\nname: s\n---\nDo it.\n\n```nougen-rules\ndashes_to_commas\n```"
+    got = ev.parse_skill_reply(f"Here is the skill:\n\n```{lang}\n{body}\n```\nHope it helps.", "p")
+    assert got == body + "\n"
+
+
+def test_fenced_example_inside_a_skill_is_not_mistaken_for_the_skill():
+    body = "---\nname: s\n---\nExample:\n\n```markdown\nhello\n```\nDone."
+    assert ev.parse_skill_reply("Sure:\n" + body, "p") == body + "\n"
+
+
+@pytest.mark.parametrize("bad", ["0", "-1", "inf", "nan"])
+def test_non_positive_timeout_is_rejected(bad):
+    with pytest.raises(ValueError):
+        ev.OllamaExecutor(model="m", host="http://127.0.0.1:9", timeout=float(bad))
+    with pytest.raises(SystemExit):
+        cli.get_parser().parse_args(["evolve", "loop", "--timeout", bad])
+
+
+@pytest.mark.parametrize("extra, gated", [([], "drafted-skill"), (["--skill", "mine"], "mine")])
+def test_evolve_run_gates_the_drafted_skill_unless_told_otherwise(home, monkeypatch, extra, gated):
+    seen = []
+    monkeypatch.setattr(cli.evolution, "run_autonomous_evolution",
+                        lambda text, verbose: {"skill_id": "drafted-skill"})
+    monkeypatch.setattr(ev, "loop", lambda cfg, *a, **kw: seen.append(cfg.skill_id) or [])
+    cli.cmd_evolve(cli.get_parser().parse_args(["evolve", "run", "write a thing", "--json", *extra]))
+    assert seen == [gated]

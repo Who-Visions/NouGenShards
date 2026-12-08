@@ -23,5 +23,5 @@ NOUGEN_VAULT_DIR="$WORK/vault" NOUGEN_HOME="$WORK/vault" \
   python -m nougen_shards.cli evolve loop --skill fleet-message --tasks "$WORK/tasks.jsonl" --cycles 15
 # Real vault, local free lane, capped: the ouroboros reading and writing Shards, Dream, Destiny.
 python -m nougen_shards.cli evolve loop --skill fleet-message --tasks "$WORK/tasks.jsonl" \
-  --backend ollama --cycles 2 --max-model-calls 700   # NOUGEN_EVOLVE_MODEL / NOUGEN_EVOLVE_TIMEOUT override
+  --backend ollama --cycles 2 --max-model-calls 1000   # NOUGEN_EVOLVE_MODEL / NOUGEN_EVOLVE_TIMEOUT override
 python -m nougen_shards.cli evolve status --skill fleet-message --json
