@@ -2355,7 +2355,7 @@ def cmd_evolve(args):
         if not is_json:
             print(f"[*] Seed skill grounded from shards: {seed.get('skill_id') or seed.get('error')}")
     if getattr(args, "backend", "rules") == "ollama":
-        executor = evolve_loop.OllamaExecutor(model=args.model)
+        executor = evolve_loop.OllamaExecutor(model=args.model, timeout=getattr(args, "timeout", None))
         proposer = evolve_loop.ReflectiveProposer(executor)
     else:
         executor = evolve_loop.RuleExecutor()
@@ -2988,7 +2988,10 @@ def get_parser():
     p_evolve.add_argument("--sleep", type=float, default=0.0, help="loop: seconds between cycles")
     p_evolve.add_argument("--backend", choices=["rules", "ollama"], default="rules",
                           help="rules = deterministic rule programs; ollama = local free-lane model")
-    p_evolve.add_argument("--model", default="gemma4:e4b", help="Ollama model for --backend ollama")
+    p_evolve.add_argument("--model", default=None,
+                          help="Ollama model for --backend ollama (default: NOUGEN_EVOLVE_MODEL or a served e4b/e2b)")
+    p_evolve.add_argument("--timeout", type=float, default=None,
+                          help="Seconds per model call (default: NOUGEN_EVOLVE_TIMEOUT or 300)")
     p_evolve.add_argument("--seed", type=int, default=0)
     p_evolve.add_argument("--max-model-calls", type=int, default=60, help="Per-cycle model call cap (stop rule)")
     p_evolve.add_argument("--json", action="store_true", help="Machine-readable output")

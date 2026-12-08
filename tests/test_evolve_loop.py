@@ -170,3 +170,42 @@ def test_unanchored_verifier_refuses_to_gate(home):
                  bridges=Sinks().bridges(), task_texts=_texts(), key=b"a" * 32,
                  ledger=EvaluationLedger(home / "l.sqlite"))
     assert r["outcome"] == "verifier_unanchored"
+
+
+class SlowExecutor(ev.RuleExecutor):
+    def __init__(self, slow):
+        self.slow, self.calls = slow, 0
+
+    def __call__(self, skill_text, task):
+        self.calls += 1
+        if self.slow(self.calls):
+            raise TimeoutError("timed out")
+        return super().__call__(skill_text, task)
+
+
+def test_champion_timeout_ends_the_cycle_without_promoting(tmp_path):
+    sinks = Sinks()
+    executor = SlowExecutor(lambda n: n == 2)
+    receipt = ev.cycle(ev.EvolveConfig(), executor, ev.RuleProposer(random.Random(0)),
+                       bridges=sinks.bridges(), task_texts=_texts(12), key=b"k", root=tmp_path / "a",
+                       ledger=EvaluationLedger(tmp_path / "l.sqlite"))
+    assert receipt["outcome"] == "model_timeouts"
+    assert receipt["timed_out"] == 1
+    assert "sealed_queries_spent" not in receipt
+
+
+def test_a_dead_slow_model_is_not_called_for_every_task():
+    tasks = [ev.Task.make(text, [], src) for text, src in _texts(12)]
+    executor = SlowExecutor(lambda n: True)
+    scores, detail = ev._eval(executor, ev.SEED_SKILL, tasks, 3)
+    assert executor.calls == 3
+    assert set(scores.values()) == {0.0}
+    assert all(failed == [ev.TIMED_OUT] for _, failed in detail.values())
+
+
+def test_pick_model_prefers_a_served_custom_e4b(monkeypatch):
+    import io
+    tags = {"models": [{"name": n} for n in ("gemma4:e4b-it-qat", "dav1d:e2b", "sol-ai:e4b", "gpt-oss:120b-cloud")]}
+    monkeypatch.delenv("NOUGEN_EVOLVE_MODEL", raising=False)
+    monkeypatch.setattr(ev.urllib.request, "urlopen", lambda *a, **k: io.BytesIO(json.dumps(tags).encode()))
+    assert ev.pick_model("http://x") == "sol-ai:e4b"

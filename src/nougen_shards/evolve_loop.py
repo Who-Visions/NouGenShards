@@ -33,9 +33,11 @@ import hashlib
 import hmac
 import json
 import logging
+import os
 import random
 import re
 import time
+import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -46,6 +48,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 from . import core
 from .evidence_label import LABEL, has_claim, has_evidence
 from .fitness_gate import dataset_hash, sign_test_p
+from .ollama_host import resolve_ollama_url
 from .rsi_evaluation_ledger import BudgetExhausted, EvaluationContext, EvaluationLedger
 
 log = logging.getLogger(__name__)
@@ -225,12 +228,36 @@ class RuleExecutor:
         return out
 
 
+DEFAULT_MODEL_TIMEOUT = 300.0  # fallback when neither --timeout nor NOUGEN_EVOLVE_TIMEOUT is set
+TIMED_OUT = "model call timed out"
+
+
+def is_timeout(exc: BaseException) -> bool:
+    """urllib raises TimeoutError on a slow read and URLError(reason=TimeoutError) on connect."""
+    return isinstance(exc, TimeoutError) or isinstance(getattr(exc, "reason", None), TimeoutError)
+
+
+def pick_model(host: str) -> str:
+    """NOUGEN_EVOLVE_MODEL, else a served e4b/e2b tag: custom fleet models before stock gemma."""
+    env = os.environ.get("NOUGEN_EVOLVE_MODEL")
+    if env:
+        return env
+    with urllib.request.urlopen(f"{host}/api/tags", timeout=10) as r:  # local host only
+        names = [m["name"] for m in json.loads(r.read())["models"]]
+    small = [n for n in names if re.search(r"[:-]e[24]b", n) and "cloud" not in n]
+    if not small:
+        raise ValueError(f"no local e2b/e4b model served at {host}; pass --model")
+    return min(small, key=lambda n: ("gemma" in n, "e4b" not in n, "/" in n, n))
+
+
 class OllamaExecutor:
     """Local free-lane backend: the skill is the system prompt; temperature 0, fixed seed."""
     name = "ollama"
 
-    def __init__(self, model: str = "gemma4:e4b", host: str = "http://127.0.0.1:11434", timeout: float = 120):
-        self.model, self.host, self.timeout = model, host.rstrip("/"), timeout
+    def __init__(self, model: Optional[str] = None, host: Optional[str] = None, timeout: Optional[float] = None):
+        self.host = (host or resolve_ollama_url()).rstrip("/")
+        self.model = model or pick_model(self.host)
+        self.timeout = float(timeout or os.environ.get("NOUGEN_EVOLVE_TIMEOUT") or DEFAULT_MODEL_TIMEOUT)
         self.model_calls = 0
 
     def chat(self, system: str, user: str) -> str:
@@ -239,8 +266,8 @@ class OllamaExecutor:
                            "messages": [{"role": "system", "content": system},
                                         {"role": "user", "content": user}]}).encode()
         req = urllib.request.Request(f"{self.host}/api/chat", body, {"Content-Type": "application/json"})
+        self.model_calls += 1  # a call that times out still spends the cycle's call budget
         with urllib.request.urlopen(req, timeout=self.timeout) as r:  # local host only
-            self.model_calls += 1
             return json.loads(r.read())["message"]["content"]
 
     def __call__(self, skill_text: str, task: Task) -> str:
@@ -582,6 +609,7 @@ class EvolveConfig:
     harvest_limit: int = 200
     seed: int = 0
     max_model_calls: int = 60   # per cycle; the stop rule for any model backend
+    max_consecutive_timeouts: int = 3   # then the rest of that evaluation is not attempted
     anchors: List[Tuple[str, str, bool]] = field(default_factory=lambda: list(FLEET_MESSAGE_ANCHORS))
 
 
@@ -620,13 +648,28 @@ def harvest(cfg: EvolveConfig, bridges: Bridges, task_texts: Sequence[Tuple[str,
                    "destiny_checks": len(extra), "dream_rules": len(bridges.dream_rules(cfg.skill_id))}
 
 
-def _eval(executor, text: str, tasks: Sequence[Task]) -> Tuple[Dict[str, float], Dict[str, Tuple[str, List[str]]]]:
-    scores, detail = {}, {}
+def _eval(executor, text: str, tasks: Sequence[Task],
+          max_consecutive_timeouts: int = 3) -> Tuple[Dict[str, float], Dict[str, Tuple[str, List[str]]]]:
+    """A call that times out is a failed sample (score 0), never a crash. Other errors still raise."""
+    scores, detail, streak = {}, {}, 0
     for t in tasks:
-        out = executor(text, t)
-        s, failed = score(out, t)
-        scores[t.task_id], detail[t.task_id] = s, (out, failed)
+        out = None
+        if streak < max_consecutive_timeouts:
+            try:
+                out = executor(text, t)
+                streak = 0
+            except (TimeoutError, urllib.error.URLError) as exc:
+                if not is_timeout(exc):
+                    raise
+                streak += 1
+                log.warning("evolve: model call timed out on task %s", t.task_id)
+        s, failed = (0.0, [TIMED_OUT]) if out is None else score(out, t)
+        scores[t.task_id], detail[t.task_id] = s, (out or "", failed)
     return scores, detail
+
+
+def _timeouts(detail: Dict[str, Tuple[str, List[str]]]) -> int:
+    return sum(1 for _, failed in detail.values() if failed == [TIMED_OUT])
 
 
 def cycle(cfg: EvolveConfig, executor, proposer, bridges: Optional[Bridges] = None,
@@ -658,7 +701,16 @@ def cycle(cfg: EvolveConfig, executor, proposer, bridges: Optional[Bridges] = No
 
     champ = archive.champion
     champ_text = archive.text(champ)
-    champ_all, champ_detail = _eval(executor, champ_text, tasks)
+    limit = cfg.max_consecutive_timeouts
+    champ_all, champ_detail = _eval(executor, champ_text, tasks, limit)
+    if _timeouts(champ_detail):
+        # A champion sample that never ran would hand the candidate a free win, or roll the champion
+        # back for being slow. No canary, no proposal, no sealed query: report and stop this cycle.
+        archive.save()
+        return _write_back(cfg, bridges, {"skill_id": cfg.skill_id, "at": _now(), "backend": executor.name,
+                                          "outcome": "model_timeouts", "champion": champ,
+                                          "tasks": len(tasks), "timed_out": _timeouts(champ_detail)},
+                           archive, search, champ_detail)
     archive.data["versions"][champ]["search"] = {t.task_id: champ_all[t.task_id] for t in search}
 
     ds_hash = dataset_hash(sealed_ids) if sealed_ids else "empty"
@@ -672,7 +724,7 @@ def cycle(cfg: EvolveConfig, executor, proposer, bridges: Optional[Bridges] = No
     # Canary: does the champion still beat its parent on today's sealed set?
     parent = archive.data["versions"][champ]["parent"]
     if parent and sealed_ids:
-        par_all, _ = _eval(executor, archive.text(parent), sealed)
+        par_all, _ = _eval(executor, archive.text(parent), sealed, limit)
         canary = gate(par_all, champ_all, sealed_ids, [], par_all, cfg.alpha, 1, 0.0)
         receipt["canary"] = {"parent": parent, "parent_wins": canary.wins, "champion_wins": canary.losses,
                              "p": canary.p_value}
@@ -687,9 +739,17 @@ def cycle(cfg: EvolveConfig, executor, proposer, bridges: Optional[Bridges] = No
     if parent_h == champ:
         failures = [(t, *champ_detail[t.task_id]) for t in search if champ_detail[t.task_id][1]]
     else:
-        _, pdetail = _eval(executor, archive.text(parent_h), search)
-        failures = [(t, *pdetail[t.task_id]) for t in search if pdetail[t.task_id][1]]
-    cand_text = proposer(archive.text(parent_h), failures)
+        _, pdetail = _eval(executor, archive.text(parent_h), search, limit)
+        failures = [(t, *pdetail[t.task_id]) for t in search
+                    if pdetail[t.task_id][1] not in ([], [TIMED_OUT])]
+    try:
+        cand_text = proposer(archive.text(parent_h), failures)
+    except (TimeoutError, urllib.error.URLError) as exc:
+        if not is_timeout(exc):
+            raise
+        receipt.update({"outcome": "model_timeouts", "champion": champ, "timed_out": 1})
+        archive.save()
+        return _write_back(cfg, bridges, receipt, archive, search, champ_detail)
     cand = archive.add(cand_text, parent_h, getattr(proposer, "__class__").__name__)
     receipt.update({"parent": parent_h, "candidate": cand, "champion_before": champ,
                     "dream_rules_seen": len(dream_rules)})
@@ -711,7 +771,9 @@ def cycle(cfg: EvolveConfig, executor, proposer, bridges: Optional[Bridges] = No
             receipt["champion"] = archive.champion
             archive.save()
             return _write_back(cfg, bridges, receipt, archive, search, champ_detail)
-    cand_all, _ = _eval(executor, cand_text, tasks)
+    cand_all, cand_detail = _eval(executor, cand_text, tasks, limit)
+    if _timeouts(cand_detail):
+        receipt["timed_out"] = _timeouts(cand_detail)  # counted against the candidate
     archive.data["versions"][cand]["search"] = {t.task_id: cand_all[t.task_id] for t in search}
     contracts = [t.task_id for t in tasks if champ_all[t.task_id] >= 1.0 - EPS]
     g = gate(cand_all, champ_all, sealed_ids, contracts, cand_all, cfg.alpha, cfg.budget, cfg.min_delta)
@@ -724,7 +786,7 @@ def cycle(cfg: EvolveConfig, executor, proposer, bridges: Optional[Bridges] = No
     if g.promote:
         archive.deploy(cand, g.reason)
         receipt["outcome"] = "promoted"
-        _, champ_detail = _eval(executor, cand_text, search)
+        _, champ_detail = _eval(executor, cand_text, search, limit)
     else:
         archive.data["versions"][cand]["status"] = "candidate_kept" if any(
             cand_all[t.task_id] > champ_all[t.task_id] + EPS for t in search) else "rejected"
@@ -745,7 +807,7 @@ def _write_back(cfg: EvolveConfig, bridges: Bridges, receipt: Dict[str, Any], ar
     losses = []
     for t in search:  # SEARCH only: sealed contents never leave the evaluator
         out, failed = champ_detail.get(t.task_id, ("", []))
-        if failed:
+        if failed and failed != [TIMED_OUT]:  # a slow model is not a skill loss to learn from
             losses.append(bridges.capture("EVOLVE_LOSS", f"evolve {cfg.skill_id} loss {t.task_id}",
                                           json.dumps({"skill_id": cfg.skill_id, "task_id": t.task_id,
                                                       "input": t.input, "failed": failed}),
