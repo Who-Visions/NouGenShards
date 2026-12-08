@@ -2352,6 +2352,8 @@ def cmd_evolve(args):
                                    max_model_calls=getattr(args, "max_model_calls", 60))
     if args.action == "run" and args.instruction:
         seed = evolution.run_autonomous_evolution(args.instruction, verbose=not is_json)
+        if seed.get("skill_id") and not getattr(args, "skill", None):
+            cfg.skill_id = seed["skill_id"]  # gate the skill just drafted, not the default one
         if not is_json:
             print(f"[*] Seed skill grounded from shards: {seed.get('skill_id') or seed.get('error')}")
     if getattr(args, "backend", "rules") == "ollama":
@@ -2982,7 +2984,7 @@ def get_parser():
     p_evolve.add_argument("action", choices=["run", "loop", "status", "rollback"])
     p_evolve.add_argument("instruction", nargs="?", default=None,
                           help="run: optional instruction to seed a new skill before the gated cycle")
-    p_evolve.add_argument("--skill", default="fleet-message", help="Skill id to evolve (default fleet-message)")
+    p_evolve.add_argument("--skill", default=None, help="Skill id to evolve (default fleet-message)")
     p_evolve.add_argument("--tasks", default=None, help="JSONL task file ({input, source} per line), added to the shard harvest")
     p_evolve.add_argument("--cycles", type=int, default=1, help="loop: cycles to run, 0 = forever (the ouroboros)")
     p_evolve.add_argument("--sleep", type=float, default=0.0, help="loop: seconds between cycles")

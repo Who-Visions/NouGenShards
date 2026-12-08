@@ -335,17 +335,24 @@ class Archive:
         self.save()
         return target
 
+    def previous(self) -> Optional[str]:
+        """The deployment a rollback restores: the champion's predecessor that was not itself rolled back."""
+        for e in reversed(self.data["history"]):
+            prev = e.get("previous")
+            if e["champion"] == self.champion and prev and self.data["versions"][prev]["status"] != "rolled_back":
+                return prev
+        return None
+
     def rollback(self, reason: str = "manual rollback") -> Optional[str]:
         """Restore the previous champion. Returns its hash, or None when there is none."""
-        prior = [e["previous"] for e in reversed(self.data["history"])
-                 if e["champion"] == self.champion and e.get("previous")]
+        prior = self.previous()
         if not prior:
             return None
         bad = self.champion
-        self.deploy(prior[0], reason)
+        self.deploy(prior, reason)
         self.data["versions"][bad]["status"] = "rolled_back"
         self.save()
-        return prior[0]
+        return prior
 
 
 def _now() -> str:
@@ -727,6 +734,7 @@ def cycle(cfg: EvolveConfig, executor, proposer, bridges: Optional[Bridges] = No
     if hasattr(proposer, "grounding"):
         proposer.grounding = dream_rules
 
+    calls_before = getattr(executor, "model_calls", 0)  # the counter is lifetime; the cap is per cycle
     champ = archive.champion
     champ_text = archive.text(champ)
     limit = cfg.max_consecutive_timeouts
@@ -750,7 +758,7 @@ def cycle(cfg: EvolveConfig, executor, proposer, bridges: Optional[Bridges] = No
                                "harvest": harvest_info, "epoch": epoch}
 
     # Canary: does the champion still beat its parent on today's sealed set?
-    parent = archive.data["versions"][champ]["parent"]
+    parent = archive.previous()
     if parent and sealed_ids:
         par_all, _ = _eval(executor, archive.text(parent), sealed, limit)
         canary = gate(par_all, champ_all, sealed_ids, [], par_all, cfg.alpha, 1, 0.0)
@@ -781,7 +789,9 @@ def cycle(cfg: EvolveConfig, executor, proposer, bridges: Optional[Bridges] = No
     cand = archive.add(cand_text, parent_h, getattr(proposer, "__class__").__name__)
     receipt.update({"parent": parent_h, "candidate": cand, "champion_before": champ,
                     "dream_rules_seen": len(dream_rules)})
-    if cand == champ or getattr(executor, "model_calls", 0) > cfg.max_model_calls:
+    used = getattr(executor, "model_calls", 0) - calls_before
+    over_cap = used > 0 and used + len(tasks) > cfg.max_model_calls  # no room to score the candidate
+    if cand == champ or over_cap:
         receipt["outcome"] = "no_new_candidate" if cand == champ else "model_call_cap"
         archive.save()
         return _write_back(cfg, bridges, receipt, archive, search, champ_detail)
@@ -812,7 +822,10 @@ def cycle(cfg: EvolveConfig, executor, proposer, bridges: Optional[Bridges] = No
     contracts = [t.task_id for t in tasks if champ_all[t.task_id] >= 1.0 - EPS]
     g = gate(cand_all, champ_all, sealed_ids, contracts, cand_all, cfg.alpha, cfg.budget, cfg.min_delta)
     if reservation is not None:
-        g.promote = bool(reservation.decision) if reservation.cached else ledger.finish(reservation, g.promote)
+        if reservation.cached:  # a cached promotion never overrides what today's contracts say
+            g.promote = g.promote and bool(reservation.decision)
+        else:
+            g.promote = ledger.finish(reservation, g.promote)
         receipt["sealed_queries_spent"] = ledger.spent(epoch)
     else:
         g.promote, g.reason = False, "no sealed tasks"

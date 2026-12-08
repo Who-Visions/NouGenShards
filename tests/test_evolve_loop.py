@@ -249,3 +249,53 @@ def test_changed_budget_on_the_same_sealed_set_is_reported_not_a_crash(home):
     # a fresh sinks object keeps the harvested task set identical for the second cycle
     kw["bridges"] = Sinks().bridges()
     assert run(9)["outcome"] == "epoch_conflict"
+
+
+def test_canary_and_rollback_name_the_same_version_even_when_it_is_not_the_mutation_parent(home):
+    a = ev.Archive("fleet-message")
+    seed = a.add("seed", None, "t")
+    a.deploy(seed, "seed")
+    first = a.add("first", seed, "t")
+    a.deploy(first, "win")
+    second = a.add("second", seed, "t")  # mutated from the seed, deployed over `first`
+    a.deploy(second, "win")
+    assert a.previous() == first
+    assert a.rollback() == first
+    assert a.previous() == seed  # never back to the version that was just rolled back
+
+
+class _CountingRules(ev.RuleExecutor):
+    def __init__(self):
+        self.model_calls = 1000  # a long-running loop: earlier cycles already spent plenty
+
+    def __call__(self, text, task):
+        self.model_calls += 1
+        return super().__call__(text, task)
+
+
+@pytest.mark.parametrize("cap, capped", [(60, True), (500, False)])
+def test_model_call_cap_is_per_cycle_and_leaves_room_for_the_candidate(home, cap, capped):
+    rec = ev.cycle(ev.EvolveConfig(max_model_calls=cap), _CountingRules(), ev.RuleProposer(random.Random(0)),
+                   bridges=Sinks().bridges(), task_texts=_texts(), key=b"k" * 32,
+                   ledger=EvaluationLedger(home / "l.sqlite"))
+    assert (rec["outcome"] == "model_call_cap") is capped
+
+
+def test_cached_promotion_does_not_survive_a_broken_contract(home, monkeypatch):
+    real = ev.gate
+
+    def broken(*a, **kw):
+        g = real(*a, **kw)
+        g.promote = False
+        return g
+
+    class Cached(EvaluationLedger):
+        def reserve(self, *a, **kw):
+            r = super().reserve(*a, **kw)
+            return type("R", (), {"cached": True, "decision": True})() if r else r
+
+    monkeypatch.setattr(ev, "gate", broken)
+    rec = ev.cycle(ev.EvolveConfig(), ev.RuleExecutor(), ev.RuleProposer(random.Random(0)),
+                   bridges=Sinks().bridges(), task_texts=_texts(), key=b"k" * 32,
+                   ledger=Cached(home / "l.sqlite"))
+    assert rec["outcome"] == "rejected"
