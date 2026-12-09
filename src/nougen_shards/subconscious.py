@@ -128,11 +128,16 @@ def write_insight(source: str, writer: str, title: str, content: str, falsifier:
     due = created + FALSIFIER_TTL
     body = f"{content.rstrip()}\n\n{falsifier_line(falsifier, due)}"
     all_tags = sorted({*(tags or ()), INSIGHT_TAG, f"subconscious:{source}"})
-    ok = core.capture(event_type="KNOWLEDGE", title=title, content=body, tags=all_tags, utility=utility)
-    if not ok:
-        raise RuntimeError("shard capture failed; insight not recorded")
-    from .evolve_loop import text_hash
-    shard_ref = f"local:{text_hash(title + body)}"
+    res = core.capture(event_type="KNOWLEDGE", title=title, content=body, tags=all_tags, utility=utility)
+    reason = res.get("reason") if isinstance(res, dict) else None
+    if not res and reason != "duplicate":
+        raise RuntimeError(f"shard capture failed ({reason or 'no reason'}); insight not recorded")
+    # The ref is the row capture wrote (or already had), in destiny.link's "db:id" form,
+    # so a linked destiny resolves to a real shard (review on #1288).
+    if isinstance(res, dict) and res.get("shard_id") is not None and res.get("db_index") is not None:
+        shard_ref = f"{res['db_index']}:{res['shard_id']}"
+    else:
+        shard_ref = None
     with _connect() as conn:
         cur = conn.execute(
             "INSERT INTO insights (source, writer, title, falsifier, created_at, due_at, shard_ref, destiny_id)"
@@ -140,6 +145,8 @@ def write_insight(source: str, writer: str, title: str, content: str, falsifier:
             (source, writer, title, falsifier.strip(), _iso(created), _iso(due), shard_ref, destiny_id))
         insight_id = cur.lastrowid
     if destiny_id is not None:
+        if shard_ref is None:
+            raise RuntimeError(f"insight {insight_id} written but capture named no row to link")
         from . import destiny
         linked = destiny.link(destiny_id, "shard", shard_ref, role="evidence", note=f"subconscious insight {insight_id}")
         if "error" in linked:

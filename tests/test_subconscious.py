@@ -12,7 +12,10 @@ def ledger(tmp_path, monkeypatch):
     monkeypatch.setenv("NOUGEN_SUBCONSCIOUS_DB", str(tmp_path / "sub.db"))
     monkeypatch.setenv("NOUGEN_DESTINY_DB", str(tmp_path / "dest.db"))
     captured = []
-    monkeypatch.setattr(core, "capture", lambda **kw: captured.append(kw) or True)
+    def fake_capture(**kw):
+        captured.append(kw)
+        return core.CaptureResult(captured=True, reason="written", shard_id=100 + len(captured), db_index=6)
+    monkeypatch.setattr(core, "capture", fake_capture)
     return captured
 
 
@@ -79,7 +82,21 @@ def test_destiny_gets_the_insight_linked(ledger):
     d = destiny.create_destiny("goal", "reach the goal")
     out = sc.write_insight("destiny", "w", "t", "c", "f", destiny_id=d["id"], now=T0)
     links = destiny.get_destiny(d["id"])["links"]
-    assert any(lnk["ref"] == out["shard_ref"] for lnk in links)
+    assert out["shard_ref"] == "6:101"
+    assert any(lnk["ref"] == "6:101" for lnk in links)
+
+
+def test_duplicate_capture_still_records_the_insight(ledger, monkeypatch):
+    monkeypatch.setattr(core, "capture", lambda **kw: core.CaptureResult(
+        captured=False, reason="duplicate", shard_id=7, db_index=2))
+    assert sc.write_insight("dream", "w", "t", "c", "f", now=T0)["shard_ref"] == "2:7"
+
+
+def test_failed_capture_writes_no_ledger_row(ledger, monkeypatch):
+    monkeypatch.setattr(core, "capture", lambda **kw: core.CaptureResult(captured=False, reason="error"))
+    with pytest.raises(RuntimeError):
+        sc.write_insight("dream", "w", "t", "c", "f", now=T0)
+    assert sc.due_unchecked("w", now=T0 + timedelta(days=2)) == []
 
 
 def test_core_recall_prior_down_ranks_own_insights(monkeypatch):
