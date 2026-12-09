@@ -20,9 +20,9 @@ ICM reports 2–8K tokens per stage, against 30–50K for a single prompt that c
 
 ## Why it fits the GM's hard requirements
 
-1. **Cache-stable ordering.** ICM's layer order already runs from most stable to most changing (L0 to L4), so the compiler can emit layers in that order. Two rules keep the prefix cacheable: (a) never interpolate a timestamp, a nonce or a per-run id into L0–L3; (b) sort the L3 shard list by a stable key (shard id), not by recall score. Score order changes between runs and breaks the cache. Score is used only to decide which shards are included.
+1. **Cache-stable ordering.** ICM's layer order already runs from most stable to most changing (L0 to L4), so the compiler can emit layers in that order. Two rules keep the prefix cacheable: (a) never interpolate a timestamp, a nonce or a per-run id into L0–L3; (b) sort the L3 shard list by a stable, database-qualified key (`id@db`, since bare ids repeat across vault databases; see `core.CanonicalShardRef`), not by recall score. Score order changes between runs and breaks the cache. Score is used only to decide which shards are included.
 2. **24-hour falsifier.** Run every L3 or L4 shard set through `nougen_shards.subconscious.rerank()` (origin/main, line 232; `is_falsified` at line 219) before assembly. ICM has nothing equivalent; this is our addition.
-3. **Recall deadline fallback.** Make the L3 block content-addressed by the hash of the sorted shard ids. If recall misses its deadline, reuse the last good L3 block for that stage contract version. L0–L2 never depend on recall.
+3. **Recall deadline fallback.** Make the L3 block content-addressed by a hash of its **rendered bytes** (or of the sorted `id@db` refs plus each shard's content hash). Bare ids are not enough: they repeat across databases, and a shard's content can change under the same id. If recall misses its deadline, reuse the last good L3 block for that stage contract version. L0–L2 never depend on recall.
 
 ## Pieces of ICM to take
 
