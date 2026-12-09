@@ -90,7 +90,8 @@ def run(prompts: List[str], count: Callable[[str], int], call=None, compile_fn=N
 
 
 def summarize(rows: List[dict], counter: str) -> dict:
-    tot = lambda k: sum(r[k] for r in rows)
+    def tot(k):
+        return sum(r[k] for r in rows)
     lt, nt = tot("legacy_tokens"), tot("ngcc_tokens")
     return {
         "pairs": len(rows), "counter": counter, "provider_measured": False,
@@ -109,7 +110,7 @@ def main(argv: Optional[list] = None) -> int:
     ap.add_argument("--out", type=Path, help="write rows + summary JSON here")
     ap.add_argument("--session", default="", help="run every prompt in one conversation (delta delivery)")
     a = ap.parse_args(argv)
-    prompts = [l.strip() for l in a.prompts.read_text(encoding="utf-8").splitlines() if l.strip()] if a.prompts else DEFAULT_PROMPTS
+    prompts = [ln.strip() for ln in a.prompts.read_text(encoding="utf-8").splitlines() if ln.strip()] if a.prompts else DEFAULT_PROMPTS
     count, counter = _counter(a.tokenizer)
     rows = run(prompts, count, session=a.session)
     summary = summarize(rows, counter)
