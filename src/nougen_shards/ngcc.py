@@ -212,7 +212,7 @@ def _shard_id(s: Dict[str, Any]) -> str:
 
 
 def _shard_text(s: Dict[str, Any]) -> str:
-    return f"[{_shard_id(s)}] {s.get('title', '')}\n{s.get('content', s.get('text', ''))}"
+    return f"[{_shard_id(s)}] {s.get('title', '')}\n{s.get('content') or s.get('text') or s.get('snippet') or ''}"
 
 
 def _recall(contract: StageContract, recall: RecallFn, per_input: int):

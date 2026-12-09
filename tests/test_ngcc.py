@@ -126,3 +126,9 @@ def test_receipt_is_complete(tmp_path, monkeypatch):
                       cache_dir=tmp_path).receipt()
     assert set(r) >= {"contract", "shared_prefix_sha", "stage_prefix_sha", "shard_refs",
                       "layer_tokens", "over_budget", "l3_source", "lint", "prior_hashes"}
+
+
+def test_live_recall_snippet_is_the_shard_body():
+    from nougen_shards import ngcc
+    s = {"ref": "1@db2", "id": "1", "db": "2", "title": "t", "snippet": "the body"}
+    assert ngcc._shard_text(s).endswith("the body")
