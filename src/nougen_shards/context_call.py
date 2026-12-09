@@ -315,14 +315,75 @@ def _node_url() -> str:
     return os.environ.get("NOUGEN_NODE_URL", recall_hook.DEFAULT_NODE_URL).rstrip("/")
 
 
+#: SIO_TCP_INITIAL_RTO with TCP_INITIAL_RTO_NO_SYN_RETRANSMISSIONS (Rtt=default, MaxSyn=0xFE).
+_SIO_TCP_INITIAL_RTO = 0x98000011
+_NO_SYN_RETRANSMISSIONS = bytes((0, 0, 0xFE, 0))
+
+
+def _is_loopback(host: str) -> bool:
+    if host.lower() == "localhost":
+        return True
+    try:
+        import ipaddress  # pylint: disable=import-outside-toplevel
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def _no_syn_retries(sock: socket.socket) -> None:
+    """Windows retries the SYN after an RST for ~2 s, so a refused loopback
+    connect outlasts a sub-second probe and reads as CONNECT_TIMEOUT. Turn the
+    retries off for this socket (what libuv, curl and Chromium do on loopback).
+    ``socket.ioctl`` does not take this control code, so call WSAIoctl directly.
+    Best effort: older Windows or any ctypes failure keeps the default."""
+    if os.name != "nt":
+        return
+    try:
+        import ctypes  # pylint: disable=import-outside-toplevel
+        from ctypes import wintypes  # pylint: disable=import-outside-toplevel
+        ws2 = ctypes.WinDLL("ws2_32")
+        fn = ws2.WSAIoctl
+        fn.argtypes = [ctypes.c_size_t, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD,
+                       ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(wintypes.DWORD),
+                       ctypes.c_void_p, ctypes.c_void_p]
+        fn.restype = ctypes.c_int
+        buf = ctypes.create_string_buffer(_NO_SYN_RETRANSMISSIONS, len(_NO_SYN_RETRANSMISSIONS))
+        out = wintypes.DWORD(0)
+        fn(sock.fileno(), _SIO_TCP_INITIAL_RTO, buf, len(_NO_SYN_RETRANSMISSIONS),
+           None, 0, ctypes.byref(out), None, None)
+    except Exception:  # pylint: disable=broad-except
+        pass
+
+
+def _connect_loopback(host: str, port: int, timeout_s: float) -> None:
+    last: Optional[OSError] = None
+    for family, kind, proto, _canon, addr in socket.getaddrinfo(host, port, type=socket.SOCK_STREAM):
+        sock = socket.socket(family, kind, proto)
+        try:
+            _no_syn_retries(sock)
+            sock.settimeout(timeout_s)
+            sock.connect(addr)
+            return
+        except OSError as exc:
+            last = exc
+        finally:
+            sock.close()
+    raise last or OSError("no address for " + host)
+
+
 def probe_tcp(url: str, timeout_s: float) -> str:
     """``UP`` or the node_state failure class for one bounded connect."""
     p = urllib.parse.urlsplit(url)
     host = p.hostname or "127.0.0.1"
     port = p.port or (443 if p.scheme == "https" else 80)
+    timeout_s = max(0.05, timeout_s)
     try:
-        with socket.create_connection((host, port), timeout=max(0.05, timeout_s)):
-            return "UP"
+        if _is_loopback(host):
+            _connect_loopback(host, port, timeout_s)
+        else:
+            with socket.create_connection((host, port), timeout=timeout_s):
+                pass
+        return "UP"
     except OSError as exc:
         from . import node_state  # pylint: disable=import-outside-toplevel
         return node_state.failure_class(exc)
