@@ -16,6 +16,7 @@ This module adds no new store for the insight text itself: the text goes through
 """
 from __future__ import annotations
 
+import json
 import logging
 import math
 import os
@@ -216,12 +217,26 @@ def _falsified_titles() -> frozenset:
     return _FALSIFIED_CACHE["titles"]
 
 
+def _tag_set(raw: Any) -> frozenset:
+    """Lower-cased tags from a list, a JSON list string (how shard rows store them) or a
+    comma string; the same reading as core.recall_prior_multiplier, so the tag prior,
+    ``is_falsified`` and ``rerank`` agree on what an own insight is."""
+    if isinstance(raw, (list, tuple, set, frozenset)):
+        tags = [str(t) for t in raw]
+    elif raw:
+        try:
+            parsed = json.loads(str(raw))
+            tags = [str(t) for t in parsed] if isinstance(parsed, list) else [str(raw)]
+        except ValueError:
+            tags = str(raw).split(",")
+    else:
+        tags = []
+    return frozenset(t.strip().lower() for t in tags)
+
+
 def is_falsified(item: Dict[str, Any]) -> bool:
     """True for an own insight whose falsifier was judged false: recall drops it."""
-    tags = item.get("tags") or []
-    if isinstance(tags, str):
-        tags = [t.strip() for t in tags.replace("[", "").replace("]", "").replace('"', "").split(",")]
-    if INSIGHT_TAG not in tags:
+    if INSIGHT_TAG not in _tag_set(item.get("tags")):
         return False
     try:
         return item.get("title") in _falsified_titles()
@@ -243,10 +258,7 @@ def rerank(results: List[Dict[str, Any]], *, score_key: str = "score",
     dead = _falsified_titles()
     out: List[Dict[str, Any]] = []
     for r in results:
-        tags = r.get("tags") or []
-        if isinstance(tags, str):
-            tags = [t.strip() for t in tags.split(",")]
-        if INSIGHT_TAG not in tags:
+        if INSIGHT_TAG not in _tag_set(r.get("tags")):
             out.append(r)
             continue
         if r.get("title") in dead:

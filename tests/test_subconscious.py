@@ -1,3 +1,4 @@
+import json
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -76,6 +77,24 @@ def test_falsified_insight_drops_out_of_recall(ledger):
     ranked = sc.rerank([{"title": "stale idea", "score": 1.0, "tags": f"x,{sc.INSIGHT_TAG}"},
                         {"title": "fact", "score": 0.1, "tags": []}])
     assert [r["title"] for r in ranked] == ["fact"]
+
+
+def test_rerank_reads_json_string_tags_like_the_shard_rows(ledger):
+    # Shard rows carry tags as JSON text; core.recall_prior_multiplier parses them,
+    # so rerank must too or a stored insight escapes the down-rank and the drop.
+    i = sc.write_insight("dream", "w", "dead idea", "c", "f", now=T0)["id"]
+    sc.check(i, "falsified", "it was wrong")
+    rows = [
+        {"title": "dead idea", "score": 1.0, "tags": json.dumps(["subconscious:dream", sc.INSIGHT_TAG])},
+        {"title": "live idea", "score": 0.9, "tags": json.dumps([sc.INSIGHT_TAG])},
+        {"title": "outside", "score": 0.9, "tags": json.dumps(["relay"])},
+        {"title": "upper", "score": 0.9, "tags": "Subconscious:Insight"},
+    ]
+    ranked = sc.rerank(rows)
+    assert [r["title"] for r in ranked] == ["outside", "live idea", "upper"]
+    assert ranked[1]["own_insight"] is True and ranked[1]["score"] == pytest.approx(0.45)
+    assert sc.is_falsified(rows[0]) is True
+    assert sc.is_falsified({"title": "dead idea", "tags": "Subconscious:Insight"}) is True
 
 
 def test_destiny_gets_the_insight_linked(ledger):
