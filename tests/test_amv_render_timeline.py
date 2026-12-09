@@ -31,3 +31,9 @@ def test_graph_matches_draft_shape():
     assert "[v0][v1]concat=n=2:v=1:a=0[basev]" in graph
     assert abs(dur - 264 * 1001 / 24000) < 1e-9
     assert graph.endswith(f"fade=t=out:st={dur - 2:.6f}:d=2,format=yuv420p[outv]")
+
+
+def test_short_preview_clamps_fade():
+    graph, dur = amv.build_graph(TL, [{"duration_frames": 24}])
+    assert "st=-" not in graph
+    assert graph.endswith(f"fade=t=out:st=0.000000:d={dur:g},format=yuv420p[outv]")

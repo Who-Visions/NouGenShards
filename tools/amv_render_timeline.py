@@ -26,11 +26,11 @@ def build_graph(tl, edits):
     frames = sum(e["duration_frames"] for e in edits)
     dur = frames * tl["output_fps_den"] / tl["output_fps_num"]
     cfg = tl["config"]
-    fo = cfg["fade_out_seconds"]
+    fo = min(cfg["fade_out_seconds"], dur)
     parts.append(f"{labels}concat=n={len(edits)}:v=1:a=0[basev]")
     parts.append(
         f"[basev]fade=t=in:st=0:d={cfg['fade_in_seconds']:g},"
-        f"fade=t=out:st={dur - fo:.6f}:d={fo:g},format={cfg['pixel_format']}[outv]"
+        f"fade=t=out:st={max(dur - fo, 0):.6f}:d={fo:g},format={cfg['pixel_format']}[outv]"
     )
     return ";".join(parts), dur
 
@@ -78,6 +78,7 @@ def main():
                 return 3
 
     cfg = tl["config"]
+    fo = min(cfg["fade_out_seconds"], dur)
     cmd = ["ffmpeg", "-hide_banner", "-y"]
     for e in edits:
         cmd += ["-ss", str(e["source_in_seconds"]), "-i", e["source_path"]]
@@ -105,7 +106,7 @@ def main():
         cfg["audio_bitrate"],
         "-af",
         f"afade=t=in:st=0:d={cfg['fade_in_seconds']:g},"
-        f"afade=t=out:st={dur - cfg['fade_out_seconds']:.6f}:d={cfg['fade_out_seconds']:g}",
+        f"afade=t=out:st={max(dur - fo, 0):.6f}:d={fo:g}",
         "-movflags",
         "+faststart",
         a.out or tl["output_path"].replace(".mp4", ".rerender.mp4"),
