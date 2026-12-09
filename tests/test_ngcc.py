@@ -216,3 +216,27 @@ def test_fallback_drops_a_shard_falsified_after_caching(tmp_path, monkeypatch):
     p = ngcc.compile_stage(c, identity="i", routing="r", recall=lambda _q: _t.sleep(2) or [],
                            deadline_s=0.1, cache_dir=tmp_path)
     assert p.l3_source == "fallback" and p.shard_refs == ["5@db1"] and p.dropped_falsified == 1
+
+
+def test_hung_recall_does_not_block_interpreter_exit(tmp_path):
+    """A recall that hangs past the deadline must not keep the process alive at exit."""
+    import subprocess
+    import sys
+    import textwrap
+    code = textwrap.dedent(f"""
+        import threading, time
+        from nougen_shards import ngcc
+        c = ngcc.StageContract(stage="hang", inputs=[ngcc.StageInput(source="x", why="y")],
+                               process=["p"], outputs=["o"], version="1")
+        ngcc.compile_stage(c, identity="i", routing="r", recall=lambda q: time.sleep(3600),
+                           live="", deadline_s=0.1, cache_dir=r"{tmp_path}")
+        print("done")
+    """)
+    import os
+    from pathlib import Path
+    import importlib
+    src = str(Path(importlib.import_module("nougen_shards.ngcc").__file__).resolve().parents[1])
+    env = {**os.environ, "PYTHONPATH": src + os.pathsep + os.environ.get("PYTHONPATH", "")}
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=30, env=env)
+    assert out.returncode == 0, out.stderr[-500:]
+    assert "done" in out.stdout

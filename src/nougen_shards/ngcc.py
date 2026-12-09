@@ -20,6 +20,7 @@ import json
 import os
 import re
 import concurrent.futures as cf
+import threading
 from dataclasses import dataclass, field, asdict
 from pathlib import Path
 from typing import Any, Callable, Collection, Dict, List, Optional, Sequence
@@ -286,9 +287,19 @@ def compile_stage(
     # L3b: recalled shards, behind a deadline with last-good fallback
     shards: List[Dict[str, Any]] = []
     source, dropped = "recall", 0
-    pool = cf.ThreadPoolExecutor(max_workers=1)
+    # A daemon thread, not a ThreadPoolExecutor: executor workers are joined at interpreter
+    # exit, so a recall that hangs past the deadline would block the process from exiting.
+    fut: cf.Future = cf.Future()
+
+    def _run() -> None:
+        try:
+            fut.set_result(_recall(contract, recall, per_input))
+        except BaseException as exc:  # pylint: disable=broad-except
+            fut.set_exception(exc)
+
+    threading.Thread(target=_run, name="ngcc-recall", daemon=True).start()
     try:
-        shards, dropped = pool.submit(_recall, contract, recall, per_input).result(timeout=deadline_s)
+        shards, dropped = fut.result(timeout=deadline_s)
         cache_dir.mkdir(parents=True, exist_ok=True)
         tmp = cpath.with_suffix(".tmp")
         tmp.write_text(json.dumps({"shards": shards}, default=str))
@@ -303,8 +314,6 @@ def compile_stage(
             dropped, source = len(cached) - len(shards), "fallback"
         else:
             shards, source = [], "empty"
-    finally:
-        pool.shutdown(wait=False, cancel_futures=True)
 
     # L4: prior-stage outputs (the edit surface) + live data
     prior_hashes: Dict[str, str] = {}
