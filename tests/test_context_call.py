@@ -352,7 +352,8 @@ def test_ngcc_shadow_leaves_the_legacy_block_unchanged(box, monkeypatch, tmp_pat
     monkeypatch.setenv("NOUGEN_NGCC_SHADOW", "1")
     on_call = cc.context_call("parity", session_id="sh2", budget=1500)
     on = cc.format_block(on_call)
-    strip = lambda b: [l for l in b.splitlines() if not l.startswith("[NouGen context call")]
+    def strip(block):
+        return [ln for ln in block.splitlines() if not ln.startswith("[NouGen context call")]
     assert strip(off) == strip(on)
     assert "ngcc_shadow" not in on_call
     rec = _last_receipt()["ngcc_shadow"]
