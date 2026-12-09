@@ -1,0 +1,14 @@
+{
+  "duration_seconds": 44.267,
+  "edit_count": 3,
+  "ffmpeg_version": "ffmpeg version 8.1.2 Copyright (c) 2000-2026 the FFmpeg developers",
+  "manifest_sha256": "660e844ecf22d47233bdad5e841f7d4ae745aaf215c852954aea21a391418822",
+  "not_for_air": true,
+  "output_frames": 1328,
+  "output_height": 720,
+  "output_path": "/home/hatch/workspace/video-cuts/amv-broll-proof-2026-12-09/exports/nano-banana-3-broll-chop.mp4",
+  "output_sha256": "3771473ec71bb81d42cd48dd2bc771a789d3a6c2351d6d79f8b8825128fadd8f",
+  "output_width": 1280,
+  "project_id": "nou-gen-news-broll/afternoon-2026-12-09/nano-banana-3",
+  "render_scope": "internal-review"
+}

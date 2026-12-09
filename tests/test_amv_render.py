@@ -238,3 +238,72 @@ def test_overlapping_edits_rejected(project: Path, tmp_path: Path):
     ])
     with pytest.raises(ValueError, match="overlaps"):
         render_manifest(manifest, project, tmp_path / "never.mp4")
+
+
+# --- render_scope extension (B-roll chop, docs/amv-broll-chop.md) ---------
+
+
+def _scoped_manifest(project: Path, *, rights_status: str, render_scope: str) -> AMVManifest:
+    clip = project / "clip_a.mp4"
+    asset = SourceAsset(
+        asset_id="clip-a",
+        sha256=_sha256(clip),
+        project_uri="clip_a.mp4",
+        fps_num=30,
+        fps_den=1,
+        duration_frames=90,
+        rights_status=rights_status,  # type: ignore[arg-type]
+        rights_evidence_ref="sources-doc-fixture",
+    )
+    edit = EditDecision(
+        asset_id="clip-a",
+        source_sha256=asset.sha256,
+        shot_id="broll-01",
+        source_in_frame=0,
+        source_out_frame=30,
+        output_start_frame=0,
+        output_end_frame=30,
+        rationale_evidence_refs=("sources-doc-fixture",),
+    )
+    return AMVManifest(
+        project_id="synthetic-broll",
+        audio_sha256=_sha256(project / "song.wav"),
+        audio_project_uri="song.wav",
+        audio_sample_rate_hz=48000,
+        output_fps_num=30,
+        output_fps_den=1,
+        output_width=WIDTH,
+        output_height=HEIGHT,
+        duration_frames=30,
+        config_sha256=hashlib.sha256(b"synthetic-config").hexdigest(),
+        assets=(asset,),
+        edits=(edit,),
+        renderer_config={"x264_preset": "ultrafast", "x264_crf": 28},
+        render_scope=render_scope,  # type: ignore[arg-type]
+    )
+
+
+def test_review_asset_rejected_under_air_scope(project: Path):
+    with pytest.raises(ValueError, match="not authorized"):
+        _scoped_manifest(project, rights_status="review", render_scope="air")
+
+
+def test_blocked_asset_rejected_under_every_scope(project: Path):
+    with pytest.raises(ValueError, match="blocked"):
+        _scoped_manifest(project, rights_status="blocked", render_scope="internal-review")
+
+
+def test_internal_review_render_stamps_scope(project: Path, tmp_path: Path):
+    manifest = _scoped_manifest(project, rights_status="review", render_scope="internal-review")
+    receipt = render_manifest(manifest, project, tmp_path / "review.mp4")
+    assert receipt.render_scope == "internal-review"
+    assert receipt.to_dict()["not_for_air"] is True
+    probe = _probe(tmp_path / "review.mp4")
+    assert int(probe["streams"][0]["nb_read_frames"]) == 30
+
+
+def test_canonical_json_omits_default_scope(project: Path):
+    air = _scoped_manifest(project, rights_status="authorized", render_scope="air")
+    assert "render_scope" not in air.to_canonical_json()
+    review = _scoped_manifest(project, rights_status="review", render_scope="internal-review")
+    assert '"render_scope":"internal-review"' in review.to_canonical_json()

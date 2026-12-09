@@ -57,7 +57,7 @@ _MANIFEST_FIELDS = {
     "project_id", "audio_sha256", "audio_project_uri", "audio_sample_rate_hz",
     "output_fps_num", "output_fps_den", "output_width", "output_height",
     "duration_frames", "config_sha256", "assets", "edits", "schema_version",
-    "renderer", "renderer_config",
+    "renderer", "renderer_config", "render_scope",
 }
 
 
@@ -114,8 +114,9 @@ def verify_media(manifest: AMVManifest, project_root: str | Path) -> dict[str, P
     """Hash every manifest media file under ``project_root``; fail on mismatch.
 
     Returns a mapping of asset_id (plus ``\"audio\"``) to resolved paths. The
-    contract validator has already enforced the rights gate (only authorized
-    assets may appear in edits); this step enforces content identity.
+    contract validator has already enforced the rights gate for the
+    manifest's render scope (authorized only for "air"; "review" assets also
+    permitted under "internal-review"); this step enforces content identity.
     """
     root = Path(project_root)
     paths: dict[str, Path] = {}
@@ -287,8 +288,9 @@ def check_manifest(manifest: AMVManifest, project_root: str | Path) -> CheckRece
         asset = assets[asset_id]
         record(
             f"rights:{asset_id}",
-            asset.rights_status == "authorized",
-            f"rights_status={asset.rights_status}",
+            asset.rights_status == "authorized"
+            or (manifest.render_scope == "internal-review" and asset.rights_status == "review"),
+            f"rights_status={asset.rights_status}, render_scope={manifest.render_scope}",
         )
     for asset in manifest.assets:
         record(
@@ -349,6 +351,7 @@ class RenderReceipt:
     duration_seconds: float
     edit_count: int
     ffmpeg_version: str
+    render_scope: str = "air"
 
     def to_dict(self) -> dict:
         return {
@@ -362,6 +365,8 @@ class RenderReceipt:
             "duration_seconds": self.duration_seconds,
             "edit_count": self.edit_count,
             "ffmpeg_version": self.ffmpeg_version,
+            "render_scope": self.render_scope,
+            "not_for_air": self.render_scope == "internal-review",
         }
 
 
@@ -444,6 +449,7 @@ def render_manifest(
             duration_seconds=duration,
             edit_count=len(manifest.edits),
             ffmpeg_version=_ffmpeg_version(ffmpeg_bin),
+            render_scope=manifest.render_scope,
         )
         status = "completed"
         return receipt
