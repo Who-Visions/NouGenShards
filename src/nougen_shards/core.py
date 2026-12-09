@@ -4162,6 +4162,13 @@ def recall_prior_multiplier(item: dict) -> float:
     """
     if os.environ.get("NOUGEN_RECALL_PRIORS", "1").strip().lower() in ("0", "false", "no", "off"):
         return 1.0
+    # Subconscious layer: an own insight whose 24h falsifier was judged false scores 0.
+    try:
+        from . import subconscious
+        if subconscious.is_falsified(item):
+            return 0.0
+    except Exception:
+        pass
     mult = 1.0
     et_weights = _parse_weight_map(os.environ.get("NOUGEN_RECALL_EVENT_TYPE_WEIGHTS", _RECALL_EVENT_TYPE_WEIGHTS_FALLBACK))
     et = str(item.get("event_type") or "").strip().lower()

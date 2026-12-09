@@ -105,3 +105,13 @@ def test_core_recall_prior_down_ranks_own_insights(monkeypatch):
     own = core.recall_prior_multiplier({"event_type": "KNOWLEDGE", "tags": [sc.INSIGHT_TAG], "title": "x"})
     outside = core.recall_prior_multiplier({"event_type": "KNOWLEDGE", "tags": ["relay"], "title": "x"})
     assert own == pytest.approx(outside * sc.OWN_INSIGHT_WEIGHT)
+
+
+def test_core_recall_scores_a_falsified_insight_zero(ledger, monkeypatch):
+    monkeypatch.delenv("NOUGEN_RECALL_PRIORS", raising=False)
+    i = sc.write_insight("dream", "w", "wrong idea", "c", "f", now=T0)["id"]
+    item = {"event_type": "KNOWLEDGE", "tags": '["subconscious:insight"]', "title": "wrong idea"}
+    assert core.recall_prior_multiplier(item) > 0
+    sc.check(i, "falsified", "disproved")
+    assert core.recall_prior_multiplier(item) == 0.0
+    assert core.recall_prior_multiplier(dict(item, tags="[]")) > 0

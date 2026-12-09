@@ -22,8 +22,17 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional
 
 INSIGHT_TAG = "subconscious:insight"
-FALSIFIER_TTL = timedelta(hours=24)
-OWN_INSIGHT_WEIGHT = 0.5  # an own insight needs twice the score to outrank an outside shard
+def _env_float(name: str, default: float) -> float:
+    try:
+        return float(os.environ.get(name, "").strip() or default)
+    except ValueError:
+        return default
+
+
+FALSIFIER_TTL = timedelta(hours=_env_float("NOUGEN_SUBCONSCIOUS_TTL_HOURS", 24.0))
+# An own insight needs 1/weight times the score to outrank an outside shard. Recall reads
+# the same value through core's tag priors (NOUGEN_RECALL_TAG_WEIGHTS overrides both).
+OWN_INSIGHT_WEIGHT = _env_float("NOUGEN_SUBCONSCIOUS_WEIGHT", 0.5)
 SOURCES = ("dream", "evolve", "shards", "destiny")
 VERDICTS = ("held", "falsified")
 
@@ -154,9 +163,35 @@ def write_insight(source: str, writer: str, title: str, content: str, falsifier:
     return {"id": insight_id, "shard_ref": shard_ref, "due_at": _iso(due), "tags": all_tags}
 
 
-def _falsified_titles() -> set:
-    with _connect() as conn:
-        return {r[0] for r in conn.execute("SELECT title FROM insights WHERE verdict='falsified'")}
+_FALSIFIED_CACHE: Dict[str, Any] = {"key": None, "titles": frozenset()}
+
+
+def _falsified_titles() -> frozenset:
+    """Titles judged false. Cached on the ledger's path+mtime, so recall pays one stat per call."""
+    path = db_path()
+    try:
+        st = path.stat()
+    except OSError:
+        return frozenset()
+    key = (str(path), st.st_mtime_ns, st.st_size)
+    if _FALSIFIED_CACHE["key"] != key:
+        with _connect() as conn:
+            titles = frozenset(r[0] for r in conn.execute("SELECT title FROM insights WHERE verdict='falsified'"))
+        _FALSIFIED_CACHE.update(key=key, titles=titles)
+    return _FALSIFIED_CACHE["titles"]
+
+
+def is_falsified(item: Dict[str, Any]) -> bool:
+    """True for an own insight whose falsifier was judged false: recall drops it."""
+    tags = item.get("tags") or []
+    if isinstance(tags, str):
+        tags = [t.strip() for t in tags.replace("[", "").replace("]", "").replace('"', "").split(",")]
+    if INSIGHT_TAG not in tags:
+        return False
+    try:
+        return item.get("title") in _falsified_titles()
+    except sqlite3.Error:
+        return False
 
 
 def rerank(results: List[Dict[str, Any]], *, score_key: str = "score",
