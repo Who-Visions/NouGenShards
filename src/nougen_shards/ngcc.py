@@ -247,7 +247,8 @@ def _read_scoped(path: str, scope: str, base: Optional[Path]) -> str:
     if base and not p.is_absolute():
         p = base / p
     try:
-        return extract_section(p.read_text(encoding="utf-8"), scope)
+        # utf-8-sig: PowerShell 5.1 writes a BOM that would hide the file's first heading.
+        return extract_section(p.read_text(encoding="utf-8-sig"), scope)
     except OSError:
         return ""
 

@@ -204,6 +204,19 @@ def test_reference_file_cannot_forge_a_layer_heading(tmp_path):
     assert "Reference files and recalled shards" in p.stage_prefix
 
 
+def test_bom_prefixed_reference_file_keeps_its_first_section(tmp_path):
+    # Windows PowerShell 5.1 `Set-Content -Encoding utf8` writes a UTF-8 BOM. Read as plain
+    # utf-8 the BOM stays glued to the first heading, the scope never matches, and the file
+    # silently drops out of the packet.
+    from nougen_shards import ngcc
+    (tmp_path / "voice.md").write_bytes(b"\xef\xbb\xbf# Voice\nwarm, plain\n## Banned\nno hype\n")
+    c = ngcc.StageContract(stage="b", inputs=[ngcc.StageInput(source="voice.md", scope="Voice", kind="file")],
+                           process=["p"], outputs=["o"])
+    p = ngcc.compile_stage(c, identity="i", routing="r", recall=lambda _q: [], cache_dir=tmp_path / "c", workspace=tmp_path)
+    assert "warm, plain" in p.stage_prefix
+    assert "﻿" not in p.stage_prefix
+
+
 def test_fallback_drops_a_shard_falsified_after_caching(tmp_path, monkeypatch):
     import time as _t
     from nougen_shards import ngcc, subconscious
