@@ -4134,7 +4134,7 @@ def _parse_weight_map(raw: str) -> dict:
     for part in (raw or "").split(","):
         if ":" not in part:
             continue
-        key, _, val = part.partition(":")
+        key, _, val = part.rpartition(":")  # keys may hold a colon (subconscious:insight)
         try:
             out[key.strip().lower()] = float(val)
         except ValueError:
@@ -4148,7 +4148,7 @@ def _parse_weight_map(raw: str) -> dict:
 #: #4 in the keyword lane and a doc dump that is #3 in a vault lane tie; these
 #: priors are the only place the KIND of shard is allowed to speak.
 _RECALL_EVENT_TYPE_WEIGHTS_FALLBACK = "DECISION:1.3,CANON:1.3,CORRECTION:1.25,DOCTRINE:1.2,LOCAL_VAULT:0.8,IMPORT:0.7,INGEST:0.7"
-_RECALL_TAG_WEIGHTS_FALLBACK = "bash-error:0.6,docs:0.8,indexer:0.8"
+_RECALL_TAG_WEIGHTS_FALLBACK = "bash-error:0.6,docs:0.8,indexer:0.8,subconscious:insight:0.5"
 _RECALL_TITLE_PREFIX_WEIGHTS_FALLBACK = "Bash error [:0.6"
 
 
