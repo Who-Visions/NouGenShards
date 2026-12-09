@@ -179,3 +179,15 @@ def test_recall_timeout_falls_back_without_raising(tmp_path):
     p = ngcc.compile_stage(c, identity="i", routing="r", recall=lambda _q: _t.sleep(2) or [],
                            deadline_s=0.1, cache_dir=tmp_path)
     assert p.l3_source == "empty" and p.shard_refs == []
+
+
+def test_seen_shards_come_back_as_pointers_not_bodies(tmp_path):
+    from nougen_shards import ngcc
+    c = ngcc.StageContract(stage="s", inputs=[ngcc.StageInput(source="q")], process=["p"], outputs=["o"])
+    shards = [{"id": 1, "db": 1, "title": "old", "content": "OLD BODY " * 50},
+              {"id": 2, "db": 1, "title": "new", "content": "NEW BODY"}]
+    full = ngcc.compile_stage(c, identity="i", routing="r", recall=lambda _q: shards, cache_dir=tmp_path)
+    delta = ngcc.compile_stage(c, identity="i", routing="r", recall=lambda _q: shards, cache_dir=tmp_path, seen={"1@db1"})
+    assert "OLD BODY" not in delta.text and "1@db1] old (delivered earlier" in delta.text and "NEW BODY" in delta.text
+    assert delta.repeat_refs == ["1@db1"] and delta.shard_refs == ["1@db1", "2@db1"]
+    assert delta.tokens < full.tokens

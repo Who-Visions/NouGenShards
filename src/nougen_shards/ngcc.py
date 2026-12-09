@@ -22,7 +22,7 @@ import re
 import concurrent.futures as cf
 from dataclasses import dataclass, field, asdict
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Sequence
+from typing import Any, Callable, Collection, Dict, List, Optional, Sequence
 
 from . import subconscious
 
@@ -136,6 +136,7 @@ class CompiledPacket:
     stage_prefix: str              # L2 + L3: identical for every run of this stage
     tail: str                      # L4: this run only
     shard_refs: List[str] = field(default_factory=list)
+    repeat_refs: List[str] = field(default_factory=list)  # sent as pointers; body already in context
     trimmed_refs: List[str] = field(default_factory=list)
     prior_hashes: Dict[str, str] = field(default_factory=dict)
     layer_tokens: Dict[str, int] = field(default_factory=dict)
@@ -184,6 +185,7 @@ class CompiledPacket:
             "shared_prefix_sha": _sha(self.shared_prefix)[:16],
             "stage_prefix_sha": _sha(self.stage_prefix)[:16],
             "shard_refs": self.shard_refs,
+            "repeat_refs": self.repeat_refs,
             "trimmed_refs": self.trimmed_refs,
             "prior_hashes": self.prior_hashes,
             "layer_tokens": self.layer_tokens,
@@ -260,8 +262,14 @@ def compile_stage(
     per_input: int = 5,
     cache_dir: Optional[Path] = None,
     workspace: Optional[Path] = None,
+    seen: Optional[Collection[str]] = None,
 ) -> CompiledPacket:
-    """Resolve, scope, assemble and validate one stage's packet."""
+    """Resolve, scope, assemble and validate one stage's packet.
+
+    ``seen``: shard refs this session has already delivered in full. The conversation still
+    holds their text, so they come back as a one-line pointer instead of the body again.
+    """
+    seen = set(seen or ())
     cache_dir = Path(cache_dir) if cache_dir else _default_cache_dir()
     cpath = _cache_path(contract, cache_dir)
     ws = Path(workspace) if workspace else None
@@ -307,7 +315,11 @@ def compile_stage(
     shared = "## L0 identity\n" + identity.strip() + "\n\n## L1 routing\n" + routing.strip() + "\n\n"
 
     def stage_prefix(keep: List[Dict[str, Any]]) -> str:
-        l3 = "\n\n".join(file_parts + [_shard_text(s) for s in sorted(keep, key=_shard_id)])
+        ordered = sorted(keep, key=_shard_id)
+        repeats = [_neutralize(f"[{_shard_id(s)}] {s.get('title', '')} (delivered earlier this session)")
+                   for s in ordered if _shard_id(s) in seen]
+        fresh = [_shard_text(s) for s in ordered if _shard_id(s) not in seen]
+        l3 = "\n\n".join(file_parts + (["\n".join(repeats)] if repeats else []) + fresh)
         return "## L2 stage contract\n" + contract.render() + "\n\n## L3 reference\n" + EVIDENCE_NOTE + "\n\n" + l3 + "\n\n"
 
     # Budget: score decides inclusion, id decides order. Drop the weakest shards first;
@@ -326,6 +338,7 @@ def compile_stage(
         stage_prefix=sp,
         tail=tail,
         shard_refs=sorted(_shard_id(s) for s in keep),
+        repeat_refs=sorted(_shard_id(s) for s in keep if _shard_id(s) in seen),
         trimmed_refs=sorted(trimmed),
         prior_hashes=prior_hashes,
         layer_tokens={"shared": _tokens(shared), "stage": _tokens(sp), "tail": _tokens(tail)},

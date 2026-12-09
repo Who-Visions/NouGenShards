@@ -43,6 +43,7 @@ import contextlib
 import datetime
 import glob
 import json
+import re
 import os
 import secrets
 import socket
@@ -528,7 +529,11 @@ def ngcc_shadow_enabled() -> bool:
     return _flag("NOUGEN_NGCC_SHADOW", "0")
 
 
-def ngcc_shadow(prompt: str, recall: dict, ident: dict, deadline_s: float) -> Optional[dict]:
+def _seen_path(session_id: str) -> Path:
+    return state_dir() / "ngcc_seen" / (re.sub(r"[^A-Za-z0-9._-]", "_", session_id)[:80] or "nosession")
+
+
+def ngcc_shadow(prompt: str, recall: dict, ident: dict, deadline_s: float, session_id: str = "") -> Optional[dict]:
     """Compile the same recall through NGCC and return only its receipt.
 
     Shadow mode: it reuses the shards context_call already recalled (no second network call),
@@ -541,6 +546,10 @@ def ngcc_shadow(prompt: str, recall: dict, ident: dict, deadline_s: float) -> Op
     try:
         from . import ngcc  # pylint: disable=import-outside-toplevel
         shards = [dict(s) for s in recall.get("shards") or []]
+        seen: set = set()
+        if session_id:
+            with contextlib.suppress(OSError, ValueError):
+                seen = set(json.loads(_seen_path(session_id).read_text(encoding="utf-8")))
         contract = ngcc.StageContract(
             stage="context-call",
             inputs=[ngcc.StageInput(source="context-call", why="the shards this turn already recalled")],
@@ -555,10 +564,16 @@ def ngcc_shadow(prompt: str, recall: dict, ident: dict, deadline_s: float) -> Op
             recall=lambda _q: shards,
             live=prompt[:2000],
             deadline_s=max(0.05, deadline_s),
+            seen=seen,
         )
+        if session_id:
+            sp = _seen_path(session_id)
+            sp.parent.mkdir(parents=True, exist_ok=True)
+            sp.write_text(json.dumps(sorted(seen | set(packet.shard_refs))), encoding="utf-8")
         rec = packet.receipt()
         rec["tokens"] = packet.tokens
         rec["shards_in"] = len(shards)
+        rec["seen_before"] = len(seen)
     except Exception as exc:  # pylint: disable=broad-except
         rec = {"error": f"{type(exc).__name__}: {exc}"[:200]}
     rec["elapsed_ms"] = int((time.monotonic() - t0) * 1000)
@@ -611,7 +626,8 @@ def context_call(prompt: str, session_id: str = "", *, budget: Optional[int] = N
     shadow = None
     with contextlib.suppress(Exception):
         remaining = wall / 1000.0 - (time.monotonic() - t0)
-        shadow = ngcc_shadow(prompt, recall, ident, deadline_s=min(0.5, max(0.05, remaining)))
+        shadow = ngcc_shadow(prompt, recall, ident, deadline_s=min(0.5, max(0.05, remaining)),
+                             session_id=session_id)
     out["elapsed_ms"] = int((time.monotonic() - t0) * 1000)
 
     append_receipt({
