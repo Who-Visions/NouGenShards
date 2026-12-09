@@ -4162,7 +4162,7 @@ def recall_prior_multiplier(item: dict) -> float:
     """
     if os.environ.get("NOUGEN_RECALL_PRIORS", "1").strip().lower() in ("0", "false", "no", "off"):
         return 1.0
-    # Subconscious layer: an own insight whose 24h falsifier was judged false scores 0.
+    # Subconscious layer: an own insight whose falsifier was judged false scores 0.
     try:
         from . import subconscious
         if subconscious.is_falsified(item):
@@ -4174,7 +4174,17 @@ def recall_prior_multiplier(item: dict) -> float:
     et = str(item.get("event_type") or "").strip().lower()
     if et and et in et_weights:
         mult *= et_weights[et]
-    tag_weights = _parse_weight_map(os.environ.get("NOUGEN_RECALL_TAG_WEIGHTS", _RECALL_TAG_WEIGHTS_FALLBACK))
+    explicit_tag_weights = os.environ.get("NOUGEN_RECALL_TAG_WEIGHTS")
+    tag_weights = _parse_weight_map(explicit_tag_weights if explicit_tag_weights is not None
+                                    else _RECALL_TAG_WEIGHTS_FALLBACK)
+    if explicit_tag_weights is None:
+        # One knob for the own-insight down-rank: NOUGEN_SUBCONSCIOUS_WEIGHT moves this prior
+        # and subconscious.rerank together; an explicit tag-weight map still wins.
+        try:
+            from . import subconscious
+            tag_weights[subconscious.INSIGHT_TAG] = subconscious.own_insight_weight()
+        except Exception:
+            pass
     if tag_weights:
         raw_tags = item.get("tags")
         tags: List[str] = []

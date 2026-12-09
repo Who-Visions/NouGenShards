@@ -3,7 +3,8 @@
 Operator rule (2026-12-09, m-3b544dec6a8f9b00fc0e / 33690@db7): compounding turns into an
 echo chamber once recall surfaces the fleet's own prior insights as top hits. So:
 
-1. Every insight entry carries a dated falsifier, due 24 h after it was written.
+1. Every insight entry carries a dated falsifier, due 24 h after it was written
+   (``NOUGEN_SUBCONSCIOUS_TTL_HOURS``, bounded, read on every write).
 2. Before a writer records a new insight, the previous pass's due falsifiers must be checked
    (held or falsified). ``write_insight`` refuses while any are outstanding.
 3. Recall down-ranks the fleet's own insights and drops falsified ones (``rerank``).
@@ -15,6 +16,8 @@ This module adds no new store for the insight text itself: the text goes through
 """
 from __future__ import annotations
 
+import logging
+import math
 import os
 import sqlite3
 from datetime import datetime, timedelta, timezone
@@ -22,17 +25,49 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional
 
 INSIGHT_TAG = "subconscious:insight"
-def _env_float(name: str, default: float) -> float:
-    try:
-        return float(os.environ.get(name, "").strip() or default)
-    except ValueError:
+_log = logging.getLogger(__name__)
+
+#: Fallbacks, used only when the env value is unset or invalid (the operator rule is 24 h).
+_TTL_HOURS_DEFAULT = 24.0
+_TTL_HOURS_RANGE = (0.25, 24.0 * 30)  # 15 min to 30 days; anything else is a typo
+_WEIGHT_DEFAULT = 0.5
+_WEIGHT_RANGE = (0.01, 1.0)  # above 1 an own insight would outrank outside evidence
+
+
+def _env_float(name: str, default: float, lo: float, hi: float) -> float:
+    """Read a bounded float from env at call time. Unset, unparsable, non-finite or out of
+    range all fall back to ``default`` (logged), so a bad value can never make every
+    falsifier due at once, never due at all, or crash the import."""
+    raw = os.environ.get(name, "").strip()
+    if not raw:
         return default
+    try:
+        val = float(raw)
+    except ValueError:
+        val = math.nan
+    if not math.isfinite(val) or not lo <= val <= hi:
+        _log.warning("%s=%r is not a number in [%s, %s]; using %s", name, raw, lo, hi, default)
+        return default
+    return val
 
 
-FALSIFIER_TTL = timedelta(hours=_env_float("NOUGEN_SUBCONSCIOUS_TTL_HOURS", 24.0))
-# An own insight needs 1/weight times the score to outrank an outside shard. Recall reads
-# the same value through core's tag priors (NOUGEN_RECALL_TAG_WEIGHTS overrides both).
-OWN_INSIGHT_WEIGHT = _env_float("NOUGEN_SUBCONSCIOUS_WEIGHT", 0.5)
+def falsifier_ttl() -> timedelta:
+    """How long an insight's falsifier runs before the next pass must check it.
+    ``NOUGEN_SUBCONSCIOUS_TTL_HOURS`` (default 24), read on every write."""
+    return timedelta(hours=_env_float("NOUGEN_SUBCONSCIOUS_TTL_HOURS", _TTL_HOURS_DEFAULT, *_TTL_HOURS_RANGE))
+
+
+def own_insight_weight() -> float:
+    """Score multiplier for the fleet's own insights in recall: an own insight needs
+    1/weight times the score to outrank an outside shard. ``NOUGEN_SUBCONSCIOUS_WEIGHT``
+    (default 0.5), read on every call; core's tag prior uses the same value unless
+    ``NOUGEN_RECALL_TAG_WEIGHTS`` is set explicitly."""
+    return _env_float("NOUGEN_SUBCONSCIOUS_WEIGHT", _WEIGHT_DEFAULT, *_WEIGHT_RANGE)
+
+
+# Import-time snapshots kept for callers that read the constants; live code calls the functions.
+FALSIFIER_TTL = falsifier_ttl()
+OWN_INSIGHT_WEIGHT = own_insight_weight()
 SOURCES = ("dream", "evolve", "shards", "destiny")
 VERDICTS = ("held", "falsified")
 
@@ -134,7 +169,7 @@ def write_insight(source: str, writer: str, title: str, content: str, falsifier:
         raise FalsifiersDue(pending)
     from . import core
     created = _utc(now)
-    due = created + FALSIFIER_TTL
+    due = created + falsifier_ttl()
     body = f"{content.rstrip()}\n\n{falsifier_line(falsifier, due)}"
     all_tags = sorted({*(tags or ()), INSIGHT_TAG, f"subconscious:{source}"})
     res = core.capture(event_type="KNOWLEDGE", title=title, content=body, tags=all_tags, utility=utility)
@@ -195,13 +230,16 @@ def is_falsified(item: Dict[str, Any]) -> bool:
 
 
 def rerank(results: List[Dict[str, Any]], *, score_key: str = "score",
-           weight: float = OWN_INSIGHT_WEIGHT) -> List[Dict[str, Any]]:
+           weight: Optional[float] = None) -> List[Dict[str, Any]]:
     """Down-rank the fleet's own insights and drop falsified ones.
 
     A result is an own insight when its tags carry ``INSIGHT_TAG``. Each such result gets
-    ``own_insight=True`` and its score multiplied by ``weight``; one whose falsifier was
-    judged false is removed. Order is stable for equal scores. Outside shards are untouched.
+    ``own_insight=True`` and its score multiplied by ``weight`` (default ``own_insight_weight()``);
+    one whose falsifier was judged false is removed. Order is stable for equal scores.
+    Outside shards are untouched.
     """
+    if weight is None:
+        weight = own_insight_weight()
     dead = _falsified_titles()
     out: List[Dict[str, Any]] = []
     for r in results:

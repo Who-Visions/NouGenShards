@@ -115,3 +115,52 @@ def test_core_recall_scores_a_falsified_insight_zero(ledger, monkeypatch):
     sc.check(i, "falsified", "disproved")
     assert core.recall_prior_multiplier(item) == 0.0
     assert core.recall_prior_multiplier(dict(item, tags="[]")) > 0
+
+
+# --- time limit and weight come from env at call time, bounded -----------------------
+
+def test_ttl_env_is_read_on_every_write(ledger, monkeypatch):
+    monkeypatch.setenv("NOUGEN_SUBCONSCIOUS_TTL_HOURS", "6")
+    assert sc.write_insight("dream", "w", "a", "c", "f", now=T0)["due_at"] == "2026-12-09T12:00:00Z"
+    monkeypatch.setenv("NOUGEN_SUBCONSCIOUS_TTL_HOURS", "48")
+    assert sc.write_insight("dream", "w2", "b", "c", "f", now=T0)["due_at"] == "2026-12-11T06:00:00Z"
+
+
+@pytest.mark.parametrize("bad", ["0", "-5", "nan", "inf", "-inf", "abc", "100000", "0.01"])
+def test_bad_ttl_falls_back_to_24h(ledger, monkeypatch, bad):
+    monkeypatch.setenv("NOUGEN_SUBCONSCIOUS_TTL_HOURS", bad)
+    assert sc.falsifier_ttl() == timedelta(hours=24)
+    assert sc.write_insight("evolve", "w", "t", "c", "f", now=T0)["due_at"] == "2026-12-10T06:00:00Z"
+
+
+def test_short_ttl_blocks_the_next_write_once_due(ledger, monkeypatch):
+    monkeypatch.setenv("NOUGEN_SUBCONSCIOUS_TTL_HOURS", "1")
+    sc.write_insight("dream", "w", "a", "c", "f", now=T0)
+    with pytest.raises(sc.FalsifiersDue):
+        sc.write_insight("dream", "w", "b", "c", "f", now=T0 + timedelta(hours=1))
+
+
+@pytest.mark.parametrize("bad", ["0", "-1", "2", "nan", "x"])
+def test_bad_weight_falls_back(monkeypatch, bad):
+    monkeypatch.setenv("NOUGEN_SUBCONSCIOUS_WEIGHT", bad)
+    assert sc.own_insight_weight() == 0.5
+
+
+def test_weight_env_moves_core_prior_and_rerank_together(ledger, monkeypatch):
+    monkeypatch.delenv("NOUGEN_RECALL_TAG_WEIGHTS", raising=False)
+    monkeypatch.delenv("NOUGEN_RECALL_PRIORS", raising=False)
+    monkeypatch.setenv("NOUGEN_SUBCONSCIOUS_WEIGHT", "0.25")
+    own = core.recall_prior_multiplier({"event_type": "KNOWLEDGE", "tags": [sc.INSIGHT_TAG], "title": "x"})
+    outside = core.recall_prior_multiplier({"event_type": "KNOWLEDGE", "tags": ["relay"], "title": "x"})
+    assert own == pytest.approx(outside * 0.25)
+    ranked = sc.rerank([{"title": "mine", "score": 1.0, "tags": [sc.INSIGHT_TAG]}])
+    assert ranked[0]["score"] == pytest.approx(0.25)
+
+
+def test_explicit_tag_weight_map_still_wins(monkeypatch):
+    monkeypatch.delenv("NOUGEN_RECALL_PRIORS", raising=False)
+    monkeypatch.setenv("NOUGEN_SUBCONSCIOUS_WEIGHT", "0.25")
+    monkeypatch.setenv("NOUGEN_RECALL_TAG_WEIGHTS", "subconscious:insight:0.9")
+    own = core.recall_prior_multiplier({"event_type": "KNOWLEDGE", "tags": [sc.INSIGHT_TAG], "title": "x"})
+    outside = core.recall_prior_multiplier({"event_type": "KNOWLEDGE", "tags": ["relay"], "title": "x"})
+    assert own == pytest.approx(outside * 0.9)
