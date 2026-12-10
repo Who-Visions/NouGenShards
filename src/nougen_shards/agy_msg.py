@@ -56,12 +56,21 @@ def msg_token() -> str:
         return tok
     try:
         from nougen_shards.keymaker import get_secret  # lazy: keymaker is heavy
-        return (get_secret("NOUGEN_AGY_MSG_TOKEN") or "").strip()
+        raw = get_secret("NOUGEN_AGY_MSG_TOKEN")
     except Exception as exc:  # pylint: disable=broad-except
         # A keymaker failure (e.g. DPAPI 0x8009000B under another logon) must not
         # pass silently: the send goes out unauthenticated and the node answers 401.
         log.warning("nougenmsg: no /msg token from keymaker (%s); sending without X-NGS-Token", type(exc).__name__)
         return ""
+    if raw is None:
+        return ""
+    if not isinstance(raw, str):
+        # urllib/requests header values must be str; a bytes or other value would
+        # fail the send later (or go out as b'...') instead of here, loudly.
+        log.warning("nougenmsg: keymaker /msg token is %s, not str; sending without X-NGS-Token",
+                    type(raw).__name__)
+        return ""
+    return raw.strip()
 
 
 def msg_headers(token: Optional[str] = None) -> Dict[str, str]:
