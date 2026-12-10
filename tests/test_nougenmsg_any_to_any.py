@@ -91,6 +91,45 @@ def test_codex_hook_shows_recent_lane_wide_drops(tmp_path, monkeypatch):
     assert hook.unread_codex_inbox(thread_id="t-1") == []  # shown once per thread
 
 
+def _load_hook(monkeypatch):
+    import sys as _sys
+    import types as _types
+    try:
+        import fcntl  # noqa: F401  (the hook is POSIX; stub it so Windows can test the pure helper)
+    except ImportError:
+        monkeypatch.setitem(_sys.modules, "fcntl", _types.ModuleType("fcntl"))
+    return _load("codex_hook_stamps", "tools/eot_hooks/codex_nougen_lifecycle.py")
+
+
+def test_codex_lane_wide_stamp_shapes(tmp_path, monkeypatch):
+    import os as _os
+    from datetime import datetime as _dt, timezone as _tz
+    hook = _load_hook(monkeypatch)
+    now = 1_800_000_000.0
+    drop = tmp_path / "ping.json"
+    drop.write_text("{}")
+    _os.utime(drop, (now - 60, now - 60))  # file landed a minute ago
+
+    def fresh(stamp):
+        return hook._lane_wide_fresh({"target": "codex", "timestamp": stamp}, drop, now=now)
+
+    iso = _dt.fromtimestamp(now - 120, tz=_tz.utc).isoformat()
+    assert fresh(now - 120) and fresh(str(now - 120))
+    assert fresh(iso) and fresh(iso.replace("+00:00", "Z")) and fresh(iso.replace("+00:00", ""))
+    assert fresh((now - 120) * 1000)  # JS Date.now() milliseconds
+    assert not fresh(now - 86400) and not fresh(_dt.fromtimestamp(now - 86400, tz=_tz.utc).isoformat())
+    # Never "fresh forever": inf and far-future stamps would replay into every new thread.
+    assert not fresh(now + 86400)
+    assert fresh(now + 30)  # small sender clock skew is still now
+    old = tmp_path / "old.json"
+    old.write_text("{}")
+    _os.utime(old, (now - 86400, now - 86400))  # day-old backlog file
+    for stamp in (float("inf"), "inf", "1e400"):
+        assert not hook._lane_wide_fresh({"target": "codex", "timestamp": stamp}, old, now=now)
+    # Unusable stamps fall back to the file's mtime instead of hiding a fresh drop.
+    assert fresh(float("nan")) and fresh("nan") and fresh("not a time") and fresh(True) and fresh(None)
+
+
 def test_local_senders_carry_the_msg_token(monkeypatch):
     monkeypatch.setenv("NOUGEN_AGY_MSG_TOKEN", "tok-123")
     assert agy_msg.msg_headers()["X-NGS-Token"] == "tok-123"
