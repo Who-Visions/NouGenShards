@@ -253,13 +253,40 @@ def test_per_input_default_and_env(monkeypatch):
         assert _n._default_per_input() == 5
 
 
-def test_explicit_per_input_zero_is_not_replaced_by_the_env_default(tmp_path, monkeypatch):
-    from nougen_shards import ngcc
+def test_explicit_per_input_zero_beats_env(monkeypatch, tmp_path):
+    from nougen_shards import ngcc as _n
     monkeypatch.setenv("NGCC_PER_INPUT", "12")
-    got = []
-    real = ngcc._recall
-    monkeypatch.setattr(ngcc, "_recall", lambda c, r, n: (got.append(n), real(c, r, n))[1])
-    c = ngcc.StageContract(stage="s", inputs=[ngcc.StageInput(source="q")], process=["p"], outputs=["o"])
-    ngcc.compile_stage(c, identity="i", routing="r", recall=lambda _q: [], cache_dir=tmp_path, per_input=0)
-    ngcc.compile_stage(c, identity="i", routing="r", recall=lambda _q: [], cache_dir=tmp_path / "b")
-    assert got == [0, 12]
+    got = {}
+    real = _n._recall
+    def spy(contract, recall, per_input):
+        got["n"] = per_input
+        return real(contract, recall, per_input)
+    monkeypatch.setattr(_n, "_recall", spy)
+    c = _n.StageContract(stage="t", inputs=[_n.StageInput(source="q", why="w")], process=["p"], outputs=["o"], version="1")
+    pk = _n.compile_stage(c, identity="i", routing="r", recall=lambda _q: [], per_input=0, cache_dir=tmp_path)
+    assert "n" not in got and pk.l3_source == "empty"  # explicit 0 wins over NGCC_PER_INPUT=12: no recall at all
+    _n.compile_stage(c, identity="i", routing="r", recall=lambda _q: [], cache_dir=tmp_path)
+    assert got["n"] == 12  # control: omitted per_input takes the env value
+
+
+def test_per_input_zero_skips_cached_fallback(tmp_path):
+    from nougen_shards import ngcc as _n
+    c = _n.StageContract(stage="t0", inputs=[_n.StageInput(source="q", why="w")], process=["p"], outputs=["o"], version="1")
+    hit = [{"id": "CACHED1", "db": 1, "title": "cached-marker", "content": "cached-marker-body", "score": 1.0}]
+    _n.compile_stage(c, identity="i", routing="r", recall=lambda _q: hit, per_input=1, cache_dir=tmp_path)
+    def boom(_q):
+        raise RuntimeError("lane down")
+    pk = _n.compile_stage(c, identity="i", routing="r", recall=boom, per_input=0, cache_dir=tmp_path)
+    assert "cached-marker-body" not in pk.text
+    assert pk.l3_source == "empty"
+    # Control: the same failing recall with a non-zero limit does reach the warm cache.
+    pk1 = _n.compile_stage(c, identity="i", routing="r", recall=boom, per_input=1, cache_dir=tmp_path)
+    assert pk1.l3_source == "fallback" and "cached-marker-body" in pk1.text
+
+
+def test_negative_per_input_is_rejected(tmp_path):
+    import pytest as _pt
+    from nougen_shards import ngcc as _n
+    c = _n.StageContract(stage="tn", inputs=[_n.StageInput(source="q", why="w")], process=["p"], outputs=["o"], version="1")
+    with _pt.raises(ValueError):
+        _n.compile_stage(c, identity="i", routing="r", recall=lambda _q: [], per_input=-1, cache_dir=tmp_path)

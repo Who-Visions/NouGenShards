@@ -101,7 +101,7 @@ def machine_identity(repo_root: object | None = None) -> dict[str, str]:
     # persisted device id (~/.nougen/machine_id, fleet_nodes.device_id) survives one;
     # stamp both so a handoff can be tied to the device the rest of the fleet knows.
     # The device id outlives a rename, so it links a renamed host to its past
-    # handoffs. Private mode opts out of exactly that kind of linkage.
+    # handoffs. Private mode opts out of exactly that kind of linkage (from #1311).
     if not _private_mode():
         try:
             from .fleet_nodes import device_id
