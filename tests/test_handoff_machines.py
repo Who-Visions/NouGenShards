@@ -305,6 +305,7 @@ def test_add_trigger_rejects_unknown_events(monkeypatch):
 
 
 def test_identity_carries_the_persisted_device_id(monkeypatch, tmp_path):
+    monkeypatch.delenv("NOUGEN_MACHINE_PRIVATE", raising=False)
     monkeypatch.setenv("NOUGEN_ROOT", str(tmp_path))
     (tmp_path / "machine_id").write_text("device-abc12345\n", encoding="utf-8")
     ident = machine.machine_identity()
@@ -319,3 +320,11 @@ def test_identity_survives_a_failing_device_id(monkeypatch):
     monkeypatch.setattr(fleet_nodes, "device_id", boom)
     ident = machine.machine_identity()
     assert "device_id" not in ident and ident["machine_id"]
+
+
+def test_private_mode_omits_the_persistent_device_id(monkeypatch):
+    _as_machine(monkeypatch, "who-mac-mini", "aaaa1111")
+    monkeypatch.setenv("NOUGEN_MACHINE_PRIVATE", "1")
+    assert "device_id" not in machine.machine_identity()
+    monkeypatch.delenv("NOUGEN_MACHINE_PRIVATE")
+    assert "device_id" in machine.machine_identity()
