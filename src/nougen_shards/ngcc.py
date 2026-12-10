@@ -200,6 +200,16 @@ class CompiledPacket:
 
 # --------------------------------------------------------------------------- compile
 
+def _default_per_input() -> int:
+    """Shards kept per recall input. NGCC_PER_INPUT overrides; 5 is the logged fallback."""
+    raw = os.environ.get("NGCC_PER_INPUT", "").strip()
+    try:
+        n = int(raw) if raw else 5
+    except ValueError:
+        n = 5
+    return n if n > 0 else 5
+
+
 def _default_cache_dir() -> Path:
     return Path(os.environ.get("NGCC_CACHE_DIR", Path.home() / ".nougen" / "ngcc"))
 
@@ -260,7 +270,7 @@ def compile_stage(
     recall: RecallFn,
     live: str = "",
     deadline_s: float = 20.0,
-    per_input: int = 5,
+    per_input: Optional[int] = None,
     cache_dir: Optional[Path] = None,
     workspace: Optional[Path] = None,
     seen: Optional[Collection[str]] = None,
@@ -293,7 +303,7 @@ def compile_stage(
 
     def _run() -> None:
         try:
-            fut.set_result(_recall(contract, recall, per_input))
+            fut.set_result(_recall(contract, recall, per_input or _default_per_input()))
         except BaseException as exc:  # pylint: disable=broad-except
             fut.set_exception(exc)
 

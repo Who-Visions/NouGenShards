@@ -240,3 +240,14 @@ def test_hung_recall_does_not_block_interpreter_exit(tmp_path):
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=30, env=env)
     assert out.returncode == 0, out.stderr[-500:]
     assert "done" in out.stdout
+
+
+def test_per_input_default_and_env(monkeypatch):
+    from nougen_shards import ngcc as _n
+    monkeypatch.delenv("NGCC_PER_INPUT", raising=False)
+    assert _n._default_per_input() == 5
+    monkeypatch.setenv("NGCC_PER_INPUT", "12")
+    assert _n._default_per_input() == 12
+    for bad in ("0", "-3", "x"):
+        monkeypatch.setenv("NGCC_PER_INPUT", bad)
+        assert _n._default_per_input() == 5
