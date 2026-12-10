@@ -306,6 +306,7 @@ def test_add_trigger_rejects_unknown_events(monkeypatch):
 
 
 def test_identity_carries_the_persisted_device_id(monkeypatch, tmp_path):
+    monkeypatch.delenv("NOUGEN_MACHINE_PRIVATE", raising=False)
     monkeypatch.setenv("NOUGEN_ROOT", str(tmp_path))
     (tmp_path / "machine_id").write_text("device-abc12345\n", encoding="utf-8")
     ident = machine.machine_identity()
