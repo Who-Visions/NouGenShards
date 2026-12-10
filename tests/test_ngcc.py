@@ -251,3 +251,17 @@ def test_per_input_default_and_env(monkeypatch):
     for bad in ("0", "-3", "x"):
         monkeypatch.setenv("NGCC_PER_INPUT", bad)
         assert _n._default_per_input() == 5
+
+
+def test_explicit_per_input_zero_beats_env(monkeypatch, tmp_path):
+    from nougen_shards import ngcc as _n
+    monkeypatch.setenv("NGCC_PER_INPUT", "12")
+    got = {}
+    real = _n._recall
+    def spy(contract, recall, per_input):
+        got["n"] = per_input
+        return real(contract, recall, per_input)
+    monkeypatch.setattr(_n, "_recall", spy)
+    c = _n.StageContract(stage="t", inputs=[_n.StageInput(source="q", why="w")], process=["p"], outputs=["o"], version="1")
+    _n.compile_stage(c, identity="i", routing="r", recall=lambda _q: [], per_input=0, cache_dir=tmp_path)
+    assert got["n"] == 0

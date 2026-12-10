@@ -14,6 +14,7 @@ from nougen_shards import handoff, handoff_triggers, machine, nougen_context
 def setup_handoff_env(monkeypatch):
     with tempfile.TemporaryDirectory() as temp_dir:
         temp_path = Path(temp_dir)
+        monkeypatch.setenv("NOUGEN_ROOT", str(temp_path))  # device_id() writes machine_id here, not ~
         monkeypatch.setattr(handoff, "HANDOFF_DIR", temp_path)
         monkeypatch.setattr(
             nougen_context, "SESSION_DB_PATH", str(temp_path / "context_session.db")
