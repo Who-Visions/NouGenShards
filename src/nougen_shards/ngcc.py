@@ -306,10 +306,11 @@ def compile_stage(
     # A daemon thread, not a ThreadPoolExecutor: executor workers are joined at interpreter
     # exit, so a recall that hangs past the deadline would block the process from exiting.
     fut: cf.Future = cf.Future()
+    limit = per_input if per_input is not None else _default_per_input()
 
     def _run() -> None:
         try:
-            fut.set_result(_recall(contract, recall, per_input if per_input is not None else _default_per_input()))
+            fut.set_result(_recall(contract, recall, limit))
         except BaseException as exc:  # pylint: disable=broad-except
             fut.set_exception(exc)
 
@@ -326,7 +327,8 @@ def compile_stage(
             # Re-check against the falsifications known NOW: a shard disproved after the cache
             # was written must not come back as evidence. Filter only; cached scores were
             # already weighted by rerank, so they are not multiplied again.
-            shards = [s for s in cached if not subconscious.is_falsified(s)]
+            # The cache answers for this call's limit too: per_input=0 must never pull cached shards.
+            shards = [s for s in cached if not subconscious.is_falsified(s)][:max(0, limit)]
             dropped, source = len(cached) - len(shards), "fallback"
         else:
             shards, source = [], "empty"

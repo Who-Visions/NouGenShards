@@ -265,3 +265,14 @@ def test_explicit_per_input_zero_beats_env(monkeypatch, tmp_path):
     c = _n.StageContract(stage="t", inputs=[_n.StageInput(source="q", why="w")], process=["p"], outputs=["o"], version="1")
     _n.compile_stage(c, identity="i", routing="r", recall=lambda _q: [], per_input=0, cache_dir=tmp_path)
     assert got["n"] == 0
+
+
+def test_per_input_zero_skips_cached_fallback(tmp_path):
+    from nougen_shards import ngcc as _n
+    c = _n.StageContract(stage="t0", inputs=[_n.StageInput(source="q", why="w")], process=["p"], outputs=["o"], version="1")
+    hit = [{"id": "CACHED1", "db": 1, "title": "cached-marker", "content": "cached-marker-body", "score": 1.0}]
+    _n.compile_stage(c, identity="i", routing="r", recall=lambda _q: hit, per_input=1, cache_dir=tmp_path)
+    def boom(_q):
+        raise RuntimeError("lane down")
+    pk = _n.compile_stage(c, identity="i", routing="r", recall=boom, per_input=0, cache_dir=tmp_path)
+    assert "cached-marker-body" not in pk.text
