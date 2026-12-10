@@ -425,8 +425,6 @@ Ambiguities resolved (documented here, at the point of decision):
 
 import cmath
 import html
-import math
-
 __all__ = ["dataviz_svg", "fft_magnitudes", "spectrum_bins"]
 
 
@@ -778,8 +776,6 @@ Instrument #9 -- token-window caption paginator
     Greedy word -> line -> page packing for timed caption tokens.
 """
 
-
-import math
 
 __all__ = ["spring_value", "spring_progress", "paginate_captions", "page_at_time"]
 
