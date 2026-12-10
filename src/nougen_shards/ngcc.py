@@ -200,6 +200,10 @@ class CompiledPacket:
 
 # --------------------------------------------------------------------------- compile
 
+class _SkipRecall(Exception):
+    """per_input=0: no recall and no cache fallback."""
+
+
 def _default_per_input() -> int:
     """Shards kept per recall input. NGCC_PER_INPUT overrides; 5 is the fallback, logged when the env value is invalid."""
     raw = os.environ.get("NGCC_PER_INPUT", "").strip()
@@ -307,6 +311,8 @@ def compile_stage(
     # exit, so a recall that hangs past the deadline would block the process from exiting.
     fut: cf.Future = cf.Future()
     limit = per_input if per_input is not None else _default_per_input()
+    if limit < 0:
+        raise ValueError(f"per_input must be >= 0, got {limit}")
 
     def _run() -> None:
         try:
@@ -314,21 +320,28 @@ def compile_stage(
         except BaseException as exc:  # pylint: disable=broad-except
             fut.set_exception(exc)
 
-    threading.Thread(target=_run, name="ngcc-recall", daemon=True).start()
+    if limit == 0:
+        # Zero means no recalled shards at all: skip the lane and the last-good cache.
+        source = "empty"
+    else:
+        threading.Thread(target=_run, name="ngcc-recall", daemon=True).start()
     try:
+        if limit == 0:
+            raise _SkipRecall()
         shards, dropped = fut.result(timeout=deadline_s)
         cache_dir.mkdir(parents=True, exist_ok=True)
         tmp = cpath.with_suffix(".tmp")
         tmp.write_text(json.dumps({"shards": shards}, default=str))
         os.replace(tmp, cpath)
+    except _SkipRecall:
+        pass
     except Exception:  # timeout or a failing lane: never block the stage
         if cpath.exists():
             cached = json.loads(cpath.read_text())["shards"]
             # Re-check against the falsifications known NOW: a shard disproved after the cache
             # was written must not come back as evidence. Filter only; cached scores were
             # already weighted by rerank, so they are not multiplied again.
-            # The cache answers for this call's limit too: per_input=0 must never pull cached shards.
-            shards = [s for s in cached if not subconscious.is_falsified(s)][:max(0, limit)]
+            shards = [s for s in cached if not subconscious.is_falsified(s)]
             dropped, source = len(cached) - len(shards), "fallback"
         else:
             shards, source = [], "empty"
