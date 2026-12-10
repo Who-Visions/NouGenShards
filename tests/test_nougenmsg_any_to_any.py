@@ -45,6 +45,22 @@ def test_delivery_status_never_says_delivered_for_an_unverified_or_empty_route()
     assert delivery_status({"results": {"codex": "Errored jobs: 0, all clear"}}) == "delivered"
 
 
+def test_delivery_status_inbox_only_drop_is_queued_not_delivered():
+    # Shapes AgentPinger returns when the live pipe misses and only a file is written.
+    codex_drop = {"status": "dropped", "file": "/tmp/codex/ping_1.json", "pipe_delivered": False}
+    agy_drop = {"status": "dropped", "files": ["/tmp/agy/a.json"], "primary": "/tmp/agy/a.json",
+                "pipe_delivered": False}
+    codex_saved = {"status": "saved", "file": "/tmp/codex/m.json", "pipe_delivered": False,
+                   "delivery_verified": False, "error": "codex pipe receiver not listening"}
+    tenant_claude = {"status": "saved", "file": "/tmp/claude/p.json", "pipe_delivered": False,
+                     "tenant_scope": "file-inbox-only"}
+    for route in (codex_drop, agy_drop, codex_saved, tenant_claude):
+        assert delivery_status({"results": {"lane": route}}) == "queued"
+    piped = {"status": "delivered", "files": ["/tmp/agy/a.json"], "pipe_delivered": True}
+    assert delivery_status({"results": {"antigravity": piped}}) == "delivered"
+    assert delivery_status({"results": {"antigravity": piped, "codex": codex_drop}}) == "queued"
+
+
 def test_keymaker_failure_is_logged_not_silent(monkeypatch, caplog):
     import sys as _sys
     import types as _types
