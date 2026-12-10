@@ -316,13 +316,21 @@ def test_identity_carries_the_persisted_device_id(monkeypatch, tmp_path):
 
 def test_identity_survives_a_failing_device_id(monkeypatch):
     from nougen_shards import fleet_nodes
+    monkeypatch.delenv("NOUGEN_MACHINE_PRIVATE", raising=False)
+    calls = []
     def boom():
+        calls.append(1)
         raise RuntimeError("no id")
     monkeypatch.setattr(fleet_nodes, "device_id", boom)
     ident = machine.machine_identity()
-    assert "device_id" not in ident and ident["machine_id"]
+    assert calls and "device_id" not in ident and ident["machine_id"]
 
 
 def test_private_mode_omits_device_id(monkeypatch):
+    from nougen_shards import fleet_nodes
+    calls = []
+    monkeypatch.setattr(fleet_nodes, "device_id", lambda: calls.append(1) or "device-x")
     monkeypatch.setenv("NOUGEN_MACHINE_PRIVATE", "1")
-    assert "device_id" not in machine.machine_identity()
+    assert "device_id" not in machine.machine_identity() and not calls
+    monkeypatch.delenv("NOUGEN_MACHINE_PRIVATE")
+    assert machine.machine_identity()["device_id"] == "device-x" and calls  # control

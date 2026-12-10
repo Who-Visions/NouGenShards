@@ -216,7 +216,7 @@ def _default_per_input() -> int:
     if n > 0:
         return n
     import logging
-    logging.getLogger(__name__).warning("NGCC_PER_INPUT=%r is not a positive int; using 5", raw)
+    logging.getLogger(__name__).warning("NGCC_PER_INPUT is not a positive int; using 5")
     return 5
 
 
