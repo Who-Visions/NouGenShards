@@ -9,7 +9,6 @@ unstated rights must surface as rights-unverified, never as authorization.
 """
 
 import hashlib
-import json
 import re
 from pathlib import Path
 

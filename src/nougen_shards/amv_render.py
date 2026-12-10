@@ -200,7 +200,7 @@ def build_filtergraph(manifest: AMVManifest) -> str:
                 f"setpts=PTS-STARTPTS,format=yuv420p[{label}]"
             )
         else:
-            asset = assets[edit.asset_id]
+            assets[edit.asset_id]
             chains.append(
                 f"[{asset_index[edit.asset_id]}:v]"
                 f"trim=start_frame={edit.source_in_frame}:end_frame={edit.source_out_frame},"
