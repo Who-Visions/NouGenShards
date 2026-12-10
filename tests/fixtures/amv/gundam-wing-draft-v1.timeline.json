@@ -2,7 +2,7 @@
   "schema_version": "nougenamv.timeline.v1",
   "project": "Gundam Wing x Ecstasy Of Gold",
   "render_status": "complete",
-  "audio_path": "/Users/kushboygroup/.nougen/audio/Metallica_-_Ecstasy_Of_Gold_a41bERTFBUI.webm",
+  "audio_path": "/Users/<user>/.nougen/audio/Metallica_-_Ecstasy_Of_Gold_a41bERTFBUI.webm",
   "audio_sha256": "4c55c486f7f631ea4d8915b4451494dca945bae56d3f7189ad45de3bf2645603",
   "audio_duration_seconds": 236.941,
   "audio_offset_seconds": 0,
@@ -26,43 +26,43 @@
     "fade_out_seconds": 2.0
   },
   "source_hashes": {
-    "/Users/kushboygroup/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 07 [1080p] [x265] [pseudo].mkv": "68702c4ead3c464d05b81f5c1b677d9bf478a97b93c81093c34efe221489d5be",
-    "/Users/kushboygroup/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 08 [1080p] [x265] [pseudo].mkv": "ada37f0a895c757108c74c416f71fcff518da20beac26d2cddf84f0ef246b668",
-    "/Users/kushboygroup/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 09 [1080p] [x265] [pseudo].mkv": "362121a804570864e56dde5b0a45e00ec40e07a3f6971b3605e930d4726e34ed",
-    "/Users/kushboygroup/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 10 [1080p] [x265] [pseudo].mkv": "7f451960cebb9ce189fa3f3162c1672d963d23a279f3e26f4da1eb2e6943787b",
-    "/Users/kushboygroup/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 12 [1080p] [x265] [pseudo].mkv": "3e17bcc38fff09ab20f94b39baa834ae7db8a88ade6d444f74080357b0271197",
-    "/Users/kushboygroup/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 16 [1080p] [x265] [pseudo].mkv": "af604faaf70ff595b49d25f1da68739abce1984985a5825b75647d43d7dd1636",
-    "/Users/kushboygroup/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 17 [1080p] [x265] [pseudo].mkv": "ed527673d2c27eab008a6610c3e6e29b7bc1f0d432d7efc4535b9afd91acd633",
-    "/Users/kushboygroup/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 18 [1080p] [x265] [pseudo].mkv": "05daa64b1f3e08272e054e70a007f1a53c0c1e0810ece9bfd8f5acf73d56b35c",
-    "/Users/kushboygroup/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 21 [1080p] [x265] [pseudo].mkv": "2842c6df6b974440eed54f3cfd2683ff8242a1bb220ed40b61f234623a96f094",
-    "/Users/kushboygroup/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 23 [1080p] [x265] [pseudo].mkv": "0b212ad386be53dd3ca266f904264abc647977c0c6bf6bfe1d63c94d6c571462",
-    "/Users/kushboygroup/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 24 [1080p] [x265] [pseudo].mkv": "8792117730e3f0081b6b41f74d16f50d89c58321cfd55665078e4d89207399dd",
-    "/Users/kushboygroup/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 25 [1080p] [x265] [pseudo].mkv": "1ae1138709583c75718ae943d0d7d4ccb7a90b83796e7e2cf1ed4250e59ea21a",
-    "/Users/kushboygroup/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 27 [1080p] [x265] [pseudo].mkv": "d6b173af77d6d6a4914355475a10638908d740bc499a54e766aec7bbb0c073e7",
-    "/Users/kushboygroup/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 28 [1080p] [x265] [pseudo].mkv": "91325852cbbbd97270a1a6de055b0247f9502f39103d8bb259f2f3e6225e2395",
-    "/Users/kushboygroup/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 30 [1080p] [x265] [pseudo].mkv": "21bed69b773817ba6ed056dfb9a774e9260e4941400cf5a9093e3309d92fc53c",
-    "/Users/kushboygroup/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 31 [1080p] [x265] [pseudo].mkv": "818371edb3fdd4c5c37eb5ab42e08ee670839fd25e4bc4acab6c333c2c4a34e8",
-    "/Users/kushboygroup/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 32 [1080p] [x265] [pseudo].mkv": "b1afdef9c5c45072cbdea42b83fd920156f5583ffb014329aa6357f951d915cf",
-    "/Users/kushboygroup/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 33 [1080p] [x265] [pseudo].mkv": "0a6f941b226442fbc8fa3e9b2a94df903b42f71ea31993e101aa4e4c1adc919a",
-    "/Users/kushboygroup/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 34 [1080p] [x265] [pseudo].mkv": "30d591c52f06cfb0cc316a0bd1d1f4496a472a6c2cee7e6f6338e77d3e00d636",
-    "/Users/kushboygroup/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 36 [1080p] [x265] [pseudo].mkv": "458fed80ee01686217b8caa83a96a2bba24cc55f18536ddaf8447088b428c83c",
-    "/Users/kushboygroup/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 37 [1080p] [x265] [pseudo].mkv": "ffd0545ed84596be5281a56f91a9931a5772a303c4b9a9c249406da36cb60bd9",
-    "/Users/kushboygroup/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 38 [1080p] [x265] [pseudo].mkv": "020bc97a0414fbc23578b68b83138d8ca31cd6b75f0045fa733e2da2dc73e325",
-    "/Users/kushboygroup/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 39 [1080p] [x265] [pseudo].mkv": "23bf9be108f4db83afd1491bde465c33335baa3cd1d2ea2f1f6c532a016e9256",
-    "/Users/kushboygroup/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 40 [1080p] [x265] [pseudo].mkv": "a80eb1f1f846295b134ac722d50ee863e124f915ad9fef4a54e9a18a40b195bf",
-    "/Users/kushboygroup/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 41 [1080p] [x265] [pseudo].mkv": "3783f643898d284013b0f1f4a6d2bb77bf63024ee3233305b6f741c19eee086e",
-    "/Users/kushboygroup/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 42 [1080p] [x265] [pseudo].mkv": "6c051b2f5ca0b6aeb707a76a78f9059dafce244456e28287c98e637e4251cfb5",
-    "/Users/kushboygroup/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 43 [1080p] [x265] [pseudo].mkv": "5b3052680596c76ff7d7536ffd09e29801ac71083a8e8d2fef437c848476394d",
-    "/Users/kushboygroup/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 44 [1080p] [x265] [pseudo].mkv": "79da881e551429a63f6b1b77e28506e8c5b724523f49595dc9a100df78aa98a7",
-    "/Users/kushboygroup/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 45 [1080p] [x265] [pseudo].mkv": "2af33bda7adb992664efa29ec95c41f21830c02680bcaa5f1d7ea42f42032860",
-    "/Users/kushboygroup/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 47 [1080p] [x265] [pseudo].mkv": "087531ab87fe76ea918523f7384253e234f7ce8313d65b454f4a3cc0e73cb7d7",
-    "/Users/kushboygroup/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 49 [1080p] [x265] [pseudo].mkv": "d72af073273f9c11f8a6157cba7e252b3e4c584fa722e8ec38dcc610e16c7397"
+    "/Users/<user>/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 07 [1080p] [x265] [pseudo].mkv": "68702c4ead3c464d05b81f5c1b677d9bf478a97b93c81093c34efe221489d5be",
+    "/Users/<user>/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 08 [1080p] [x265] [pseudo].mkv": "ada37f0a895c757108c74c416f71fcff518da20beac26d2cddf84f0ef246b668",
+    "/Users/<user>/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 09 [1080p] [x265] [pseudo].mkv": "362121a804570864e56dde5b0a45e00ec40e07a3f6971b3605e930d4726e34ed",
+    "/Users/<user>/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 10 [1080p] [x265] [pseudo].mkv": "7f451960cebb9ce189fa3f3162c1672d963d23a279f3e26f4da1eb2e6943787b",
+    "/Users/<user>/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 12 [1080p] [x265] [pseudo].mkv": "3e17bcc38fff09ab20f94b39baa834ae7db8a88ade6d444f74080357b0271197",
+    "/Users/<user>/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 16 [1080p] [x265] [pseudo].mkv": "af604faaf70ff595b49d25f1da68739abce1984985a5825b75647d43d7dd1636",
+    "/Users/<user>/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 17 [1080p] [x265] [pseudo].mkv": "ed527673d2c27eab008a6610c3e6e29b7bc1f0d432d7efc4535b9afd91acd633",
+    "/Users/<user>/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 18 [1080p] [x265] [pseudo].mkv": "05daa64b1f3e08272e054e70a007f1a53c0c1e0810ece9bfd8f5acf73d56b35c",
+    "/Users/<user>/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 21 [1080p] [x265] [pseudo].mkv": "2842c6df6b974440eed54f3cfd2683ff8242a1bb220ed40b61f234623a96f094",
+    "/Users/<user>/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 23 [1080p] [x265] [pseudo].mkv": "0b212ad386be53dd3ca266f904264abc647977c0c6bf6bfe1d63c94d6c571462",
+    "/Users/<user>/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 24 [1080p] [x265] [pseudo].mkv": "8792117730e3f0081b6b41f74d16f50d89c58321cfd55665078e4d89207399dd",
+    "/Users/<user>/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 25 [1080p] [x265] [pseudo].mkv": "1ae1138709583c75718ae943d0d7d4ccb7a90b83796e7e2cf1ed4250e59ea21a",
+    "/Users/<user>/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 27 [1080p] [x265] [pseudo].mkv": "d6b173af77d6d6a4914355475a10638908d740bc499a54e766aec7bbb0c073e7",
+    "/Users/<user>/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 28 [1080p] [x265] [pseudo].mkv": "91325852cbbbd97270a1a6de055b0247f9502f39103d8bb259f2f3e6225e2395",
+    "/Users/<user>/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 30 [1080p] [x265] [pseudo].mkv": "21bed69b773817ba6ed056dfb9a774e9260e4941400cf5a9093e3309d92fc53c",
+    "/Users/<user>/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 31 [1080p] [x265] [pseudo].mkv": "818371edb3fdd4c5c37eb5ab42e08ee670839fd25e4bc4acab6c333c2c4a34e8",
+    "/Users/<user>/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 32 [1080p] [x265] [pseudo].mkv": "b1afdef9c5c45072cbdea42b83fd920156f5583ffb014329aa6357f951d915cf",
+    "/Users/<user>/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 33 [1080p] [x265] [pseudo].mkv": "0a6f941b226442fbc8fa3e9b2a94df903b42f71ea31993e101aa4e4c1adc919a",
+    "/Users/<user>/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 34 [1080p] [x265] [pseudo].mkv": "30d591c52f06cfb0cc316a0bd1d1f4496a472a6c2cee7e6f6338e77d3e00d636",
+    "/Users/<user>/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 36 [1080p] [x265] [pseudo].mkv": "458fed80ee01686217b8caa83a96a2bba24cc55f18536ddaf8447088b428c83c",
+    "/Users/<user>/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 37 [1080p] [x265] [pseudo].mkv": "ffd0545ed84596be5281a56f91a9931a5772a303c4b9a9c249406da36cb60bd9",
+    "/Users/<user>/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 38 [1080p] [x265] [pseudo].mkv": "020bc97a0414fbc23578b68b83138d8ca31cd6b75f0045fa733e2da2dc73e325",
+    "/Users/<user>/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 39 [1080p] [x265] [pseudo].mkv": "23bf9be108f4db83afd1491bde465c33335baa3cd1d2ea2f1f6c532a016e9256",
+    "/Users/<user>/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 40 [1080p] [x265] [pseudo].mkv": "a80eb1f1f846295b134ac722d50ee863e124f915ad9fef4a54e9a18a40b195bf",
+    "/Users/<user>/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 41 [1080p] [x265] [pseudo].mkv": "3783f643898d284013b0f1f4a6d2bb77bf63024ee3233305b6f741c19eee086e",
+    "/Users/<user>/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 42 [1080p] [x265] [pseudo].mkv": "6c051b2f5ca0b6aeb707a76a78f9059dafce244456e28287c98e637e4251cfb5",
+    "/Users/<user>/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 43 [1080p] [x265] [pseudo].mkv": "5b3052680596c76ff7d7536ffd09e29801ac71083a8e8d2fef437c848476394d",
+    "/Users/<user>/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 44 [1080p] [x265] [pseudo].mkv": "79da881e551429a63f6b1b77e28506e8c5b724523f49595dc9a100df78aa98a7",
+    "/Users/<user>/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 45 [1080p] [x265] [pseudo].mkv": "2af33bda7adb992664efa29ec95c41f21830c02680bcaa5f1d7ea42f42032860",
+    "/Users/<user>/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 47 [1080p] [x265] [pseudo].mkv": "087531ab87fe76ea918523f7384253e234f7ce8313d65b454f4a3cc0e73cb7d7",
+    "/Users/<user>/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 49 [1080p] [x265] [pseudo].mkv": "d72af073273f9c11f8a6157cba7e252b3e4c584fa722e8ec38dcc610e16c7397"
   },
   "edits": [
     {
       "title": "E44 pilot/Gundam setup",
       "episode": 44,
-      "source_path": "/Users/kushboygroup/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 44 [1080p] [x265] [pseudo].mkv",
+      "source_path": "/Users/<user>/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 44 [1080p] [x265] [pseudo].mkv",
       "source_in_seconds": 533,
       "source_in_frame": 12779,
       "duration_seconds_nominal": 7,
@@ -76,7 +76,7 @@
     {
       "title": "E33 mobile suit/control-room beat",
       "episode": 33,
-      "source_path": "/Users/kushboygroup/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 33 [1080p] [x265] [pseudo].mkv",
+      "source_path": "/Users/<user>/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 33 [1080p] [x265] [pseudo].mkv",
       "source_in_seconds": 1305,
       "source_in_frame": 31289,
       "duration_seconds_nominal": 7,
@@ -90,7 +90,7 @@
     {
       "title": "E30 ground engagement",
       "episode": 30,
-      "source_path": "/Users/kushboygroup/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 30 [1080p] [x265] [pseudo].mkv",
+      "source_path": "/Users/<user>/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 30 [1080p] [x265] [pseudo].mkv",
       "source_in_seconds": 574,
       "source_in_frame": 13762,
       "duration_seconds_nominal": 8,
@@ -104,7 +104,7 @@
     {
       "title": "E18 exchange of fire",
       "episode": 18,
-      "source_path": "/Users/kushboygroup/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 18 [1080p] [x265] [pseudo].mkv",
+      "source_path": "/Users/<user>/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 18 [1080p] [x265] [pseudo].mkv",
       "source_in_seconds": 331,
       "source_in_frame": 7936,
       "duration_seconds_nominal": 8,
@@ -118,7 +118,7 @@
     {
       "title": "E08 close combat",
       "episode": 8,
-      "source_path": "/Users/kushboygroup/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 08 [1080p] [x265] [pseudo].mkv",
+      "source_path": "/Users/<user>/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 08 [1080p] [x265] [pseudo].mkv",
       "source_in_seconds": 1308,
       "source_in_frame": 31361,
       "duration_seconds_nominal": 8,
@@ -132,7 +132,7 @@
     {
       "title": "E24 moving engagement",
       "episode": 24,
-      "source_path": "/Users/kushboygroup/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 24 [1080p] [x265] [pseudo].mkv",
+      "source_path": "/Users/<user>/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 24 [1080p] [x265] [pseudo].mkv",
       "source_in_seconds": 818,
       "source_in_frame": 19612,
       "duration_seconds_nominal": 8,
@@ -146,7 +146,7 @@
     {
       "title": "E10 battlefield firing line",
       "episode": 10,
-      "source_path": "/Users/kushboygroup/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 10 [1080p] [x265] [pseudo].mkv",
+      "source_path": "/Users/<user>/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 10 [1080p] [x265] [pseudo].mkv",
       "source_in_seconds": 773,
       "source_in_frame": 18533,
       "duration_seconds_nominal": 7,
@@ -160,7 +160,7 @@
     {
       "title": "E07 ground mobile-suit clash",
       "episode": 7,
-      "source_path": "/Users/kushboygroup/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 07 [1080p] [x265] [pseudo].mkv",
+      "source_path": "/Users/<user>/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 07 [1080p] [x265] [pseudo].mkv",
       "source_in_seconds": 897,
       "source_in_frame": 21506,
       "duration_seconds_nominal": 7,
@@ -174,7 +174,7 @@
     {
       "title": "E09 formation and explosion",
       "episode": 9,
-      "source_path": "/Users/kushboygroup/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 09 [1080p] [x265] [pseudo].mkv",
+      "source_path": "/Users/<user>/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 09 [1080p] [x265] [pseudo].mkv",
       "source_in_seconds": 1133,
       "source_in_frame": 27165,
       "duration_seconds_nominal": 7,
@@ -188,7 +188,7 @@
     {
       "title": "E12 forest beam-saber fight",
       "episode": 12,
-      "source_path": "/Users/kushboygroup/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 12 [1080p] [x265] [pseudo].mkv",
+      "source_path": "/Users/<user>/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 12 [1080p] [x265] [pseudo].mkv",
       "source_in_seconds": 1137,
       "source_in_frame": 27261,
       "duration_seconds_nominal": 7,
@@ -202,7 +202,7 @@
     {
       "title": "E17 aerial exchange",
       "episode": 17,
-      "source_path": "/Users/kushboygroup/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 17 [1080p] [x265] [pseudo].mkv",
+      "source_path": "/Users/<user>/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 17 [1080p] [x265] [pseudo].mkv",
       "source_in_seconds": 893,
       "source_in_frame": 21411,
       "duration_seconds_nominal": 7,
@@ -216,7 +216,7 @@
     {
       "title": "E21 space formation attack",
       "episode": 21,
-      "source_path": "/Users/kushboygroup/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 21 [1080p] [x265] [pseudo].mkv",
+      "source_path": "/Users/<user>/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 21 [1080p] [x265] [pseudo].mkv",
       "source_in_seconds": 419,
       "source_in_frame": 10046,
       "duration_seconds_nominal": 7,
@@ -230,7 +230,7 @@
     {
       "title": "E23 crossfire impact",
       "episode": 23,
-      "source_path": "/Users/kushboygroup/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 23 [1080p] [x265] [pseudo].mkv",
+      "source_path": "/Users/<user>/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 23 [1080p] [x265] [pseudo].mkv",
       "source_in_seconds": 655,
       "source_in_frame": 15704,
       "duration_seconds_nominal": 7,
@@ -244,7 +244,7 @@
     {
       "title": "E25 space weapon attack",
       "episode": 25,
-      "source_path": "/Users/kushboygroup/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 25 [1080p] [x265] [pseudo].mkv",
+      "source_path": "/Users/<user>/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 25 [1080p] [x265] [pseudo].mkv",
       "source_in_seconds": 175,
       "source_in_frame": 4196,
       "duration_seconds_nominal": 7,
@@ -258,7 +258,7 @@
     {
       "title": "E28 sustained incoming fire",
       "episode": 28,
-      "source_path": "/Users/kushboygroup/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 28 [1080p] [x265] [pseudo].mkv",
+      "source_path": "/Users/<user>/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 28 [1080p] [x265] [pseudo].mkv",
       "source_in_seconds": 415,
       "source_in_frame": 9950,
       "duration_seconds_nominal": 7,
@@ -272,7 +272,7 @@
     {
       "title": "E16 aerial impact",
       "episode": 16,
-      "source_path": "/Users/kushboygroup/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 16 [1080p] [x265] [pseudo].mkv",
+      "source_path": "/Users/<user>/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 16 [1080p] [x265] [pseudo].mkv",
       "source_in_seconds": 1254,
       "source_in_frame": 30066,
       "duration_seconds_nominal": 7,
@@ -286,7 +286,7 @@
     {
       "title": "E27 mobile-suit attack",
       "episode": 27,
-      "source_path": "/Users/kushboygroup/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 27 [1080p] [x265] [pseudo].mkv",
+      "source_path": "/Users/<user>/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 27 [1080p] [x265] [pseudo].mkv",
       "source_in_seconds": 824,
       "source_in_frame": 19756,
       "duration_seconds_nominal": 7,
@@ -300,7 +300,7 @@
     {
       "title": "E31 space battle",
       "episode": 31,
-      "source_path": "/Users/kushboygroup/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 31 [1080p] [x265] [pseudo].mkv",
+      "source_path": "/Users/<user>/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 31 [1080p] [x265] [pseudo].mkv",
       "source_in_seconds": 1019,
       "source_in_frame": 24432,
       "duration_seconds_nominal": 7,
@@ -314,7 +314,7 @@
     {
       "title": "E32 blast insert",
       "episode": 32,
-      "source_path": "/Users/kushboygroup/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 32 [1080p] [x265] [pseudo].mkv",
+      "source_path": "/Users/<user>/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 32 [1080p] [x265] [pseudo].mkv",
       "source_in_seconds": 1013,
       "source_in_frame": 24288,
       "duration_seconds_nominal": 5,
@@ -328,7 +328,7 @@
     {
       "title": "E30 second ground angle",
       "episode": 30,
-      "source_path": "/Users/kushboygroup/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 30 [1080p] [x265] [pseudo].mkv",
+      "source_path": "/Users/<user>/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 30 [1080p] [x265] [pseudo].mkv",
       "source_in_seconds": 533,
       "source_in_frame": 12779,
       "duration_seconds_nominal": 7,
@@ -342,7 +342,7 @@
     {
       "title": "E36 smoke and saber impact",
       "episode": 36,
-      "source_path": "/Users/kushboygroup/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 36 [1080p] [x265] [pseudo].mkv",
+      "source_path": "/Users/<user>/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 36 [1080p] [x265] [pseudo].mkv",
       "source_in_seconds": 419,
       "source_in_frame": 10046,
       "duration_seconds_nominal": 7,
@@ -356,7 +356,7 @@
     {
       "title": "E37 waterline attack",
       "episode": 37,
-      "source_path": "/Users/kushboygroup/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 37 [1080p] [x265] [pseudo].mkv",
+      "source_path": "/Users/<user>/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 37 [1080p] [x265] [pseudo].mkv",
       "source_in_seconds": 657,
       "source_in_frame": 15752,
       "duration_seconds_nominal": 7,
@@ -370,7 +370,7 @@
     {
       "title": "E38 space firefight",
       "episode": 38,
-      "source_path": "/Users/kushboygroup/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 38 [1080p] [x265] [pseudo].mkv",
+      "source_path": "/Users/<user>/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 38 [1080p] [x265] [pseudo].mkv",
       "source_in_seconds": 173,
       "source_in_frame": 4148,
       "duration_seconds_nominal": 7,
@@ -384,7 +384,7 @@
     {
       "title": "E40 bombardment",
       "episode": 40,
-      "source_path": "/Users/kushboygroup/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 40 [1080p] [x265] [pseudo].mkv",
+      "source_path": "/Users/<user>/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 40 [1080p] [x265] [pseudo].mkv",
       "source_in_seconds": 893,
       "source_in_frame": 21411,
       "duration_seconds_nominal": 7,
@@ -398,7 +398,7 @@
     {
       "title": "E41 beam-saber duel",
       "episode": 41,
-      "source_path": "/Users/kushboygroup/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 41 [1080p] [x265] [pseudo].mkv",
+      "source_path": "/Users/<user>/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 41 [1080p] [x265] [pseudo].mkv",
       "source_in_seconds": 1019,
       "source_in_frame": 24432,
       "duration_seconds_nominal": 7,
@@ -412,7 +412,7 @@
     {
       "title": "E42 beam-saber impact",
       "episode": 42,
-      "source_path": "/Users/kushboygroup/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 42 [1080p] [x265] [pseudo].mkv",
+      "source_path": "/Users/<user>/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 42 [1080p] [x265] [pseudo].mkv",
       "source_in_seconds": 897,
       "source_in_frame": 21506,
       "duration_seconds_nominal": 7,
@@ -426,7 +426,7 @@
     {
       "title": "E43 close-range attack",
       "episode": 43,
-      "source_path": "/Users/kushboygroup/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 43 [1080p] [x265] [pseudo].mkv",
+      "source_path": "/Users/<user>/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 43 [1080p] [x265] [pseudo].mkv",
       "source_in_seconds": 893,
       "source_in_frame": 21411,
       "duration_seconds_nominal": 7,
@@ -440,7 +440,7 @@
     {
       "title": "E39 combat accent",
       "episode": 39,
-      "source_path": "/Users/kushboygroup/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 39 [1080p] [x265] [pseudo].mkv",
+      "source_path": "/Users/<user>/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 39 [1080p] [x265] [pseudo].mkv",
       "source_in_seconds": 1307,
       "source_in_frame": 31337,
       "duration_seconds_nominal": 6,
@@ -454,7 +454,7 @@
     {
       "title": "E43 crossing attack",
       "episode": 43,
-      "source_path": "/Users/kushboygroup/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 43 [1080p] [x265] [pseudo].mkv",
+      "source_path": "/Users/<user>/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 43 [1080p] [x265] [pseudo].mkv",
       "source_in_seconds": 1061,
       "source_in_frame": 25439,
       "duration_seconds_nominal": 6,
@@ -468,7 +468,7 @@
     {
       "title": "E45 attack breakthrough",
       "episode": 45,
-      "source_path": "/Users/kushboygroup/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 45 [1080p] [x265] [pseudo].mkv",
+      "source_path": "/Users/<user>/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 45 [1080p] [x265] [pseudo].mkv",
       "source_in_seconds": 899,
       "source_in_frame": 21554,
       "duration_seconds_nominal": 7,
@@ -482,7 +482,7 @@
     {
       "title": "E49 final duel",
       "episode": 49,
-      "source_path": "/Users/kushboygroup/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 49 [1080p] [x265] [pseudo].mkv",
+      "source_path": "/Users/<user>/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 49 [1080p] [x265] [pseudo].mkv",
       "source_in_seconds": 655,
       "source_in_frame": 15704,
       "duration_seconds_nominal": 7,
@@ -496,7 +496,7 @@
     {
       "title": "E45 sustained combat",
       "episode": 45,
-      "source_path": "/Users/kushboygroup/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 45 [1080p] [x265] [pseudo].mkv",
+      "source_path": "/Users/<user>/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 45 [1080p] [x265] [pseudo].mkv",
       "source_in_seconds": 1064,
       "source_in_frame": 25510,
       "duration_seconds_nominal": 8,
@@ -510,7 +510,7 @@
     {
       "title": "E47 beam volleys",
       "episode": 47,
-      "source_path": "/Users/kushboygroup/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 47 [1080p] [x265] [pseudo].mkv",
+      "source_path": "/Users/<user>/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 47 [1080p] [x265] [pseudo].mkv",
       "source_in_seconds": 333,
       "source_in_frame": 7984,
       "duration_seconds_nominal": 7.941,
@@ -524,7 +524,7 @@
     {
       "title": "E34 hero close",
       "episode": 34,
-      "source_path": "/Users/kushboygroup/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 34 [1080p] [x265] [pseudo].mkv",
+      "source_path": "/Users/<user>/Downloads/[AnimeRG] Mobile Suit Gundam Wing (Complete Series) 01-49 [1080p] [DUAL-AUDIO] [BD] [HEVC] [x265] [pseudo]/[AnimeRG] Gundam Wing - 34 [1080p] [x265] [pseudo].mkv",
       "source_in_seconds": 899,
       "source_in_frame": 21554,
       "duration_seconds_nominal": 4,
@@ -536,7 +536,7 @@
       "source_sha256": "30d591c52f06cfb0cc316a0bd1d1f4496a472a6c2cee7e6f6338e77d3e00d636"
     }
   ],
-  "output_path": "/Users/kushboygroup/.nougen/amv/gundam-wing/rendered/NouGenAMV_GundamWing_EcstasyOfGold_Draft_v1.mp4",
+  "output_path": "/Users/<user>/.nougen/amv/gundam-wing/rendered/NouGenAMV_GundamWing_EcstasyOfGold_Draft_v1.mp4",
   "render_exit_code": 0,
   "output_bytes": 126633832
 }

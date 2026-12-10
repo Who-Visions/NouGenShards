@@ -160,7 +160,7 @@ def test_real_wing_timeline_imports_all_34_cuts():
         load_timeline(WING_TIMELINE),
         source_fps=(24000, 1001),
         audio_sample_rate_hz=48000,
-        strip_prefix="/Users/kushboygroup/",
+        strip_prefix="/Users/<user>/",
     )
     assert result.edit_count == 34
     assert result.asset_count == 31
@@ -187,10 +187,10 @@ def test_real_wing_timeline_refuses_to_guess():
     timeline = load_timeline(WING_TIMELINE)
     with pytest.raises(TimelineImportError, match="frame rate"):
         import_timeline(timeline, audio_sample_rate_hz=48000,
-                        strip_prefix="/Users/kushboygroup/")
+                        strip_prefix="/Users/<user>/")
     with pytest.raises(TimelineImportError, match="sample rate"):
         import_timeline(timeline, source_fps=(24000, 1001),
-                        strip_prefix="/Users/kushboygroup/")
+                        strip_prefix="/Users/<user>/")
     with pytest.raises(TimelineImportError, match="strip-prefix"):
         import_timeline(timeline, source_fps=(24000, 1001),
                         audio_sample_rate_hz=48000)

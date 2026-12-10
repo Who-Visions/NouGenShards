@@ -5,7 +5,7 @@ are the real session artifacts of the Gundam Wing x "Ecstasy of Gold" AMV
 draft v1 (rendered 2025-10-09), pulled from the operator's Mac mini on
 2026-12-09.
 
-- Source machine: Mac mini, `/Users/kushboygroup/.nougen/amv/gundam-wing/`
+- Source machine: Mac mini, `/Users/<user>/.nougen/amv/gundam-wing/`
   (timeline + filtergraph lived beside the rendered draft in `rendered/`;
   the draft's render log was 0 bytes).
 - The timeline is schema `nougenamv.timeline.v1`: 34 edits, 31 hashed source
