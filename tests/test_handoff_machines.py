@@ -302,3 +302,20 @@ def test_add_trigger_rejects_unknown_events(monkeypatch):
     _as_machine(monkeypatch, "who-pc", "bbbb2222")
     with pytest.raises(ValueError):
         handoff_triggers.add_trigger("bad", run="true", events=["exploded"])
+
+
+def test_identity_carries_the_persisted_device_id(monkeypatch, tmp_path):
+    monkeypatch.setenv("NOUGEN_ROOT", str(tmp_path))
+    (tmp_path / "machine_id").write_text("device-abc12345\n", encoding="utf-8")
+    ident = machine.machine_identity()
+    assert ident["device_id"] == "device-abc12345"
+    assert ident["machine_id"] == machine.machine_id()  # the hash stamp is unchanged
+
+
+def test_identity_survives_a_failing_device_id(monkeypatch):
+    from nougen_shards import fleet_nodes
+    def boom():
+        raise RuntimeError("no id")
+    monkeypatch.setattr(fleet_nodes, "device_id", boom)
+    ident = machine.machine_identity()
+    assert "device_id" not in ident and ident["machine_id"]
