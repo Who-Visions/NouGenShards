@@ -320,3 +320,8 @@ def test_identity_survives_a_failing_device_id(monkeypatch):
     monkeypatch.setattr(fleet_nodes, "device_id", boom)
     ident = machine.machine_identity()
     assert "device_id" not in ident and ident["machine_id"]
+
+
+def test_private_mode_omits_device_id(monkeypatch):
+    monkeypatch.setenv("NOUGEN_MACHINE_PRIVATE", "1")
+    assert "device_id" not in machine.machine_identity()
