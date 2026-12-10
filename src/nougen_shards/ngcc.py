@@ -303,7 +303,7 @@ def compile_stage(
 
     def _run() -> None:
         try:
-            fut.set_result(_recall(contract, recall, per_input or _default_per_input()))
+            fut.set_result(_recall(contract, recall, _default_per_input() if per_input is None else per_input))
         except BaseException as exc:  # pylint: disable=broad-except
             fut.set_exception(exc)
 

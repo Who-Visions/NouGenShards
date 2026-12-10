@@ -251,3 +251,15 @@ def test_per_input_default_and_env(monkeypatch):
     for bad in ("0", "-3", "x"):
         monkeypatch.setenv("NGCC_PER_INPUT", bad)
         assert _n._default_per_input() == 5
+
+
+def test_explicit_per_input_zero_is_not_replaced_by_the_env_default(tmp_path, monkeypatch):
+    from nougen_shards import ngcc
+    monkeypatch.setenv("NGCC_PER_INPUT", "12")
+    got = []
+    real = ngcc._recall
+    monkeypatch.setattr(ngcc, "_recall", lambda c, r, n: (got.append(n), real(c, r, n))[1])
+    c = ngcc.StageContract(stage="s", inputs=[ngcc.StageInput(source="q")], process=["p"], outputs=["o"])
+    ngcc.compile_stage(c, identity="i", routing="r", recall=lambda _q: [], cache_dir=tmp_path, per_input=0)
+    ngcc.compile_stage(c, identity="i", routing="r", recall=lambda _q: [], cache_dir=tmp_path / "b")
+    assert got == [0, 12]
