@@ -1326,9 +1326,25 @@ def estimate_muse_cache(rows, fresh_rate=1.25, cached_rate=0.15, output_rate=4.2
       (the main chat agent). That seed context is counted as fresh in the
       low-fresh end of the range, so the range stays conservative.
 
-    Returns a dict with both ends of the range:
+    Point estimate, validated live 2026-12-11 (Dave confirmed the math,
+    do NOT hardcode a percentage): fresh_point = chain_fresh,
+    cached_point = total_input - chain_fresh. That is total input minus
+    the fresh growth the rows themselves show. A spawned agent's first
+    row and the root agent's first row that day are both counted as
+    re-reads, because that context was built before that day's first
+    turn, not as fresh words that day. Verified Dec 6-10 2026 from
+    agent.agent_message_token_usage: Dec 6 cached 84.5%, Dec 7 78.5%,
+    Dec 8 84.5%, Dec 9 93.8%, Dec 10 95.8%, overall cached 89.6%
+    (2,177,770,181 of 2,429,360,160 input), cost $681.37 vs $3,076.91
+    flat at Muse Spark standard rates. The range below stays the honest
+    bound: if inherited context were fresh after all, only cached_low
+    is proven.
+
+    Returns a dict with both ends of the range plus the point estimate:
     - cached_low / fresh_high: only in-chain repeats count as cached.
     - cached_high / fresh_low: inherited first prompts also count as cached.
+    - cached_point / fresh_point / cached_share_point / cost_point:
+      the total-minus-fresh-growth point estimate above.
     - cost_low_cache / cost_high_cache: priced at the given rates
       (fresh, cached, output per million tokens, Muse Spark standard
       defaults). The true cost sits inside that range if the inherited
@@ -1370,12 +1386,22 @@ def estimate_muse_cache(rows, fresh_rate=1.25, cached_rate=0.15, output_rate=4.2
     cached_high = chain_cached + inherited
     fresh_high = total_input - cached_low
     fresh_low = total_input - cached_high
+    # Point estimate: total minus fresh growth, Dave's validated math.
+    fresh_point = chain_fresh
+    cached_point = total_input - fresh_point
     def _cost(fresh, cached):
         return (
             fresh / 1_000_000 * fresh_rate
             + cached / 1_000_000 * cached_rate
             + total_output / 1_000_000 * output_rate
         )
+    # Money part: flat vs cached, savings, and the cached-cost components.
+    cost_flat = (
+        total_input / 1_000_000 * fresh_rate
+        + total_output / 1_000_000 * output_rate
+    )
+    cost_point = _cost(fresh_point, cached_point)
+    savings = cost_flat - cost_point
     return {
         "rows": row_count,
         "agents": len(by_agent),
@@ -1391,6 +1417,16 @@ def estimate_muse_cache(rows, fresh_rate=1.25, cached_rate=0.15, output_rate=4.2
         "cached_high": cached_high,
         "fresh_low": fresh_low,
         "fresh_high": fresh_high,
+        "cached_point": cached_point,
+        "fresh_point": fresh_point,
+        "cached_share_point": (cached_point / total_input) if total_input else 0.0,
+        "cost_point": cost_point,
+        "cost_flat": cost_flat,
+        "cost_fresh_component": fresh_point / 1_000_000 * fresh_rate,
+        "cost_cached_component": cached_point / 1_000_000 * cached_rate,
+        "cost_output_component": total_output / 1_000_000 * output_rate,
+        "savings": savings,
+        "savings_share": (savings / cost_flat) if cost_flat else 0.0,
         "cached_share_low": (cached_low / total_input) if total_input else 0.0,
         "cached_share_high": (cached_high / total_input) if total_input else 0.0,
         "cost_low_cache": _cost(fresh_high, cached_low),
@@ -1412,6 +1448,15 @@ def print_muse_cache_estimate(rows, **rates):
     print(f"Cached range: {fmt(est['cached_low'])} - {fmt(est['cached_high'])} "
           f"({est['cached_share_low']*100:.1f}% - {est['cached_share_high']*100:.1f}%)")
     print(f"Fresh range: {fmt(est['fresh_low'])} - {fmt(est['fresh_high'])}")
+    print(f"Point estimate (total minus fresh growth): "
+          f"{fmt(est['cached_point'])} cached ({est['cached_share_point']*100:.1f}%), "
+          f"{fmt(est['fresh_point'])} fresh")
+    print(f"Flat cost (all input fresh): ${est['cost_flat']:,.2f}")
+    print(f"Cached cost: ${est['cost_point']:,.2f} "
+          f"(fresh ${est['cost_fresh_component']:,.2f} + "
+          f"cached ${est['cost_cached_component']:,.2f} + "
+          f"output ${est['cost_output_component']:,.2f})")
+    print(f"Saved by cache: ${est['savings']:,.2f} ({est['savings_share']*100:.1f}%)")
     print(f"Cost range: ${est['cost_high_cache']:,.2f} - ${est['cost_low_cache']:,.2f}")
     print("Verify: same rows, same grouping, same arithmetic. "
           "Low end counts only in-chain repeats; high end also counts "
