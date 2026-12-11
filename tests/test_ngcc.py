@@ -204,6 +204,19 @@ def test_reference_file_cannot_forge_a_layer_heading(tmp_path):
     assert "Reference files and recalled shards" in p.stage_prefix
 
 
+def test_bom_prefixed_reference_file_keeps_its_first_section(tmp_path):
+    # Windows PowerShell 5.1 `Set-Content -Encoding utf8` writes a UTF-8 BOM. Read as plain
+    # utf-8 the BOM stays glued to the first heading, the scope never matches, and the file
+    # silently drops out of the packet.
+    from nougen_shards import ngcc
+    (tmp_path / "voice.md").write_bytes(b"\xef\xbb\xbf# Voice\nwarm, plain\n## Banned\nno hype\n")
+    c = ngcc.StageContract(stage="b", inputs=[ngcc.StageInput(source="voice.md", scope="Voice", kind="file")],
+                           process=["p"], outputs=["o"])
+    p = ngcc.compile_stage(c, identity="i", routing="r", recall=lambda _q: [], cache_dir=tmp_path / "c", workspace=tmp_path)
+    assert "warm, plain" in p.stage_prefix
+    assert "﻿" not in p.stage_prefix
+
+
 def test_fallback_drops_a_shard_falsified_after_caching(tmp_path, monkeypatch):
     import time as _t
     from nougen_shards import ngcc, subconscious
@@ -240,3 +253,53 @@ def test_hung_recall_does_not_block_interpreter_exit(tmp_path):
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=30, env=env)
     assert out.returncode == 0, out.stderr[-500:]
     assert "done" in out.stdout
+
+
+def test_per_input_default_and_env(monkeypatch):
+    from nougen_shards import ngcc as _n
+    monkeypatch.delenv("NGCC_PER_INPUT", raising=False)
+    assert _n._default_per_input() == 5
+    monkeypatch.setenv("NGCC_PER_INPUT", "12")
+    assert _n._default_per_input() == 12
+    for bad in ("0", "-3", "x"):
+        monkeypatch.setenv("NGCC_PER_INPUT", bad)
+        assert _n._default_per_input() == 5
+
+
+def test_explicit_per_input_zero_beats_env(monkeypatch, tmp_path):
+    from nougen_shards import ngcc as _n
+    monkeypatch.setenv("NGCC_PER_INPUT", "12")
+    got = {}
+    real = _n._recall
+    def spy(contract, recall, per_input):
+        got["n"] = per_input
+        return real(contract, recall, per_input)
+    monkeypatch.setattr(_n, "_recall", spy)
+    c = _n.StageContract(stage="t", inputs=[_n.StageInput(source="q", why="w")], process=["p"], outputs=["o"], version="1")
+    pk = _n.compile_stage(c, identity="i", routing="r", recall=lambda _q: [], per_input=0, cache_dir=tmp_path)
+    assert "n" not in got and pk.l3_source == "empty"  # explicit 0 wins over NGCC_PER_INPUT=12: no recall at all
+    _n.compile_stage(c, identity="i", routing="r", recall=lambda _q: [], cache_dir=tmp_path)
+    assert got["n"] == 12  # control: omitted per_input takes the env value
+
+
+def test_per_input_zero_skips_cached_fallback(tmp_path):
+    from nougen_shards import ngcc as _n
+    c = _n.StageContract(stage="t0", inputs=[_n.StageInput(source="q", why="w")], process=["p"], outputs=["o"], version="1")
+    hit = [{"id": "CACHED1", "db": 1, "title": "cached-marker", "content": "cached-marker-body", "score": 1.0}]
+    _n.compile_stage(c, identity="i", routing="r", recall=lambda _q: hit, per_input=1, cache_dir=tmp_path)
+    def boom(_q):
+        raise RuntimeError("lane down")
+    pk = _n.compile_stage(c, identity="i", routing="r", recall=boom, per_input=0, cache_dir=tmp_path)
+    assert "cached-marker-body" not in pk.text
+    assert pk.l3_source == "empty"
+    # Control: the same failing recall with a non-zero limit does reach the warm cache.
+    pk1 = _n.compile_stage(c, identity="i", routing="r", recall=boom, per_input=1, cache_dir=tmp_path)
+    assert pk1.l3_source == "fallback" and "cached-marker-body" in pk1.text
+
+
+def test_negative_per_input_is_rejected(tmp_path):
+    import pytest as _pt
+    from nougen_shards import ngcc as _n
+    c = _n.StageContract(stage="tn", inputs=[_n.StageInput(source="q", why="w")], process=["p"], outputs=["o"], version="1")
+    with _pt.raises(ValueError):
+        _n.compile_stage(c, identity="i", routing="r", recall=lambda _q: [], per_input=-1, cache_dir=tmp_path)

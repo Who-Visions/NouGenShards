@@ -200,6 +200,26 @@ class CompiledPacket:
 
 # --------------------------------------------------------------------------- compile
 
+class _SkipRecall(Exception):
+    """per_input=0: no recall and no cache fallback."""
+
+
+def _default_per_input() -> int:
+    """Shards kept per recall input. NGCC_PER_INPUT overrides; 5 is the fallback, logged when the env value is invalid."""
+    raw = os.environ.get("NGCC_PER_INPUT", "").strip()
+    if not raw:
+        return 5
+    try:
+        n = int(raw)
+    except ValueError:
+        n = 0
+    if n > 0:
+        return n
+    import logging
+    logging.getLogger(__name__).warning("NGCC_PER_INPUT is not a positive int; using 5")
+    return 5
+
+
 def _default_cache_dir() -> Path:
     return Path(os.environ.get("NGCC_CACHE_DIR", Path.home() / ".nougen" / "ngcc"))
 
@@ -247,7 +267,8 @@ def _read_scoped(path: str, scope: str, base: Optional[Path]) -> str:
     if base and not p.is_absolute():
         p = base / p
     try:
-        return extract_section(p.read_text(encoding="utf-8"), scope)
+        # utf-8-sig: PowerShell 5.1 writes a BOM that would hide the file's first heading.
+        return extract_section(p.read_text(encoding="utf-8-sig"), scope)
     except OSError:
         return ""
 
@@ -260,7 +281,7 @@ def compile_stage(
     recall: RecallFn,
     live: str = "",
     deadline_s: float = 20.0,
-    per_input: int = 5,
+    per_input: Optional[int] = None,
     cache_dir: Optional[Path] = None,
     workspace: Optional[Path] = None,
     seen: Optional[Collection[str]] = None,
@@ -290,20 +311,31 @@ def compile_stage(
     # A daemon thread, not a ThreadPoolExecutor: executor workers are joined at interpreter
     # exit, so a recall that hangs past the deadline would block the process from exiting.
     fut: cf.Future = cf.Future()
+    limit = per_input if per_input is not None else _default_per_input()
+    if limit < 0:
+        raise ValueError(f"per_input must be >= 0, got {limit}")
 
     def _run() -> None:
         try:
-            fut.set_result(_recall(contract, recall, per_input))
+            fut.set_result(_recall(contract, recall, limit))
         except BaseException as exc:  # pylint: disable=broad-except
             fut.set_exception(exc)
 
-    threading.Thread(target=_run, name="ngcc-recall", daemon=True).start()
+    if limit == 0:
+        # Zero means no recalled shards at all: skip the lane and the last-good cache.
+        source = "empty"
+    else:
+        threading.Thread(target=_run, name="ngcc-recall", daemon=True).start()
     try:
+        if limit == 0:
+            raise _SkipRecall()
         shards, dropped = fut.result(timeout=deadline_s)
         cache_dir.mkdir(parents=True, exist_ok=True)
         tmp = cpath.with_suffix(".tmp")
         tmp.write_text(json.dumps({"shards": shards}, default=str))
         os.replace(tmp, cpath)
+    except _SkipRecall:
+        pass
     except Exception:  # timeout or a failing lane: never block the stage
         if cpath.exists():
             cached = json.loads(cpath.read_text())["shards"]

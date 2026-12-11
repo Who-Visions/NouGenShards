@@ -1,0 +1,99 @@
+{
+  "doc": "~/workspace/research-lab/bench/xda-bonsai-studio-local-image-model.md",
+  "question": "How large is the 1-bit version of Bonsai Image 4B, and what phone does PrismML recommend for the app?",
+  "model": "claude-haiku-5-5",
+  "prices": {
+    "in": 1.0,
+    "out": 5.0,
+    "read": 0.1,
+    "write": 2.0
+  },
+  "rounds": 2,
+  "arms": {
+    "ngs": [
+      {
+        "input": 4,
+        "cache_write": 623,
+        "cache_read": 0,
+        "output": 225,
+        "stop": "end_turn",
+        "text": "The recalled context doesn't give the size of the 1-bit version. It only says there's a smaller 1-bit version for phones that are tight on memory. The default ternary transformer is 1.21GB, down from 7.75GB, but that figure applies to the ternary model, not the 1-bit one.\n\nPrismML recommends an iPhone 15 Pro or newer with at least 8GB of memory for the app. The author's base iPhone 16 meets that requirement.",
+        "round": 1,
+        "cost": 0.002375
+      },
+      {
+        "input": 4,
+        "cache_write": 0,
+        "cache_read": 623,
+        "output": 245,
+        "stop": "end_turn",
+        "text": "The recalled context doesn't give the size of the 1-bit version. It only says there's a smaller 1-bit version for phones with tighter memory. For comparison, the default ternary transformer shrinks from 7.75GB to 1.21GB.\n\nPrismML recommends an iPhone 15 Pro or newer with at least 8GB of memory for the app. The author's base iPhone 16 meets that requirement.",
+        "round": 2,
+        "cost": 0.0012913
+      }
+    ],
+    "raw": [
+      {
+        "input": 4,
+        "cache_write": 2055,
+        "cache_read": 0,
+        "output": 229,
+        "stop": "end_turn",
+        "text": "The document doesn't give the size of the 1-bit version. It only says a smaller 1-bit version exists for phones that are tighter on memory. For comparison, the default ternary version of the transformer shrinks from 7.75GB to 1.21GB.\n\nPrismML recommends an iPhone 15 Pro or newer with at least 8GB of RAM for the app.",
+        "round": 1,
+        "cost": 0.005259
+      },
+      {
+        "input": 4,
+        "cache_write": 0,
+        "cache_read": 2055,
+        "output": 304,
+        "stop": "end_turn",
+        "text": "The document doesn't say how large the 1-bit version is. It only mentions that a smaller 1-bit version exists for phones that are tighter on memory. The ternary default is the one with a stated size: its transformer drops from 7.75GB to 1.21GB.\n\nPrismML recommends an iPhone 15 Pro or newer with at least 8GB of memory for the app. The author's base iPhone 16 meets that recommendation.",
+        "round": 2,
+        "cost": 0.0017295
+      }
+    ]
+  },
+  "order": "shards-first",
+  "ngs_ingest": {
+    "ingested": 4,
+    "sections": [
+      "XDA Bonsai Studio (bench) \u2014 Int",
+      "XDA Bonsai Studio (bench) \u2014 Meet Bonsai Stud",
+      "XDA Bonsai Studio (bench) \u2014 How Bonsai Studio holds up against the flagshi",
+      "XDA Bonsai Studio (bench) \u2014 Unlimited generation changes how they use "
+    ]
+  },
+  "recalled_chars": 1661,
+  "recall": {
+    "source": "ngs",
+    "k": 5,
+    "token_budget": 4000,
+    "token_budget_unit": "engine tokens (chars/4 estimate); 4000 tokens is the same NUMBER as the fleet's 4000-char budget but ~4x the chars. R4: the budget binds, not k -- hits are returned in rank order until it is spent, past k when it allows; a fact that does not fit full is skipped for a smaller one that does, and a title-only stub is returned only for the highest-ranked deferred facts needed to reach k.",
+    "query": "How large is the 1-bit version of Bonsai Image 4B, and what phone does PrismML recommend for the app?",
+    "abstained": 0,
+    "arms_complete": 14,
+    "timed_out": 0,
+    "tokens_used": 428,
+    "tokens_budget": 4000,
+    "best_confidence": 0.7,
+    "min_confidence": 0.35,
+    "confidence_calibrated": 0,
+    "hits": [
+      {
+        "title": "XDA Bonsai Studio (bench) \u2014 Meet Bonsai Stud",
+        "score": 1.69333,
+        "confidence": 0.7,
+        "tokens": 428,
+        "stub": 0
+      }
+    ]
+  },
+  "totals": {
+    "ngs": 0.0036663,
+    "raw": 0.0069885,
+    "ratio": 1.9061451599705426,
+    "saved_pct": 47.538098304357156
+  }
+}

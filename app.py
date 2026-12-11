@@ -1715,15 +1715,14 @@ def _leakwatch_owner(tenant: tenants.Tenant = Depends(verify_token)) -> tenants.
 
 
 def _local_msg_token() -> str:
-    """Token the co-located NouGenMsg node expects: env first, then the keymaker."""
-    tok = os.environ.get("NOUGEN_AGY_MSG_TOKEN", "").strip()
-    if tok:
-        return tok
-    try:
-        from nougen_shards.keymaker import get_secret  # pylint: disable=import-outside-toplevel
-        return (get_secret("NOUGEN_AGY_MSG_TOKEN") or "").strip()
-    except Exception:  # pylint: disable=broad-except
-        return ""
+    """Token the co-located NouGenMsg node expects: env first, then the keymaker.
+
+    Shares agy_msg.msg_token() so a keymaker failure is logged here too; the old
+    copy swallowed it, the forward went out unauthenticated and the local node's
+    401 came back with no cause in the node log.
+    """
+    from nougen_shards.agy_msg import msg_token  # pylint: disable=import-outside-toplevel
+    return msg_token()
 
 
 @app.post("/msg")
@@ -3274,7 +3273,7 @@ def nougenmsg(message: str, target: str = "all", priority: str = "normal",
     (@blade, @whoart, @phoebus, @antigravity, @codex, @all, or model lanes)."""
     # emit_fleet lives on NouGenMsgBus. AgentPinger has no such method, so the
     # old call raised AttributeError on every node (tests/test_node_nougenmsg_tool.py).
-    from nougen_shards.nougenmsg import NouGenMsgBus, target_unknown
+    from nougen_shards.nougenmsg import NouGenMsgBus, delivery_status, target_unknown
     clean_target = target.lstrip("@").lower() if target else "all"
     refusal = target_unknown(clean_target)
     if refusal:
@@ -3286,7 +3285,7 @@ def nougenmsg(message: str, target: str = "all", priority: str = "normal",
     res = NouGenMsgBus.send_resolved(clean_target, message, background=_msg_fanout_async(),
                                      origin=fwd, forwarded=fwd is not None)
     return {
-        "status": "delivered",
+        "status": delivery_status(res),
         "target": target,
         "priority": priority,
         "results": res

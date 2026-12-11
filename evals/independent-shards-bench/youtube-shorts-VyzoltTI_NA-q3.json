@@ -1,0 +1,96 @@
+{
+  "doc": "youtube-shorts-VyzoltTI_NA.md",
+  "question": "How did the model repair the broken copy of itself, and what was the result?",
+  "model": "claude-haiku-5-5",
+  "prices": {
+    "in": 1.0,
+    "out": 5.0,
+    "read": 0.1,
+    "write": 2.0
+  },
+  "rounds": 2,
+  "arms": {
+    "ngs": [
+      {
+        "input": 4,
+        "cache_write": 1354,
+        "cache_read": 0,
+        "output": 181,
+        "stop": "end_turn",
+        "text": "According to the recalled transcript, the researchers first corrupted a copy of the model by filling part of one weight matrix with random noise, which dropped its score to zero on the text benchmark. The model was then asked to repair that copy without looking at the original weights. It located the damaged matrix because one weight was about 1,400 times larger than a typical one, and it clipped those extreme values back down.\n\nAfter this fix, the broken copy's score rose from 7% to 70% across six benchmarks, about 83% of the healthy model's score. The fix was found using only text-based math problems.",
+        "round": 1,
+        "cost": 0.003617
+      },
+      {
+        "input": 4,
+        "cache_write": 0,
+        "cache_read": 1354,
+        "output": 228,
+        "stop": "end_turn",
+        "text": "According to the recalled transcript, the researchers deliberately damaged a copy of the model by filling part of one of its weight matrices with random noise. This broke it so badly that it scored zero on the text benchmark. The model was then asked to repair that copy without looking at the original weights. It located the damaged matrix because one weight was about 1,400 times larger than a typical one, and it clipped those extreme values back down.\n\nAfter this fix, the broken copy's score rose from 7% to 70% across six benchmarks, which is about 83% of the healthy model's score. The repair was found using only text-based math problems.\n\nThe source also notes a caveat: the authors had not yet published code, so the results could not be reproduced by others at that time.",
+        "round": 2,
+        "cost": 0.0012794000000000002
+      }
+    ],
+    "raw": [
+      {
+        "input": 4,
+        "cache_write": 1344,
+        "cache_read": 0,
+        "output": 172,
+        "stop": "end_turn",
+        "text": "According to the document, the researchers filled part of one weight matrix in a copy of the model with random noise, which dropped its text benchmark score to zero. They then asked the model to repair this copy without looking at the original weights. The model found the damaged matrix because one weight was about 1,400 times larger than a typical one, and it clipped those extreme values back down.\n\nThe result: the broken copy's score rose from 7% to 70% across six benchmarks, about 83% of the healthy model's score. The document notes the fix was found using only text-based math problems.",
+        "round": 1,
+        "cost": 0.003552
+      },
+      {
+        "input": 4,
+        "cache_write": 0,
+        "cache_read": 1344,
+        "output": 175,
+        "stop": "end_turn",
+        "text": "According to the transcript, the researchers filled part of one weight matrix in a copy of the model with random noise, which dropped its text benchmark score to zero. They then asked the model to repair that copy without looking at the original weights. The model found the damaged matrix because one weight was about 1,400 times larger than a typical one, and it clipped those extreme values back down.\n\nThe result: the broken copy's score rose from 7% to 70% across six benchmarks, about 83% of the healthy model's score. The narrator says the fix was found using only text-based math problems.",
+        "round": 2,
+        "cost": 0.0010134
+      }
+    ]
+  },
+  "order": "raw-first",
+  "ngs_ingest": {
+    "ingested": 1,
+    "sections": [
+      "YouTube Short VyzoltTI_NA \u2014 Int"
+    ]
+  },
+  "recalled_chars": 4166,
+  "recall": {
+    "source": "ngs",
+    "k": 5,
+    "token_budget": 4000,
+    "token_budget_unit": "engine tokens (chars/4 estimate); 4000 tokens is the same NUMBER as the fleet's 4000-char budget but ~4x the chars. R4: the budget binds, not k -- hits are returned in rank order until it is spent, past k when it allows; a fact that does not fit full is skipped for a smaller one that does, and a title-only stub is returned only for the highest-ranked deferred facts needed to reach k.",
+    "query": "How did the model repair the broken copy of itself, and what was the result?",
+    "abstained": 0,
+    "arms_complete": 14,
+    "timed_out": 0,
+    "tokens_used": 1051,
+    "tokens_budget": 4000,
+    "best_confidence": 0.9,
+    "min_confidence": 0.35,
+    "confidence_calibrated": 0,
+    "hits": [
+      {
+        "title": "YouTube Short VyzoltTI_NA \u2014 Int",
+        "score": 4.95218,
+        "confidence": 0.9,
+        "tokens": 1051,
+        "stub": 0
+      }
+    ]
+  },
+  "totals": {
+    "ngs": 0.0048964,
+    "raw": 0.0045654,
+    "ratio": 0.9323993137815537,
+    "saved_pct": -7.250186183028884
+  }
+}

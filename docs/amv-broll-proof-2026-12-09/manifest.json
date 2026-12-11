@@ -1,0 +1,75 @@
+{
+ "assets": [
+  {
+   "asset_id": "nano-banana-3-clip",
+   "duration_frames": 2148,
+   "fps_den": 1,
+   "fps_num": 30,
+   "project_uri": "raw/nano-banana-3.mp4",
+   "rights_evidence_ref": "drive:1Q5tZ7QjWsG_vaknRHcrHsM27ph6qEvqK#nano-banana-3 (SOURCES-afternoon-videos.md: internal cutting/editorial review only; broadcast clearance pending)",
+   "rights_status": "review",
+   "sha256": "da92dbeab808193c33cd397d127c04eae5984b77b5ceb9cf2fd59e7f15561f9c"
+  }
+ ],
+ "audio_project_uri": "raw/narration-kaedra-nano-banana-3.mp3",
+ "audio_sample_rate_hz": 24000,
+ "audio_sha256": "4feba991d6c8dd505d7fb800a07a2d74329a0432177dc715d5aab9c53c8c5c21",
+ "config_sha256": "b4d4eb9db7b075d1eb70b81bca68fe51c1d784728ab6b24cb3656a1e16936fed",
+ "duration_frames": 1328,
+ "edits": [
+  {
+   "anchor_sample_index": null,
+   "asset_id": "nano-banana-3-clip",
+   "impact_source_frame": null,
+   "output_end_frame": 278,
+   "output_start_frame": 0,
+   "rationale_evidence_refs": [
+    "drive:12ont7FBpWxLlqnEDbv4GGrOPmxPUiAdn (Kaedra chunk script, Afternoon 2026-12-09)"
+   ],
+   "shot_id": "broll-01-layers",
+   "source_in_frame": 0,
+   "source_out_frame": 278,
+   "source_sha256": "da92dbeab808193c33cd397d127c04eae5984b77b5ceb9cf2fd59e7f15561f9c"
+  },
+  {
+   "anchor_sample_index": null,
+   "asset_id": "nano-banana-3-clip",
+   "impact_source_frame": null,
+   "output_end_frame": 750,
+   "output_start_frame": 278,
+   "rationale_evidence_refs": [
+    "drive:12ont7FBpWxLlqnEDbv4GGrOPmxPUiAdn (Kaedra chunk script, Afternoon 2026-12-09)"
+   ],
+   "shot_id": "broll-02-edit-export",
+   "source_in_frame": 600,
+   "source_out_frame": 1072,
+   "source_sha256": "da92dbeab808193c33cd397d127c04eae5984b77b5ceb9cf2fd59e7f15561f9c"
+  },
+  {
+   "anchor_sample_index": null,
+   "asset_id": "nano-banana-3-clip",
+   "impact_source_frame": null,
+   "output_end_frame": 1328,
+   "output_start_frame": 750,
+   "rationale_evidence_refs": [
+    "drive:12ont7FBpWxLlqnEDbv4GGrOPmxPUiAdn (Kaedra chunk script, Afternoon 2026-12-09)"
+   ],
+   "shot_id": "broll-03-ships-close",
+   "source_in_frame": 1500,
+   "source_out_frame": 2078,
+   "source_sha256": "da92dbeab808193c33cd397d127c04eae5984b77b5ceb9cf2fd59e7f15561f9c"
+  }
+ ],
+ "output_fps_den": 1,
+ "output_fps_num": 30,
+ "output_height": 720,
+ "output_width": 1280,
+ "project_id": "nou-gen-news-broll/afternoon-2026-12-09/nano-banana-3",
+ "render_scope": "internal-review",
+ "renderer": "renderer-neutral",
+ "renderer_config": {
+  "x264_crf": "18",
+  "x264_preset": "medium"
+ },
+ "schema_version": "nougenmorph-amv/0.1"
+}

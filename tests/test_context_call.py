@@ -139,6 +139,16 @@ def _free_port() -> int:
     return port
 
 
+def test_probe_of_a_closed_loopback_port_reads_refused_inside_the_budget():
+    # Windows retries the SYN after an RST for ~2 s; a 0.3 s probe used to read
+    # that as CONNECT_TIMEOUT, so a down local node was never auto-repaired.
+    port = _free_port()
+    t0 = time.monotonic()
+    assert cc.probe_tcp(f"http://127.0.0.1:{port}", 0.3) == "CONNECTION_REFUSED"
+    assert time.monotonic() - t0 < 1.0
+    assert cc.probe_tcp(f"http://localhost:{port}", 0.3) == "CONNECTION_REFUSED"
+
+
 def test_refused_node_is_restarted_and_the_next_call_verifies_it(box, monkeypatch):
     port = _free_port()
     _refused_node(monkeypatch, port)
