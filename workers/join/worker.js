@@ -20,21 +20,22 @@
 //       JOIN_MAX_PER_IP_DAY, LINK_TTL_DAYS.
 
 const CF = "https://api.cloudflare.com/client/v4";
+export const DRIVE_SCOPE = "https://www.googleapis.com/auth/drive.appdata";
 const enc = new TextEncoder();
 
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 // The supervisor keeps every account on a computer online (tools/nougen-supervisor).
 // Each file is pinned by SHA-256: setup refuses a download that does not match.
 export const SUPERVISOR = {
-  version: "1.3.3",
-  base: "https://github.com/Who-Visions/NouGenShards/releases/download/supervisor-v1.3.3/",
+  version: "1.4.0",
+  base: "https://github.com/Who-Visions/NouGenShards/releases/download/supervisor-v1.4.0/",
   sha256: {
-    "windows-amd64.exe": "db30fb67cd6b2c97c6d5d52d0d75d56353e1b970ae7d3a8ee8a22bec36cfc128",
-    "windows-arm64.exe": "3443f6649736997477c96fe241a517e9439d822261bcf9380d21495cb1c6d924",
-    "darwin-arm64": "70d80dd59199e2ad397b7157b583c572816adb02c2c579d2b6f925429a2c8221",
-    "darwin-amd64": "bff84a465a47e5a4ee20b7985fe14621edad1c6db03b6486a15a675cabc85da7",
-    "linux-amd64": "4cea9946baceb2a46f8a99d3eb5e7226b39527d200c358aceb51c3b9809cb1e5",
-    "linux-arm64": "77c9bca9e51fcfdbcad15d5f3cfbee24f36c2991bc5036feb57c554e988af071",
+    "windows-amd64.exe": "e17168fcaf0c691fe008588c1789a7e2f1d0d8e6dbed2c113f9bbc82945e54ca",
+    "windows-arm64.exe": "4e23fa2d94833648fda35938d4c02887f857ecdc6605095814b015d0662a3b3f",
+    "darwin-arm64": "81caa546f747c1861392365ba93ffca91e5099e7d0ff6f7ffc8cd8a29264a941",
+    "darwin-amd64": "9e6869cfb7640d05786895774116f2e3e4d8d7b96cbc69ff61d9a69fd23b62ad",
+    "linux-amd64": "035bd1c4cac10e9550e4746de07061c9e37612fc86bdb4ee252b9c6a674966c7",
+    "linux-arm64": "52902388f5d0dfc530a7736d666ac9fa2818431ac019476c80dc5414a12610cd",
   },
 };
 // What the supervisor reads for one account. One line of JSON, so it can sit
@@ -125,13 +126,25 @@ export const shell = (title, body) => new Response(`<!doctype html><html lang="e
 // Official multi-color Google "G" (Google sign-in branding guidelines).
 const GOOGLE_G = `<svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path fill="#4285F4" d="M17.64 9.2c0-.637-.057-1.251-.164-1.84H9v3.481h4.844c-.209 1.125-.843 2.078-1.796 2.717v2.258h2.908c1.702-1.567 2.684-3.874 2.684-6.615z"/><path fill="#34A853" d="M9 18c2.43 0 4.467-.806 5.956-2.18l-2.908-2.259c-.806.54-1.837.86-3.048.86-2.344 0-4.328-1.584-5.036-3.711H.957v2.332A8.997 8.997 0 0 0 9 18z"/><path fill="#FBBC05" d="M3.964 10.71A5.41 5.41 0 0 1 3.682 9c0-.593.102-1.17.282-1.71V4.958H.957A8.996 8.996 0 0 0 0 9c0 1.452.348 2.827.957 4.042l3.007-2.332z"/><path fill="#EA4335" d="M9 3.58c1.321 0 2.508.454 3.44 1.345l2.582-2.58C13.463.891 11.426 0 9 0A8.997 8.997 0 0 0 .957 4.958L3.964 7.29C4.672 5.163 6.656 3.58 9 3.58z"/></svg>`;
 
-const step = (n, title, text) => `<li class="join-step"><span class="join-step-num">${n}</span><span><strong>${title}</strong> — ${text}</span></li>`;
+const step = (n, title, text) => `<li class="join-step"><span class="join-step-num">${n}</span><span><strong>${title}:</strong> ${text}</span></li>`;
 
+// Offers a visitor can arrive from (nougenai.com/shards links /?offer=<name>).
+// The name rides inside the signed Google state, so it is recorded on the
+// tenant only when it came through this page; unknown names are ignored.
+export const OFFERS = {
+  founders: { eyebrow: "Founders offer", note: "You came from the NouGenShards founders offer. Your node is set up the same way, and your account is marked as a founder so your locked price is honoured when billing opens." },
+};
+export const offerOf = (name) => (Object.prototype.hasOwnProperty.call(OFFERS, name) ? name : "");
+const landing = (offer = "") => LANDING
+  .replace('<p class="join-eyebrow">Provision node</p>', `<p class="join-eyebrow">${offer ? OFFERS[offer].eyebrow : "Provision node"}</p>`)
+  .replace('href="/google/start"', `href="/google/start${offer ? "?offer=" + offer : ""}"`)
+  .replace('<section class="join-panel">', `${offer ? `<p class="join-hint join-offer">${esc(OFFERS[offer].note)}</p>\n` : ""}<section class="join-panel">`);
 const LANDING = `<p class="join-eyebrow">Provision node</p>
 <h1>Join NouGen</h1>
 <p class="join-lead">Sign in with Google and your computer becomes your own NouGen node: a private memory your AI assistants can use. No passwords to create, nothing to set up by hand.</p>
 <section class="join-panel">
 <a class="join-action" href="/google/start">${GOOGLE_G}<span>Continue with Google</span></a>
+<p class="join-lead">No computer? <a href="/google/drive">Keep your memory in your own Google Drive instead</a>. Nothing to install: it works from your phone.</p>
 <ol class="join-steps" aria-label="What happens next">
 ${step(1, "Sign in", "we read only your email address, and create your private address on nougenai.com.")}
 ${step(2, "Run one file", "you download one setup file and open it. It installs everything and starts your node, then opens your page.")}
@@ -139,7 +152,7 @@ ${step(3, "Use it", "connect Claude or ChatGPT to https://shards.nougenai.com/mc
 </ol>
 </section>`;
 
-const PRIVACY = `<h1>Privacy</h1><section class="join-panel"><p>We use your Google sign-in only to read your email address, which names your node and lets you sign in again. We store your email, your node's address and its connection keys. We do not read your mail, contacts or files, and we do not sell or share your information.</p><p>To remove your node and its records, sign in again and use the delete option, or write to <a href="mailto:privacy@nougenai.com">privacy@nougenai.com</a>.</p></section>`;
+const PRIVACY = `<h1>Privacy</h1><section class="join-panel"><p>We use your Google sign-in only to read your email address, which names your node and lets you sign in again. We store your email, your node's address and its connection keys. We do not read your mail, contacts or files, and we do not sell or share your information.</p><p><strong>If you choose Google Drive</strong> (for people with no computer), Google also lets NouGen use one hidden folder in your Drive that only NouGen can see; we cannot see anything else in your Drive. Your memories are encrypted before they are saved there and in our search index. NouGen holds the keys so it can search for you, which means the operator could technically read them; remove access any time in your Google Account under Security, Third-party connections.</p><p>To remove your node and its records, sign in again and use the delete option, or write to <a href="mailto:privacy@nougenai.com">privacy@nougenai.com</a>.</p></section>`;
 const TERMS = `<h1>Terms</h1><section class="join-panel"><p>NouGen nodes are provided as-is, without warranty. Do not use your node for anything unlawful or abusive; nodes used that way are removed. Unused nodes that never connect may be removed after the setup link expires.</p></section>`;
 
 const linkPage = (name, code, host) => shell("NouGen setup", `<p class="join-eyebrow">Step 2 of 3</p>
@@ -180,7 +193,11 @@ export function setupArgs(t) {
   // The relay address is written into node.json inside the script. Only a
   // plain TLS address made of URL-safe characters is let through.
   const relay_url = SAFE_RELAY_URL.test(String((t && t.relay_url) || "")) ? String(t.relay_url) : "";
-  return { ...t, id, port, code: origin ? code : "", origin: code ? origin : "", relay_url };
+  // What setup opens when it is done: the Join page's /open, which signs the
+  // tenant into the node with the Google account they joined with. Without it,
+  // the node's own address (its sign-in page offers the same Google button).
+  const open_url = /^https:\/\/[a-z0-9.-]+(:[0-9]{1,5})?\/open$/.test(String((t && t.open_url) || "")) ? String(t.open_url) : "";
+  return { ...t, id, port, code: origin ? code : "", origin: code ? origin : "", relay_url, open_url };
 }
 // Where a running supervisor answers. A build that reports "holds" leaves an
 // account alone while its folder carries an "updating" file, so setup can
@@ -257,7 +274,7 @@ export function setupCmd(raw) {
     "Write-Host 'Starting... (first start downloads Python once)'",
     "$ok = $false",
     `for ($i = 0; $i -lt 90; $i++) { try { Invoke-WebRequest -UseBasicParsing 'http://127.0.0.1:${t.port}/health' -TimeoutSec 3 | Out-Null; $ok = $true; break } catch { Start-Sleep 5 } }`,
-    `if ($ok) { Start-Process '${psq(t.url)}'; Write-Host 'Done. NouGen is on and will start by itself whenever this computer starts.' }`,
+    `if ($ok) { Start-Process '${psq(t.open_url || t.url)}'; Write-Host 'Done. NouGen is on and will start by itself whenever this computer starts.' }`,
     "else { Write-Host 'NouGen did not start yet. Restart the computer once; it starts by itself. If it still does not, send a photo of this window to the person who sent you the link.' -ForegroundColor Yellow }",
     "Start-Sleep 15", ""].join("\r\n");
 }
@@ -542,7 +559,7 @@ if [ "$TR" != relay ] && ! tunnel_up; then
 fi
 report ok
 # NOUGEN_NO_BROWSER=1 skips opening the node page (headless boxes, test runs).
-[ -n "\${NOUGEN_NO_BROWSER:-}" ] || (command -v open >/dev/null && open '${shq(t.url)}') || (command -v xdg-open >/dev/null && xdg-open '${shq(t.url)}' >/dev/null 2>&1) || true
+[ -n "\${NOUGEN_NO_BROWSER:-}" ] || (command -v open >/dev/null && open '${shq(t.open_url || t.url)}') || (command -v xdg-open >/dev/null && xdg-open '${shq(t.open_url || t.url)}' >/dev/null 2>&1) || true
 if [ "$MODE" = foreground ]; then
   echo "NouGen is on. It will not start by itself after a restart here; to start it again run:"
   echo "  $S run"
@@ -754,26 +771,52 @@ async function hmacB64(secret, msg) {
   const sig = new Uint8Array(await crypto.subtle.sign("HMAC", key, enc.encode(msg)));
   return btoa(String.fromCharCode(...sig)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
-async function makeState(env) {
+// A join sign-in's state is nonce.issued.sig (signed over "join-state:");
+// an /open sign-in's is "open." + the same, signed over "open-state:", so one
+// can never be passed off as the other.
+async function makeState(env, purpose = "join") {
   const body = `${rand(16)}.${Date.now()}`;
-  return `${body}.${await hmacB64(env.GOOGLE_CLIENT_SECRET || "", "join-state:" + body)}`;
+  const sig = await hmacB64(env.GOOGLE_CLIENT_SECRET || "", `${purpose}-state:` + body);
+  return `${purpose === "join" ? "" : purpose + "."}${body}.${sig}`;
 }
+// The purpose of a valid state ("join", "open", or a join that came from a named
+// offer), or "" for an invalid one. The purpose is inside the signature.
 async function stateValid(env, state) {
-  const parts = String(state || "").split(".");
-  if (parts.length !== 3 || !env.GOOGLE_CLIENT_SECRET) return false;
+  let parts = String(state || "").split("."), purpose = "join";
+  if (parts.length === 4 && (parts[0] === "open" || parts[0] === "drive" || offerOf(parts[0]))) { purpose = parts[0]; parts = parts.slice(1); }
+  if (parts.length !== 3 || !env.GOOGLE_CLIENT_SECRET) return "";
   const [nonce, issued, sig] = parts;
   const age = Date.now() - Number(issued);
-  if (!(age >= 0 && age < 600000)) return false;
-  const want = await hmacB64(env.GOOGLE_CLIENT_SECRET, `join-state:${nonce}.${issued}`);
+  if (!(age >= 0 && age < 600000)) return "";
+  const want = await hmacB64(env.GOOGLE_CLIENT_SECRET, `${purpose}-state:${nonce}.${issued}`);
   const [a, b] = await Promise.all([crypto.subtle.digest("SHA-256", enc.encode(sig)), crypto.subtle.digest("SHA-256", enc.encode(want))]);
-  return crypto.subtle.timingSafeEqual ? crypto.subtle.timingSafeEqual(a, b)
+  const same = crypto.subtle.timingSafeEqual ? crypto.subtle.timingSafeEqual(a, b)
     : new Uint8Array(a).every((x, i) => x === new Uint8Array(b)[i]);
+  return same ? purpose : "";
 }
 
-async function googleStart(env, url) {
-  const state = await makeState(env);
+// purpose "open" signs a tenant into the node they already have. No account
+// picker: a person signed in to one Google account goes straight through.
+// Record, once, which offer a tenant joined from. The first offer wins, so a
+// later click on another offer page cannot move a founder off their price.
+// offer:<name>:<email> lets the owner count signups per offer with a KV list.
+export async function markOffer(env, email, offer) {
+  const kv = env.TENANTS, t = await kv.get("tenant:" + email, "json");
+  if (!t || t.offer) return;
+  const at = new Date().toISOString();
+  await kv.put("tenant:" + email, JSON.stringify({ ...t, offer, offer_at: at }));
+  await kv.put(`offer:${offer}:${email}`, at);
+}
+
+async function googleStart(env, url, purpose = "join") {
+  if (purpose === "join") purpose = offerOf(url.searchParams.get("offer") || "") || "join";
+  const state = await makeState(env, purpose);
   const q = new URLSearchParams({ client_id: env.GOOGLE_CLIENT_ID, redirect_uri: `${url.origin}/google/callback`,
-    response_type: "code", scope: "openid email", state, prompt: "select_account" });
+    response_type: "code", state,
+    // "drive" also asks for the hidden app folder in the person's own Drive
+    // (drive.appdata: only files this app made) and a refresh token to use it.
+    ...(purpose === "drive" ? { scope: "openid email " + DRIVE_SCOPE, access_type: "offline", prompt: "consent select_account" }
+      : { scope: "openid email", ...(purpose === "open" ? {} : { prompt: "select_account" }) }) });
   return new Response(null, { status: 302, headers: { location: "https://accounts.google.com/o/oauth2/v2/auth?" + q,
     "set-cookie": `__Host-nj_state=${state}; Path=/; Max-Age=600; HttpOnly; Secure; SameSite=Lax` } });
 }
@@ -784,7 +827,8 @@ async function googleEmail(env, url, req) {
   // and the state must carry our own signature and be under 10 minutes old.
   const cookie = (req.headers.get("cookie") || "").match(/(?:^|;\s*)__Host-nj_state=([^;]+)/);
   if (!code || !state || !cookie || cookie[1] !== state) throw new Error("sign-in expired; start again");
-  if (!(await stateValid(env, state))) throw new Error("sign-in expired; start again");
+  const purpose = await stateValid(env, state);
+  if (!purpose) throw new Error("sign-in expired; start again");
   const r = await fetch("https://oauth2.googleapis.com/token", { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({ code, client_id: env.GOOGLE_CLIENT_ID, client_secret: env.GOOGLE_CLIENT_SECRET,
       redirect_uri: `${url.origin}/google/callback`, grant_type: "authorization_code" }) });
@@ -794,7 +838,32 @@ async function googleEmail(env, url, req) {
   const p = JSON.parse(atob(j.id_token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/")));
   const validIss = p.iss === "accounts.google.com" || p.iss === "https://accounts.google.com";
   if (!validIss || p.aud !== env.GOOGLE_CLIENT_ID || !p.email || p.email_verified !== true) throw new Error("that Google account has no verified email");
-  return String(p.email).toLowerCase();
+  return { email: String(p.email).toLowerCase(), purpose, refresh_token: j.refresh_token || "",
+    scopes: String(j.scope || "").split(" ") };
+}
+
+// ------------------------------------------------------------------ node sign-in
+// The node's HUD trusts the email Google just verified here: a one-time ticket,
+// valid two minutes, HMAC-signed with the tenant's node token (only this worker
+// and that node hold it). Format and checks: src/nougen_shards/hud_login.py.
+export const TICKET_TTL_S = 120;
+export async function hudTicket(t, now = Date.now()) {
+  const claims = { exp: Math.floor(now / 1000) + TICKET_TTL_S, n: rand(12), sub: String(t.id) };
+  const body = btoa(JSON.stringify(claims)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  return `${body}.${await hmacB64(String(t.token), "hud-ticket:" + body)}`;
+}
+async function openNode(env, email) {
+  const tenant = await env.TENANTS.get("tenant:" + email, "json");
+  const tun = await env.TENANTS.get("tunnel:" + email, "json");
+  if (!tenant || !tenant.token || !(tenant.node_url || (tun && tun.hostname)))
+    return shell("No node yet", `<h1>No node for this account yet</h1><p>That Google account has not joined NouGen.</p><p><a class="join-action" href="/">Join NouGen</a></p>`);
+  // Same account id lookup() puts in node.json, which the node reads as NGS_HUD_USER.
+  const id = tenant.tenant_id || email.split("@")[0];
+  const base = String(tenant.node_url || "https://" + tun.hostname).replace(/\/+$/, "");
+  if (!/^https:\/\/[A-Za-z0-9.-]+$/.test(base)) throw new Error("this node's address is not usable");
+  const ticket = await hudTicket({ id, token: tenant.token });
+  return new Response(null, { status: 302, headers: { location: `${base}/hud/ticket?t=${encodeURIComponent(ticket)}`,
+    "cache-control": "no-store", "referrer-policy": "no-referrer" } });
 }
 
 // ------------------------------------------------------------------ links
@@ -828,21 +897,62 @@ async function lookup(env, code) {
     port: tenant.port || 4444, url: tenant.node_url || "https://" + tun.hostname, name: (tenant.name || tenant.tenant_id || email).split(/[ .@-]/)[0] };
 }
 
+// ------------------------------------------------------------------ Drive option
+// For people with no computer: their memory lives in their own Google Drive
+// (the hidden app folder), served by the nougen-drive worker. The TENANTS
+// record has the same shape as a computer node's, so the shards gateway routes
+// to it unchanged.
+const DRIVE_DONE = (email) => `<p class="join-eyebrow">Ready</p>
+<h1>You're set up</h1>
+<p class="join-lead">Your memory now lives in your own Google Drive, encrypted, in a hidden folder only NouGen can see. Nothing to install.</p>
+<section class="join-panel"><ol class="join-steps" aria-label="Connect your AI">
+${step(1, "Open Claude or ChatGPT", "on your phone or any browser, add a custom connector.")}
+${step(2, "Paste this address", "https://shards.nougenai.com/mcp")}
+${step(3, "Sign in", `with the same Google account (${esc(email)}).`)}
+</ol></section>`;
+
+export async function driveJoin(env, req, email, g, provisionFetch = fetch) {
+  if (!g.refresh_token || !g.scopes.includes(DRIVE_SCOPE))
+    return shell("Drive access needed", `<h1>Google Drive access was not granted</h1><p>NouGen needs its own hidden folder in your Drive to keep your memory. <a class="join-action" href="/google/drive">Try again</a></p>`);
+  const known = await env.TENANTS.get("tenant:" + email, "json");
+  if (known && known.kind !== "drive")
+    return shell("Already joined", `<h1>This account already has a NouGen node</h1><p>It runs on your computer. <a class="join-action" href="/open">Open it</a></p>`);
+  if (!known && !(await underIpLimit(env, req.headers.get("cf-connecting-ip") || "?")))
+    return shell("Try later", "<h1>Too many sign-ups</h1><p>This network has created several accounts today. Try again tomorrow.</p>");
+  if (!env.DRIVE_URL || !env.DRIVE_PROVISION_SECRET) throw new Error("the Google Drive option is not configured yet");
+  const r = await provisionFetch(String(env.DRIVE_URL).replace(/\/+$/, "") + "/provision", { method: "POST",
+    headers: { "content-type": "application/json", "x-provision-secret": env.DRIVE_PROVISION_SECRET },
+    body: JSON.stringify({ email, refresh_token: g.refresh_token }) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok || !j.token || !/^https:\/\//.test(j.node_url || "")) throw new Error("could not set up your Drive memory; try again");
+  await env.TENANTS.put("tenant:" + email, JSON.stringify({ tenant_id: j.tenant_id, token: j.token, node_url: j.node_url, kind: "drive" }));
+  // The gateway admits a Google sign-in only with an allow:<email> entry
+  // (same value fleet-mcp's own enrollment writes).
+  await env.TENANTS.put("allow:" + email, "1");
+  return shell("You're set up", DRIVE_DONE(email));
+}
+
 export default {
   async fetch(req, env) {
     const url = new URL(req.url), path = url.pathname;
     try {
       if (path === "/health") return new Response("ok");
-      if (path === "/") return shell("Join NouGen", LANDING);
+      if (path === "/") return shell("Join NouGen", landing(offerOf(url.searchParams.get("offer") || "")));
       if (path === "/privacy") return shell("Privacy", PRIVACY);
       if (path === "/terms") return shell("Terms", TERMS);
       if (path === "/google/start") return googleStart(env, url);
+      if (path === "/open") return googleStart(env, url, "open");
+      if (path === "/google/drive") return googleStart(env, url, "drive");
       if (path === "/google/callback") {
-        const email = await googleEmail(env, url, req);
+        const g = await googleEmail(env, url, req);
+        const { email, purpose } = g;
+        if (purpose === "open") return openNode(env, email);
+        if (purpose === "drive") return driveJoin(env, req, email, g);
         const known = await env.TENANTS.get("tenant:" + email);
         if (!known && !(await underIpLimit(env, req.headers.get("cf-connecting-ip") || "?")))
           return shell("Try later", "<h1>Too many sign-ups</h1><p>This network has created several nodes today. Try again tomorrow.</p>");
         await provision(env, email);
+        if (offerOf(purpose)) await markOffer(env, email, purpose);
         return Response.redirect(`${url.origin}/j/${await mintLink(env, email)}`, 302);
       }
       const r = path.match(/^\/j\/([A-Za-z0-9_-]{24,})\/(report|state)$/);
@@ -856,7 +966,8 @@ export default {
         // Linux and macOS setup can fall back to the relay; the Windows setup
         // has no relay step, so it is not given an address it would not use.
         if (sh) t.relay_url = await relayProvision(env, t);
-        return new Response(sh ? setupSh({ ...t, code: m[1], origin: url.origin }) : setupCmd(t), { headers: { "content-type": "application/octet-stream", "cache-control": "no-store",
+        const open_url = url.origin + "/open";
+        return new Response(sh ? setupSh({ ...t, code: m[1], origin: url.origin, open_url }) : setupCmd({ ...t, open_url }), { headers: { "content-type": "application/octet-stream", "cache-control": "no-store",
           "content-disposition": `attachment; filename="${sh ? "setup-nougen.sh" : "Set up NouGen.cmd"}"` } });
       }
       return new Response("Not found", { status: 404 });

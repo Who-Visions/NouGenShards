@@ -191,9 +191,85 @@ def _dispatch_routes(msg: dict, routes: list) -> "tuple[int, dict]":
                      "error": "no resolved node accepted the message", "node": NODE,
                      "target": msg["target"], "message_id": msg["message_id"],
                      "results": results, "failed": failed}
-    return 200, {"delivered": True, "routed": True, "duplicate": False, "method": "fleet_bus",
-                 "node": NODE, "target": msg["target"], "message_id": msg["message_id"],
-                 "build": build_id(), "results": results, "failed": failed}
+    return 200, _receipt({"delivered": True, "routed": True, "duplicate": False,
+                          "method": "fleet_bus", "node": NODE, "target": msg["target"],
+                          "message_id": msg["message_id"], "build": build_id(),
+                          "results": results, "failed": failed})
+
+
+_VERIFY_KEYS = ("delivery_verified", "pipe_delivered")
+
+
+def _lane_reports(results: object) -> list:
+    """The per-lane report dicts.
+
+    Results nest as ``{node: {lane: report}}`` (or lists of those). Descend through
+    containers until a dict that is itself a lane report, then stop: nothing inside
+    a lane report is read as another verdict, so an unrelated nested object that
+    carries a ``delivered`` or ``pipe_delivered`` key never counts.
+    """
+    out: list = []
+    if isinstance(results, list):
+        for v in results:
+            out.extend(_lane_reports(v))
+    elif isinstance(results, dict):
+        if _lane_state(results) is not None:
+            out.append(results)
+        else:
+            for v in results.values():
+                if isinstance(v, (dict, list)):
+                    out.extend(_lane_reports(v))
+    return out
+
+
+def _lane_state(lane: dict) -> "str | None":
+    """'verified', 'queued', 'unverified', or None when the dict is not a lane report."""
+    reported = False
+    for key in _VERIFY_KEYS:
+        if key in lane:
+            reported = True
+            if lane.get(key) is True:
+                return "verified"
+    if isinstance(lane.get("delivered"), list):
+        reported = True
+        if lane["delivered"]:
+            return "verified"
+    if "queue_accepted" in lane:
+        # Accepted into a queue is not a receiver confirmation.
+        return "queued" if lane.get("queue_accepted") is True else "unverified"
+    return "unverified" if reported else None
+
+
+def _lanes_verified(results: object) -> "bool | None":
+    """Did any receiving lane confirm delivery?
+
+    True when at least one lane reports a verified hand-off, False when lanes
+    reported and none verified, None when the result carries no lane reports
+    (for example a background fan-out that has not answered yet).
+    """
+    states = [s for s in map(_lane_state, _lane_reports(results)) if s]
+    if not states:
+        return None
+    return "verified" in states
+
+
+def _receipt(body: dict) -> dict:
+    """Make the top-level flag honest: routed is not delivered.
+
+    ``delivered`` stays True only when some lane verified the hand-off or no lane
+    reported at all. When lanes reported and none verified, ``delivered`` becomes
+    False and ``status`` says why: ``queued`` when at least one lane accepted it
+    into a queue, else ``unverified``. Either way the message was routed.
+    """
+    states = [s for s in map(_lane_state, _lane_reports(body.get("results"))) if s]
+    verified = None if not states else ("verified" in states)
+    body["delivery_verified"] = verified
+    if verified is False:
+        body["delivered"] = False
+        body["status"] = "queued" if "queued" in states else "unverified"
+    elif verified is None:
+        body.setdefault("status", "queued")
+    return body
 
 
 def _get_fleet_bus():
@@ -232,7 +308,7 @@ def _dispatch_foreign_target(msg: dict, dest: tuple) -> "tuple[int, dict]":
         peers = {"nodes": list(dest[2])} if len(dest) > 2 else {}
         res = bus.emit_fleet(text=msg["text"], target=dest_agent, origin=origin, background=True,
                              forwarded=True, **peers)
-        return 200, {
+        return 200, _receipt({
             "delivered": True,
             "routed": True,
             "duplicate": False,
@@ -242,7 +318,7 @@ def _dispatch_foreign_target(msg: dict, dest: tuple) -> "tuple[int, dict]":
             "message_id": msg["message_id"],
             "build": build_id(),
             "results": res,
-        }
+        })
     res = bus.emit_node(node=dest_node, target=dest_agent, text=msg["text"], origin=origin,
                         forwarded=True)
     node_res = res.get(dest_node) if isinstance(res, dict) else res
@@ -257,7 +333,7 @@ def _dispatch_foreign_target(msg: dict, dest: tuple) -> "tuple[int, dict]":
             "message_id": msg["message_id"],
             "results": res,
         }
-    return 200, {
+    return 200, _receipt({
         "delivered": True,
         "routed": True,
         "duplicate": False,
@@ -267,7 +343,21 @@ def _dispatch_foreign_target(msg: dict, dest: tuple) -> "tuple[int, dict]":
         "message_id": msg["message_id"],
         "build": build_id(),
         "results": res,
-    }
+    })
+
+
+def _stamp_peer(addr: str) -> None:
+    """Tell the bus which TCP peer this request came from (server-side fact).
+
+    Lets a forwarded message with no sender machine be labelled with the
+    fleet node that owns the peer's LAN address instead of "unknown". Loopback
+    (the tunnel) and unlisted addresses stay "unknown". See nougenmsg.node_for_peer.
+    """
+    try:
+        from nougen_shards import nougenmsg as _bus
+        _bus.PEER.addr = str(addr or "")
+    except Exception:  # pylint: disable=broad-except
+        pass
 
 
 def _env_path(key: str, *default_parts: str) -> Path:
@@ -426,6 +516,9 @@ def _maybe_wake(msg: dict, verdict: dict) -> dict:
     if not approved:
         return {"attempted": False, "wake": "not approved",
                 "reason_code": verdict.get("reason_code")}
+    if verdict.get("triage") == "drop":
+        # Triage judged it status-only: it is not pushed live, so it must not start an agent either.
+        return {"attempted": False, "wake": "triaged out"}
     target = str(msg.get("wake_target") or "").strip()
     if not target:
         return {"attempted": False, "wake": "no target"}
@@ -664,13 +757,32 @@ def elevated_state(message_id: str) -> "dict | None":
         return dict(outcome) if outcome is not None else None
 
 
+def _delivery_label(msg: dict) -> str:
+    """The banner label for a delivered message, via display_sender.
+
+    Resolves from the sender's origin envelope (machine, lane, session, machine
+    id) so a session reads who actually wrote it, not a bare sender string a
+    bridge typed. Falls back to the raw sender only if the import fails.
+    """
+    raw_env = msg.get("origin_envelope")
+    origin = dict(raw_env) if isinstance(raw_env, dict) else {}
+    origin.setdefault("original_sender", msg.get("sender", "unknown"))
+    try:
+        from nougen_shards.nougenmsg import display_sender  # noqa: E402
+        return display_sender(origin)
+    except Exception:
+        return str(msg.get("sender", "unknown"))
+
+
 def _run_elevated(msg: dict) -> None:
     try:
         verdict = gate_and_deliver(
             str(msg.get("text", "")), str(msg.get("sender", "unknown")),
             message_id=msg.get("message_id"),  # honored if the sender provides one
             origin=str(msg.get("origin", "peer")),
-            origin_proof=msg.get("origin_proof"))
+            origin_proof=msg.get("origin_proof"),
+            label=_delivery_label(msg),  # banner only; authorization reads the raw sender
+            triage=True)  # peer status that asks nothing is not pushed live; the inbox file keeps it
         # Waking STARTS an agent where delivery only reaches one that is
         # already live, so it runs strictly after the same gates and only
         # on their approval. Never reachable for an unapproved message,
@@ -1030,6 +1142,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         if self._reject_unauthorized():
             return
+        _stamp_peer(self.client_address[0] if self.client_address else "")
         try:
             length = int(self.headers.get("Content-Length") or 0)
             raw = self.rfile.read(length) if length else b"{}"

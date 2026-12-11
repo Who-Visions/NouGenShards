@@ -338,6 +338,45 @@ def node_status() -> dict:
             "redaction_fingerprint": _redaction.pattern_fingerprint()}
 
 
+def _normalize_time_bound(value: Optional[str]) -> Optional[str]:
+    """Turn a caller's time bound into something comparable to stored stamps.
+
+    Shard timestamps are stored as UTC ISO strings ending in Z, and the window
+    filter compares them as text. A date prefix ("2026-12", "2026-12-06")
+    compares correctly as-is. A full datetime with an offset ("...-05:00",
+    "...+00:00") does not: compared as text it is read as if it were UTC.
+    Full datetimes are therefore parsed and rewritten as UTC Z. Anything that
+    is not a date prefix or a parseable datetime raises instead of silently
+    returning an empty window.
+    """
+    if value is None:
+        return None
+    v = str(value).strip()
+    if not v:
+        return None
+    if "T" not in v and " " not in v:
+        if not re.fullmatch(r"\d{4}(-\d{2}(-\d{2})?)?", v):
+            raise ValueError(f"unrecognised time bound {value!r}: use YYYY, YYYY-MM, YYYY-MM-DD or an ISO-8601 datetime")
+        return v
+    v = v.replace(" ", "T", 1)
+    try:
+        dt = datetime.datetime.fromisoformat(v.replace("Z", "+00:00"))
+    except ValueError:
+        raise ValueError(f"unrecognised time bound {value!r}: use an ISO-8601 datetime such as 2026-12-06T22:00:00Z") from None
+    # Return a zone-free prefix, never padded: "2026-12-06T22" must still
+    # cover the whole hour as an upper bound, and a whole-second bound must
+    # not sort before the same instant stored without a fraction.
+    m = re.match(r"^(.*?)(Z|[+-]\d{2}:?\d{2})?$", v)
+    body, zone = m.group(1), m.group(2)
+    if zone in (None, "Z") or dt.utcoffset() == datetime.timedelta(0):
+        return body
+    utc = dt.astimezone(datetime.timezone.utc)
+    out = utc.strftime("%Y-%m-%dT%H:%M:%S")
+    if utc.microsecond:
+        out += (".%06d" % utc.microsecond).rstrip("0")
+    return out
+
+
 def _window_search(query: str = "", since: Optional[str] = None,
                    until: Optional[str] = None, limit: int = 10) -> list:
     """Retrieve inside a time window, newest first.
@@ -354,6 +393,8 @@ def _window_search(query: str = "", since: Optional[str] = None,
     and compares lexicographically -- so a bare date like "2026-03" or
     "2026-03-14" works as a bound with no parsing.
     """
+    since = _normalize_time_bound(since)
+    until = _normalize_time_bound(until)
     where, params = [], []
     if since:
         where.append("timestamp >= ?")
@@ -380,8 +421,15 @@ def _window_search(query: str = "", since: Optional[str] = None,
             if q:
                 # Trigram FTS: match on the phrase, quoted so punctuation in the
                 # query cannot be read as FTS operator syntax.
+                # Each word must appear, in any order, rather than the whole
+                # query as one contiguous phrase. Every term is quoted so
+                # punctuation cannot be read as FTS operator syntax. The
+                # trigram index cannot match terms under 3 characters, so
+                # those are dropped (a query made only of them falls back
+                # to the whole phrase).
+                terms = [t for t in q.split() if len(t) >= 3] or [q]
                 clauses.append("id IN (SELECT rowid FROM shards_fts WHERE shards_fts MATCH ?)")
-                args.append('"' + q.replace('"', '""') + '"')
+                args.append(" AND ".join('"' + t.replace('"', '""') + '"' for t in terms))
             sql = ("SELECT id, timestamp, event_type, title, content, tags, utility_score "
                    "FROM shards")
             if clauses:
@@ -1102,6 +1150,12 @@ def _start_recall_warmup() -> None:
 _LISTENER_SELFCHECK_S_FALLBACK = 60.0
 _LISTENER_SELFCHECK_FAILS_FALLBACK = 3
 _LISTENER_SELFCHECK_EXIT_CODE = 3
+#: While the recall warm-up is running (status "warming"), refused self-checks
+#: are logged but not counted, for at most this many seconds. Blade 2026-11-22:
+#: the boot-time vector cache build pegged the CPU, the 2 s self-connect timed
+#: out three times, and the node os._exit(3)ed mid-warm-up with nothing to
+#: restart it. Env NOUGEN_LISTENER_SELFCHECK_WARMUP_GRACE_S wins; 0 disables.
+_LISTENER_SELFCHECK_WARMUP_GRACE_S_FALLBACK = 900.0
 _LISTENER_STATE: dict = {"status": "pending", "port": None, "consecutive_failures": 0, "checks": 0}
 
 
@@ -1129,6 +1183,16 @@ def listener_selfcheck_status() -> dict:
     return dict(_LISTENER_STATE)
 
 
+def _selfcheck_in_warmup_grace(grace_s: float, started: float) -> bool:
+    """True while a refused self-check should be forgiven: the recall warm-up
+    is actively running and the grace window since self-check start is open."""
+    if grace_s <= 0:
+        return False
+    if _WARMUP_STATE.get("status") != "warming":
+        return False
+    return (time.monotonic() - started) < grace_s
+
+
 def _start_listener_selfcheck(exit_fn=None) -> None:
     """Exit the process when our own accept loop is dead.
 
@@ -1148,7 +1212,10 @@ def _start_listener_selfcheck(exit_fn=None) -> None:
     fails_needed = _env_int("NOUGEN_LISTENER_SELFCHECK_FAILS", _LISTENER_SELFCHECK_FAILS_FALLBACK)
     _exit = exit_fn or os._exit  # pylint: disable=protected-access
     log = logging.getLogger(__name__)
-    _LISTENER_STATE.update({"status": "running", "port": port, "interval_s": interval, "fails_needed": fails_needed})
+    grace_s = _env_float("NOUGEN_LISTENER_SELFCHECK_WARMUP_GRACE_S", _LISTENER_SELFCHECK_WARMUP_GRACE_S_FALLBACK)
+    started = time.monotonic()
+    _LISTENER_STATE.update({"status": "running", "port": port, "interval_s": interval,
+                            "fails_needed": fails_needed, "warmup_grace_s": grace_s})
 
     def _run():
         # First probe only after one interval: the socket is not bound until
@@ -1159,6 +1226,11 @@ def _start_listener_selfcheck(exit_fn=None) -> None:
             _LISTENER_STATE["checks"] += 1
             if ok:
                 _LISTENER_STATE["consecutive_failures"] = 0
+                continue
+            if _selfcheck_in_warmup_grace(grace_s, started):
+                _LISTENER_STATE["deferred_during_warmup"] = _LISTENER_STATE.get("deferred_during_warmup", 0) + 1
+                log.warning("listener self-check: 127.0.0.1:%d refused during recall warm-up; "
+                            "not counted (grace %.0fs)", port, grace_s)
                 continue
             _LISTENER_STATE["consecutive_failures"] += 1
             log.warning("listener self-check: 127.0.0.1:%d refused (%d/%d)", port,
@@ -1643,15 +1715,14 @@ def _leakwatch_owner(tenant: tenants.Tenant = Depends(verify_token)) -> tenants.
 
 
 def _local_msg_token() -> str:
-    """Token the co-located NouGenMsg node expects: env first, then the keymaker."""
-    tok = os.environ.get("NOUGEN_AGY_MSG_TOKEN", "").strip()
-    if tok:
-        return tok
-    try:
-        from nougen_shards.keymaker import get_secret  # pylint: disable=import-outside-toplevel
-        return (get_secret("NOUGEN_AGY_MSG_TOKEN") or "").strip()
-    except Exception:  # pylint: disable=broad-except
-        return ""
+    """Token the co-located NouGenMsg node expects: env first, then the keymaker.
+
+    Shares agy_msg.msg_token() so a keymaker failure is logged here too; the old
+    copy swallowed it, the forward went out unauthenticated and the local node's
+    401 came back with no cause in the node log.
+    """
+    from nougen_shards.agy_msg import msg_token  # pylint: disable=import-outside-toplevel
+    return msg_token()
 
 
 @app.post("/msg")
@@ -1709,6 +1780,30 @@ def debug_leakwatch_check(_owner: tenants.Tenant = Depends(_leakwatch_owner)):
     if w is None:
         return {"enabled": False, "hint": "start the node with NOUGEN_LEAKWATCH=1"}
     return {"enabled": True, "report": w.check()}
+
+
+@app.get("/help")
+async def help_page(request: Request):
+    """How to connect. Public on purpose, and deliberately NOT an API map: the node keeps
+    /docs, /redoc and /openapi.json off when network-exposed (see the exposure guard), so this
+    names only the connect surface a user needs. The live tool list comes from MCP tools/list."""
+    base = mcp_oauth.public_base_url(request)
+    return {
+        "service": "nougen-shards-node",
+        "summary": "NouGenShards memory node: fleet shards, relay legs and messages over the Model Context Protocol.",
+        "connect": {
+            "mcp_endpoint": f"{base}/mcp",
+            "transport": "streamable-http (POST JSON-RPC)",
+            "auth": "A node token (X-NGS-Token header) or an OAuth sign-in where the host offers one. Without one, /mcp answers 401.",
+            "tools": "Send tools/list to /mcp for the live tool set; it is not duplicated here so it cannot drift.",
+        },
+        "endpoints": {
+            "/mcp": "MCP JSON-RPC endpoint (needs a token)",
+            "/health": "Readiness (200 when up)",
+            "/help": "This page",
+        },
+        "support": "https://github.com/Who-Visions/NouGenShards/issues",
+    }
 
 
 @app.get("/health")
@@ -3178,7 +3273,7 @@ def nougenmsg(message: str, target: str = "all", priority: str = "normal",
     (@blade, @whoart, @phoebus, @antigravity, @codex, @all, or model lanes)."""
     # emit_fleet lives on NouGenMsgBus. AgentPinger has no such method, so the
     # old call raised AttributeError on every node (tests/test_node_nougenmsg_tool.py).
-    from nougen_shards.nougenmsg import NouGenMsgBus, target_unknown
+    from nougen_shards.nougenmsg import NouGenMsgBus, delivery_status, target_unknown
     clean_target = target.lstrip("@").lower() if target else "all"
     refusal = target_unknown(clean_target)
     if refusal:
@@ -3190,7 +3285,7 @@ def nougenmsg(message: str, target: str = "all", priority: str = "normal",
     res = NouGenMsgBus.send_resolved(clean_target, message, background=_msg_fanout_async(),
                                      origin=fwd, forwarded=fwd is not None)
     return {
-        "status": "delivered",
+        "status": delivery_status(res),
         "target": target,
         "priority": priority,
         "results": res
@@ -3428,7 +3523,15 @@ def temporal_query(
     limit: int = 10
 ) -> list:
     """Bi-temporal memory query: retrieve shards as they existed as_of a timestamp or bounded by event era."""
-    return _window_search(query=query, since=event_after, until=event_before or as_of, limit=limit)
+    # Both bounds cap the window, so the earlier one wins; previously as_of
+    # was silently dropped whenever event_before was also given.
+    until = min((b for b in (_normalize_time_bound(event_before),
+                             _normalize_time_bound(as_of)) if b),
+                default=None,
+                # Compare as the padded upper bounds the filter applies, so a
+                # coarse prefix ("2026-12") does not beat a finer, earlier one.
+                key=lambda b: b + "￿")
+    return _window_search(query=query, since=event_after, until=until, limit=limit)
 
 
 # --- 2. Prospective Memory & Destiny Store (destiny.py) ------------------
@@ -3536,12 +3639,97 @@ def _relay_handoffs_dir() -> "Path":
     return Path(core.active_home()) / "relay" / ".handoffs"
 
 
+def _relay_registry_root() -> "Optional[Path]":
+    """The owner's NouGenRelay git clone, so legs land where the fleet reads them.
+
+    ``NOUGEN_RELAY_REGISTRY`` names it explicitly. Otherwise the canonical discovery in
+    ``relay_registry.find_relay_registry`` decides (``NOUGEN_RELAY_DIR`` / ``FLEET_RELAY_DIR``,
+    then the standard clone locations), so this tool and the relay CLI agree on one board.
+    Only a git checkout qualifies, because legs are committed and pushed. None means no
+    registry clone on this box, and legs fall back to the unpublished ``active_home()/relay`` board.
+    """
+    from pathlib import Path
+    explicit = os.environ.get("NOUGEN_RELAY_REGISTRY", "").strip()
+    if explicit:
+        root = Path(explicit).expanduser()
+        return root if (root / ".git").exists() else None
+    try:
+        from nougen_shards.relay_registry import find_relay_registry
+        root = find_relay_registry()
+    except Exception:
+        root = None
+    if root is None:
+        legacy = Path.home() / "NouGen" / "nougenrelay"
+        root = legacy if legacy.is_dir() else None
+    return root if root is not None and (root / ".git").exists() else None
+
+
+def _relay_board() -> "tuple[Path, Optional[Path]]":
+    """(handoffs dir, registry clone or None) for the active identity.
+
+    The owner with a registry clone reads and publishes legs on that clone's ``.handoffs``;
+    a tenant, or a box with no clone, uses its own ``active_home()/relay`` board. Creation
+    and listing both go through here so a published leg is visible to the lane that wrote it.
+    """
+    registry = None if core.is_tenant_context() else _relay_registry_root()
+    board = registry / ".handoffs" if registry is not None else _relay_handoffs_dir()
+    return board, registry
+
+
+def _relay_identity(agent: str = "") -> "tuple[str, str]":
+    """(machine, agent) for a leg byline, using the relay CLI's conventions.
+
+    Machine: NOUGEN_MACHINE, then the fleet node name, then the hostname.
+    Agent: the caller's value, then NOUGEN_AGENT, then "mcp". Never a hardcoded lane.
+    """
+    import socket
+
+    def slug(value: str) -> str:
+        return re.sub(r"[^a-z0-9._-]+", "-", value.strip().lower()).strip("-")
+
+    machine = os.environ.get("NOUGEN_MACHINE", "").strip()
+    if not machine:
+        try:
+            from nougen_shards.nougenmsg import get_current_node
+            node = get_current_node()
+        except Exception:
+            node = "standalone"
+        machine = node if node and node != "standalone" else socket.gethostname().split(".")[0]
+    agent = agent.strip() or os.environ.get("NOUGEN_AGENT", "").strip() or "mcp"
+    return slug(machine) or "unknown-machine", slug(agent) or "mcp"
+
+
+def _relay_publish(root: "Path", files: "list", message: str, attempts: int = 3) -> dict:
+    """Commit ``files`` in the registry clone and push, rebasing on a race. Never raises."""
+    def git(*args: str) -> "subprocess.CompletedProcess":
+        return subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, timeout=120)
+
+    rels = [str(f.relative_to(root)) for f in files]
+    added = git("add", "--", *rels)
+    if added.returncode != 0:
+        return {"published": False, "error": added.stderr.strip()[-300:]}
+    committed = git("commit", "-m", message, "--", *rels)
+    if committed.returncode != 0:
+        return {"published": False, "error": (committed.stderr or committed.stdout).strip()[-300:]}
+    error = ""
+    for _ in range(attempts):
+        pushed = git("push", "-q")
+        if pushed.returncode == 0:
+            sha = git("rev-parse", "--short=9", "HEAD").stdout.strip()
+            return {"published": True, "sha": sha}
+        error = pushed.stderr.strip()[-300:]
+        if git("pull", "-q", "--rebase").returncode != 0:
+            git("rebase", "--abort")
+            break
+    return {"published": False, "committed": True, "error": error or "rebase failed; leg is committed locally"}
+
+
 @node_mcp.tool()
 @_offloaded
 def relay_open_legs(limit: int = 15) -> list:
     """List open cross-node handoff legs from the NouGenRelay board."""
     from pathlib import Path
-    handoffs_dir = _relay_handoffs_dir()
+    handoffs_dir, _registry = _relay_board()
     if not handoffs_dir.exists():
         return []
     legs = []
@@ -3572,9 +3760,10 @@ def _safe_claims_path(claims_dir: "Path", leg_id: str, suffix: str) -> "Path":
 
 @node_mcp.tool()
 @_offloaded
-def relay_claim_leg(leg_id: str, claimed_by: str = "phoebus/antigravity") -> dict:
+def relay_claim_leg(leg_id: str, claimed_by: str = "") -> dict:
     """Claim an open relay leg atomically to prevent duplicate swarm execution."""
     from pathlib import Path
+    claimed_by = claimed_by.strip() or "/".join(_relay_identity())
     claims_dir = _relay_handoffs_dir() / "claims"
     claims_dir.mkdir(parents=True, exist_ok=True)
     claim_path = _safe_claims_path(claims_dir, leg_id, "__autonomous.json")
@@ -3596,15 +3785,26 @@ def relay_create_leg(
     target: str = "@all",
     body: str = "",
     branch: str = "main",
-    stack: str = "python"
+    stack: str = "python",
+    agent: str = "",
+    publish: bool = True
 ) -> dict:
-    """Create and publish a new coordination handoff leg on the NouGenRelay board."""
+    """Create and publish a new coordination handoff leg on the NouGenRelay board.
+
+    The leg is bylined with this box's lane (NOUGEN_MACHINE / fleet node / hostname)
+    and ``agent`` (or NOUGEN_AGENT), written as the .md + .json pair the relay CLI
+    reads, and, for the owner with a registry clone, committed and pushed.
+    """
     from pathlib import Path
-    stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    leg_id = f"{stamp}__phoebus__antigravity"
-    handoffs_dir = _relay_handoffs_dir()
+    now = datetime.datetime.now(datetime.timezone.utc)
+    stamp = now.strftime("%Y%m%dT%H%M%SZ")
+    machine, agent = _relay_identity(agent)
+    leg_id = f"{stamp}__{machine}__{agent}"
+    # Owner legs go into the registry clone the fleet pulls; tenants keep their own vault board.
+    board, registry = _relay_board()
+    handoffs_dir = board if publish else _relay_handoffs_dir()
     handoffs_dir.mkdir(parents=True, exist_ok=True)
-    md_content = f"""# 🤝 Git Handoff — phoebus / antigravity
+    md_content = f"""# 🤝 Git Handoff — {machine} / {agent}
 
 **Goal**: {goal}
 **Target**: {target}
@@ -3622,7 +3822,33 @@ Verified and acknowledged by target nodes.
     leg_file = handoffs_dir / f"{leg_id}.md"
     with open(leg_file, "w", encoding="utf-8") as f:
         f.write(md_content)
-    return {"leg_id": leg_id, "file": str(leg_file), "status": "created"}
+    meta = {
+        "id": leg_id,
+        "machine": machine,
+        "agent": agent,
+        "goal": goal,
+        "target": target,
+        "branch": branch,
+        "created_utc": now.isoformat(),
+        "stack": {"manifests": [], "frameworks": [stack] if stack else []},
+        "status": "open",
+        "relay": [],
+    }
+    meta_file = handoffs_dir / f"{leg_id}.json"
+    with open(meta_file, "w", encoding="utf-8") as f:
+        json.dump(meta, f, indent=2)
+        f.write("\n")
+    result = {"leg_id": leg_id, "file": str(leg_file), "meta_file": str(meta_file), "status": "created"}
+
+    if not publish:
+        result["published"] = False
+    elif registry is None and core.is_tenant_context():
+        result["published"] = False  # a tenant's board is its own vault by design, not a misconfiguration
+    elif registry is None:
+        result.update(published=False, error="no NouGenRelay git clone (set NOUGEN_RELAY_REGISTRY or NOUGEN_RELAY_DIR); leg is local only")
+    else:
+        result.update(_relay_publish(registry, [leg_file, meta_file], f"handoff({machine}): {goal}"[:200]))
+    return result
 
 
 @node_mcp.tool()
@@ -3631,10 +3857,11 @@ def relay_ack_leg(
     leg_id: str,
     code_artifact: str,
     test_result: str,
-    observer_node: str = "phoebus"
+    observer_node: str = ""
 ) -> dict:
     """Settle and acknowledge an open relay leg with mandatory Hardcade proof tuple."""
     from pathlib import Path
+    observer_node = observer_node.strip() or _relay_identity()[0]
     claims_dir = _relay_handoffs_dir() / "claims"
     claims_dir.mkdir(parents=True, exist_ok=True)
     ack_path = _safe_claims_path(claims_dir, leg_id, "__ack.json")
@@ -4433,6 +4660,41 @@ def arxiv_paper(action: str = "lookup", ref: str = "", pattern: Optional[str] = 
     return run_arxiv_paper(action=action, ref=ref, pattern=pattern, max_chars=max_chars, refresh=refresh)
 
 
+# Context7 docs on the fleet node. #1191 registered these on the stdio server
+# (nougen_shards/mcp.py) only, so tools/call on a node answered "Unknown tool".
+# Same OWNER_ONLY policy (tenant_policy), same Keymaker key read per call.
+@node_mcp.tool()
+@_offloaded
+def context7_search(query: str, libraries: Optional[List[str]] = None) -> dict:
+    """Search current library docs by question; Context7 picks the libraries and returns ranked snippets."""
+    from nougen_shards.context7 import search_docs
+    return search_docs(query=query, libraries=libraries)
+
+
+@node_mcp.tool()
+@_offloaded
+def context7_resolve(library_name: str, query: str = "") -> dict:
+    """Resolve a library name to its Context7 library ID before fetching docs."""
+    from nougen_shards.context7 import resolve_library
+    return resolve_library(library_name=library_name, query=query)
+
+
+@node_mcp.tool()
+@_offloaded
+def context7_docs(library_id: str, query: str, tokens: int = 5000, language: str = "") -> dict:
+    """Fetch docs snippets for one Context7 library ID (tokens default 5000, ceiling 10000)."""
+    from nougen_shards.context7 import fetch_docs
+    return fetch_docs(library_id=library_id, query=query, tokens=tokens, language=language)
+
+
+@node_mcp.tool()
+@_offloaded
+def context7_usage() -> dict:
+    """Read monthly Context7 usage for this key (plan, requests used, reset date). Free."""
+    from nougen_shards.context7 import usage
+    return usage()
+
+
 @node_mcp.tool()
 @_offloaded
 def morph_gate(ref: str, claims: List[str]) -> dict:
@@ -4635,7 +4897,7 @@ def studio_lighting(color: str = "green", target: str = "all") -> dict:
 @node_mcp.tool()
 @_offloaded
 def tunnel_status() -> dict:
-    """Inspect active Ngrok TLS ingress edge tunnels for local MsgNode and Web HUD."""
+    """Cloudflare tunnel health: this box's cloudflared connector plus /health on the fleet hostnames."""
     from nougen_shards import tunnel
     return tunnel.get_active_tunnels()
 
@@ -5278,8 +5540,107 @@ app.add_middleware(_McpSlashNormalizer)
 # / recon / transcript dumps) but keep the FastAPI app serving — the token-gated
 # /mcp endpoint and REST API stay up. Raising here would abort `uvicorn app:app`
 # and take /mcp down along with the HUD.
-if _hud_auth or not _network_exposed:
-    app = gr.mount_gradio_app(app, cortex_hud, path="/", auth=_hud_auth)
+from nougen_shards import hud_login as _hud_login
+from fastapi.responses import HTMLResponse as _HTMLResponse, RedirectResponse as _RedirectResponse
+
+
+def _hud_cookie_secure(request: Request) -> bool:
+    proto = request.headers.get("x-forwarded-proto") or request.url.scheme
+    return proto.split(",")[0].strip().lower() == "https"
+
+
+def _hud_signed_in(request: Request) -> _RedirectResponse:
+    # Callers only get here after the ticket or password proved this node's account,
+    # so the cookie is minted for the configured account, never for request text.
+    resp = _RedirectResponse("/", status_code=303)
+    resp.set_cookie(_hud_login.COOKIE, _hud_login.session_cookie(_hud_login.hud_user()),
+                    max_age=_hud_login.SESSION_TTL, httponly=True, samesite="lax",
+                    secure=_hud_cookie_secure(request), path="/")
+    resp.headers["cache-control"] = "no-store"
+    return resp
+
+
+def _hud_public_host(request: Request) -> str:
+    return request.headers.get("x-forwarded-host") or request.headers.get("host") or ""
+
+
+def _hud_user_dependency(request: Request) -> Optional[str]:
+    """Gradio auth_dependency: the account a valid session cookie signs in."""
+    return _hud_login.session_user(request.cookies.get(_hud_login.COOKIE))
+
+
+# Registered BEFORE the Gradio catch-all at "/" so these paths reach FastAPI.
+@app.get("/hud/login", include_in_schema=False)
+async def _hud_login_page(request: Request):
+    return _HTMLResponse(_hud_login.login_page(host=_hud_public_host(request)), headers={"cache-control": "no-store"})
+
+
+@app.post("/hud/login", include_in_schema=False)
+async def _hud_login_submit(request: Request):
+    from urllib.parse import parse_qs
+    form = parse_qs((await request.body())[:4096].decode("utf-8", "replace"))
+    user = (form.get("username") or [""])[0]
+    if not _hud_login.check_password(user, (form.get("password") or [""])[0]):
+        return _HTMLResponse(_hud_login.login_page("That username and password did not match.", _hud_public_host(request)),
+                             status_code=401, headers={"cache-control": "no-store"})
+    return _hud_signed_in(request)
+
+
+@app.get("/hud/ticket", include_in_schema=False)
+async def _hud_ticket(request: Request, t: str = ""):
+    """Landing for the Join worker's Google sign-in: a one-time ticket becomes a session."""
+    user = _hud_login.redeem_ticket(t)
+    if not user:
+        return _HTMLResponse(_hud_login.login_page("That sign-in link has expired. Sign in again.", _hud_public_host(request)),
+                             status_code=401, headers={"cache-control": "no-store"})
+    return _hud_signed_in(request)
+
+
+@app.get("/hud/logout", include_in_schema=False)
+async def _hud_logout():
+    resp = _RedirectResponse("/hud/login", status_code=303)
+    resp.delete_cookie(_hud_login.COOKIE, path="/")
+    return resp
+
+
+class _HudLoginRedirect:
+    """Send a signed-out browser asking for the HUD page to /hud/login.
+
+    With auth_dependency Gradio answers a signed-out page load with a bare 401;
+    a person should see the sign-in page instead. Only GET/HEAD "/" is
+    redirected: Gradio's own API calls keep their 401, other routes are untouched.
+    """
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if (scope.get("type") == "http" and scope.get("method") in ("GET", "HEAD")
+                and scope.get("path") == "/"):
+            cookie = ""
+            for k, v in scope.get("headers", []):
+                if k.lower() == b"cookie":
+                    for part in v.decode("latin-1").split(";"):
+                        name, _, val = part.strip().partition("=")
+                        if name == _hud_login.COOKIE:
+                            cookie = val
+            if not _hud_login.session_user(cookie):
+                await send({"type": "http.response.start", "status": 303,
+                            "headers": [(b"location", b"/hud/login"), (b"cache-control", b"no-store"),
+                                        (b"content-length", b"0")]})
+                await send({"type": "http.response.body", "body": b""})
+                return
+        await self.app(scope, receive, send)
+
+
+if _hud_auth:
+    # Signed in by the Google identity the Join page already verified, or the
+    # fallback form; never by a password the tenant was never given. See
+    # nougen_shards.hud_login.
+    app = gr.mount_gradio_app(app, cortex_hud, path="/", auth_dependency=_hud_user_dependency)
+    app.add_middleware(_HudLoginRedirect)
+elif not _network_exposed:
+    app = gr.mount_gradio_app(app, cortex_hud, path="/")
 else:
     print(
         "[WARN] Cortex HUD not mounted: host is network-exposed "
@@ -5371,4 +5732,9 @@ if __name__ == "__main__":
     # Host/auth already validated at import (fail-closed guard above): by here we
     # are either on loopback or have HUD auth configured.
     port = int(os.environ.get("NGS_PORT", "4444"))
-    uvicorn.run(app, host=_bind_host, port=port)
+    if sys.platform == "win32" and os.environ.get("NOUGEN_NODE_LOOP", "").strip().lower() != "proactor":
+        # Proactor closes the listening socket on WinError 64; see
+        # tools/ngs_node_serve.py WINDOWS_LOOP.
+        uvicorn.run(app, host=_bind_host, port=port, loop="asyncio:SelectorEventLoop")
+    else:
+        uvicorn.run(app, host=_bind_host, port=port)

@@ -1,0 +1,5 @@
+{
+  "agent": "muse",
+  "extends": ["news-desk"],
+  "about": "Muse at the NouGen news desk."
+}

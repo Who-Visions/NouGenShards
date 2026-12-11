@@ -1797,7 +1797,13 @@ def capture(event_type: str, title: str, content: str,
         target_idx = get_write_index(fhash)
 
         # Born recallable: if the caller did not supply a vector, make one now.
-        if embedding is None and _embed_at_capture_enabled():
+        # Never for private/secret bodies: the embedder sees plaintext (and may be a
+        # remote endpoint), and the vector is stored unencrypted and leaks what the
+        # encrypted body says. Such shards are recallable by title/tags only. A
+        # caller-supplied vector is dropped too, so no importer can bypass this.
+        if _pv.should_encrypt(sensitivity):
+            embedding = None
+        elif embedding is None and _embed_at_capture_enabled():
             embedding = _embed_for_capture(title, content)
 
         emb_blob = None
@@ -2565,6 +2571,73 @@ def elevated_lane_timeout(
     return max(min_deadline, min(max_deadline, max_deadline * blended))
 
 
+# Logged fallbacks only: env NOUGEN_RECALL_DEADLINE_S / NOUGEN_SCAN_DEADLINE_MARGIN_S win.
+_RECALL_DEADLINE_FALLBACK_S = 20.0
+_SCAN_DEADLINE_MARGIN_FALLBACK_S = 2.0
+_SCAN_MIN_DEADLINE_FALLBACK_S = 1.5
+
+
+def recall_deadline_s() -> float:
+    """Wall-clock budget for one recall: env NOUGEN_RECALL_DEADLINE_S, logged fallback.
+
+    One resolver for the federation lane deadline and the grid scan ceiling,
+    so the two budgets cannot drift apart.
+    """
+    raw = os.environ.get("NOUGEN_RECALL_DEADLINE_S", "").strip()
+    if raw:
+        try:
+            value = float(raw)
+            if value > 0:
+                return value
+        except ValueError:
+            pass
+        logger.warning("NOUGEN_RECALL_DEADLINE_S=%r invalid; falling back to %.1f",
+                       raw, _RECALL_DEADLINE_FALLBACK_S)
+    else:
+        logger.debug("NOUGEN_RECALL_DEADLINE_S unset; fallback %.1fs",
+                     _RECALL_DEADLINE_FALLBACK_S)
+    return _RECALL_DEADLINE_FALLBACK_S
+
+
+def scan_deadline_ceiling_s() -> float:
+    """Upper bound for the shared grid scan deadline, always below the recall deadline.
+
+    The scan deadline and the recall (lane) deadline used to be the same
+    number. A scan that ran to its limit then lost the race with the lane
+    collector, and the whole lane was skipped instead of one slow DB being
+    dropped. The ceiling is the recall deadline minus a margin (env
+    NOUGEN_SCAN_DEADLINE_MARGIN_S, logged fallback). The margin is clamped to
+    half the recall deadline so a short recall budget still leaves the scans
+    a positive window.
+    """
+    recall = recall_deadline_s()
+    margin = _SCAN_DEADLINE_MARGIN_FALLBACK_S
+    raw = os.environ.get("NOUGEN_SCAN_DEADLINE_MARGIN_S", "").strip()
+    if raw:
+        try:
+            value = float(raw)
+            if value > 0:
+                margin = value
+            else:
+                logger.warning("NOUGEN_SCAN_DEADLINE_MARGIN_S=%r must be > 0; using fallback %.1f",
+                               raw, _SCAN_DEADLINE_MARGIN_FALLBACK_S)
+        except ValueError:
+            logger.warning("NOUGEN_SCAN_DEADLINE_MARGIN_S=%r is not a number; using fallback %.1f",
+                           raw, _SCAN_DEADLINE_MARGIN_FALLBACK_S)
+    else:
+        logger.debug("NOUGEN_SCAN_DEADLINE_MARGIN_S unset; fallback %.1fs",
+                     _SCAN_DEADLINE_MARGIN_FALLBACK_S)
+    return recall - min(margin, recall / 2.0)
+
+
+def _scan_deadline_s() -> float:
+    """Shared scan deadline for one fan-out: adaptive, capped by the ceiling."""
+    ceiling = scan_deadline_ceiling_s()
+    return elevated_lane_timeout(
+        alpha=10.0, beta_param=1.0, max_deadline=ceiling,
+        min_deadline=min(_SCAN_MIN_DEADLINE_FALLBACK_S, ceiling))
+
+
 _SCAN_POOL = None
 _SCAN_POOL_LOCK = _threading.Lock()
 # Deadline-miss tracking for warm-up. The holder is a LIST placed in a
@@ -2690,7 +2763,7 @@ def _run_db_scans(scan_fn, lane: str = VECTOR_SCAN_LANE):
     executor = _scan_pool(workers, lane)
     futures = {i: executor.submit(copy_context().run, scan_fn, i)
                for i in range(1, MAX_DB_COUNT + 1)}
-    deadline = time.monotonic() + elevated_lane_timeout(alpha=10.0, beta_param=1.0, max_deadline=20.0, min_deadline=1.5)
+    deadline = time.monotonic() + _scan_deadline_s()
     # Collect in COMPLETION order against one shared deadline, then yield in
     # DB order. Waiting on futures[1] first let a single slow DB spend the
     # whole budget, after which DBs 2..9 were declared timed out with 0.10s
@@ -2719,6 +2792,143 @@ def _run_db_scans(scan_fn, lane: str = VECTOR_SCAN_LANE):
             logger.warning("grid DB %d missed the shared scan deadline", i)
             # Fallback must match expected scan_fn return signature
             yield i, ([], True)
+
+
+_FTS_ROW_COLUMNS = ("s.id, s.timestamp, s.title, s.content, s.event_type, s.utility_score, "
+                    "s.embedding, s.tags, s.domain_key, s.density_score")
+# Logged fallback only: env NOUGEN_FTS_RANK_OVERFETCH wins.
+_FTS_RANK_OVERFETCH_FALLBACK = 200
+# Ids per IN (...) batch, under SQLite's historic 999 bound-variable limit
+# with room for the domain and ingest filter parameters.
+_FTS_ID_BATCH = 500
+
+
+def _fts_rank_overfetch() -> int:
+    """Overfetch multiplier for the rank-first FTS fetch. 0 disables rank-first.
+
+    The ranked fetch asks shards_fts for ``limit * multiplier`` ids so the
+    domain and ingest filters, applied afterwards, still leave ``limit`` rows.
+    """
+    raw = os.environ.get("NOUGEN_FTS_RANK_OVERFETCH", "").strip()
+    if raw:
+        try:
+            return max(0, int(raw))
+        except ValueError:
+            logger.warning("NOUGEN_FTS_RANK_OVERFETCH=%r is not an int; using fallback %d",
+                           raw, _FTS_RANK_OVERFETCH_FALLBACK)
+    else:
+        logger.debug("NOUGEN_FTS_RANK_OVERFETCH unset; fallback multiplier %d",
+                     _FTS_RANK_OVERFETCH_FALLBACK)
+    return _FTS_RANK_OVERFETCH_FALLBACK
+
+
+def _fts_filters(domain_key, include_research: bool) -> tuple:
+    """-> (sql_fragment, params) for the domain and ingest filters on alias ``s``."""
+    # domain_key None/"*" => search ALL domains (whole brain), not one bucket.
+    dom_clause = "" if domain_key in (None, "*") else "s.domain_key = ? AND "
+    dom_params = () if domain_key in (None, "*") else (domain_key,)
+    ing_clause, ing_params = _ingest_filter_sql("s", include_research)
+    return dom_clause + ing_clause, (*dom_params, *ing_params)
+
+
+def _fts_joined_fetch(conn, match_expr: str, limit: int, domain_key,
+                      include_research: bool, weights: tuple) -> list:
+    """Reference form: join shards to shards_fts, filter, then rank.
+
+    Every matching row is joined and filtered before the sort, so a broad
+    any-term match pays for the whole match set. Kept as the fallback for
+    _fts_rank_first_fetch and as the oracle its results are tested against.
+    """
+    title_w, body_w = weights
+    where, params = _fts_filters(domain_key, include_research)
+    return conn.execute(f"""
+        SELECT {_FTS_ROW_COLUMNS},
+               bm25(shards_fts, {title_w:.6g}, {body_w:.6g}) as bm25_score  -- a title hit outweighs a body hit
+        FROM shards s JOIN shards_fts ON s.id = shards_fts.rowid
+        WHERE {where}shards_fts MATCH ?
+        ORDER BY bm25_score ASC, s.id ASC LIMIT ?
+    """, (*params, match_expr, limit)).fetchall()
+
+
+def _fts_rank_first_fetch(conn, match_expr: str, limit: int, domain_key,
+                          include_research: bool, weights: tuple) -> list:
+    """_fts_rank_first_steps inside one read transaction.
+
+    The joined form is a single statement and so reads one snapshot. The
+    rank-first form is three statements; without a transaction a concurrent
+    write between them could change a row after it was ranked or filtered.
+    """
+    own_txn = not conn.in_transaction
+    if own_txn:
+        conn.execute("BEGIN")
+    try:
+        return _fts_rank_first_steps(conn, match_expr, limit, domain_key,
+                                     include_research, weights)
+    finally:
+        if own_txn and conn.in_transaction:
+            conn.rollback()
+
+
+def _fts_rank_first_steps(conn, match_expr: str, limit: int, domain_key,
+                          include_research: bool, weights: tuple) -> list:
+    """Rank inside shards_fts first, then fetch only the top rows from shards.
+
+    Same rows in the same order as _fts_joined_fetch. The ranked fetch reads
+    ``rowid, bm25`` from the FTS index alone with an overfetch cap; the domain
+    and ingest filters then run over that short id list instead of the whole
+    match set. Filtering a prefix of the global ranking yields a prefix of the
+    filtered ranking, so the result is exact whenever the filtered prefix
+    holds ``limit`` rows or the ranked fetch saw every match. If neither is
+    true (underfilled AND capped) it falls back to the joined statement, so
+    results never get thinner.
+    """
+    overfetch = _fts_rank_overfetch()
+    if overfetch <= 0 or limit <= 0:
+        return _fts_joined_fetch(conn, match_expr, limit, domain_key, include_research, weights)
+    title_w, body_w = weights
+    cap = limit * overfetch
+    ranked = conn.execute(f"""
+        SELECT rowid, bm25(shards_fts, {title_w:.6g}, {body_w:.6g}) as bm25_score
+        FROM shards_fts WHERE shards_fts MATCH ?
+        ORDER BY bm25_score ASC, rowid ASC LIMIT ?
+    """, (match_expr, cap)).fetchall()
+    if not ranked:
+        return []
+    where, params = _fts_filters(domain_key, include_research)
+    # Filter pass reads ids only, so the wide columns (content, embedding) are
+    # fetched for the surviving ``limit`` rows and never for the overfetch.
+    kept: list = []
+    for start in range(0, len(ranked), _FTS_ID_BATCH):
+        batch = ranked[start:start + _FTS_ID_BATCH]
+        marks = ",".join("?" for _ in batch)
+        passing = {r[0] for r in conn.execute(
+            f"SELECT s.id FROM shards s WHERE {where}s.id IN ({marks})",
+            (*params, *(r[0] for r in batch))).fetchall()}
+        kept.extend(r for r in batch if r[0] in passing)
+        if len(kept) >= limit:
+            break
+    kept = kept[:limit]
+    out: list = []
+    if kept:
+        marks = ",".join("?" for _ in kept)
+        by_id = {r["id"]: r for r in conn.execute(
+            f"SELECT {_FTS_ROW_COLUMNS} FROM shards s WHERE s.id IN ({marks})",
+            tuple(r[0] for r in kept)).fetchall()}
+        for rowid, score in kept:
+            row = by_id.get(rowid)
+            if row is not None:
+                item = dict(row)
+                item["bm25_score"] = score
+                out.append(item)
+    if len(out) >= limit:
+        return out
+    if len(ranked) >= cap:
+        # Underfilled and the ranked fetch was truncated: matches past the
+        # cap may still pass the filters. Only the joined form can tell.
+        logger.debug("fts rank-first underfilled (%d/%d) at cap %d; joined fallback",
+                     len(out), limit, cap)
+        return _fts_joined_fetch(conn, match_expr, limit, domain_key, include_research, weights)
+    return out
 
 
 def _keyword_retrieve(query: str, limit: int = 20, query_embedding: Optional[List[float]] = None,
@@ -2782,19 +2992,9 @@ def _keyword_retrieve(query: str, limit: int = 20, query_embedding: Optional[Lis
                 via_or_retry = False
                 for match_expr in attempts:
                     try:
-                        # domain_key None/"*" => search ALL domains (whole brain), not one bucket.
-                        dom_clause = "" if domain_key in (None, "*") else "s.domain_key = ? AND "
-                        dom_params = () if domain_key in (None, "*") else (domain_key,)
-                        ing_clause, ing_params = _ingest_filter_sql("s", include_research)
-                        cursor = conn.execute(f"""
-                            SELECT s.id, s.timestamp, s.title, s.content, s.event_type, s.utility_score,
-                                   s.embedding, s.tags, s.domain_key, s.density_score,
-                                   bm25(shards_fts, {_fts_title_w:.6g}, {_fts_body_w:.6g}) as bm25_score  -- a title hit outweighs a body hit
-                            FROM shards s JOIN shards_fts ON s.id = shards_fts.rowid
-                            WHERE {dom_clause}{ing_clause}shards_fts MATCH ?
-                            ORDER BY bm25_score ASC, s.id ASC LIMIT ?
-                        """, (*dom_params, *ing_params, match_expr, limit))
-                        res = cursor.fetchall()
+                        res = _fts_rank_first_fetch(
+                            conn, match_expr, limit, domain_key, include_research,
+                            (_fts_title_w, _fts_body_w))
                         fts_ran_clean = True
                     except sqlite3.OperationalError:
                         res = None
@@ -3351,7 +3551,7 @@ def _save_vector_sidecar(i: int, entry: dict) -> None:
     if emptied:
         # Nothing embedded any more: drop the old copy (under the lock) rather
         # than reload and prune it to empty on every restart.
-        for stale in (meta, npy, lock_path):
+        for stale in (meta, npy, npy + ".verified", lock_path):
             try:
                 os.remove(stale)
             except OSError:
@@ -3454,6 +3654,44 @@ def _vector_sidecar_mmap() -> bool:
     return os.name != "nt"
 
 
+def _sidecar_stamp_key(npy_path: str, sha: Optional[str]) -> Optional[dict]:
+    try:
+        st = os.stat(npy_path)
+    except OSError:
+        return None
+    return {"sha256": sha, "size": st.st_size, "mtime_ns": st.st_mtime_ns, "ino": st.st_ino}
+
+
+def _sidecar_stamp_ok(npy_path: str, sha: Optional[str], key: Optional[dict] = None) -> bool:
+    """True when this exact matrix file already passed its sha256 check.
+
+    The full check reads every byte and costs seconds per DB on a large vault,
+    paid again by every short-lived process (each prompt's recall hook). A save
+    replaces the file (new inode and mtime), so a stamp naming the same size,
+    mtime, inode and recorded sha256 means nothing has been written since it
+    was verified. NOUGEN_VECTOR_SIDECAR_VERIFY=full always re-hashes.
+    """
+    if not sha or os.environ.get("NOUGEN_VECTOR_SIDECAR_VERIFY", "").strip().lower() == "full":
+        return False
+    try:
+        with open(npy_path + ".verified", encoding="utf-8") as fh:
+            return key is not None and json.load(fh) == key
+    except (OSError, ValueError):
+        return False
+
+
+def _write_sidecar_stamp(npy_path: str, key: Optional[dict]) -> None:
+    if key is None:
+        return
+    tmp = npy_path + ".verified.tmp"
+    try:
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump(key, fh)
+        os.replace(tmp, npy_path + ".verified")
+    except OSError:
+        pass  # best effort: the next load just verifies in full again
+
+
 def _load_vector_sidecar(i: int, path: str, conn=None) -> Optional[dict]:
     """Return DB i's saved matrix as a stale entry (sig=None), or None to rebuild.
 
@@ -3469,15 +3707,23 @@ def _load_vector_sidecar(i: int, path: str, conn=None) -> Optional[dict]:
     try:
         with open(paths[1], encoding="utf-8") as fh:
             meta = json.load(fh)
+        # Bracket the load with two stats: a stamp may only be trusted or written for the file
+        # that was actually loaded, never for one another process swapped in meanwhile.
+        before = _sidecar_stamp_key(paths[0], meta.get("sha256"))
         matrix = np.load(paths[0], mmap_mode="r" if _vector_sidecar_mmap() else None)
+        after = _sidecar_stamp_key(paths[0], meta.get("sha256"))
+        loaded_key = before if before == after else None
         n = len(meta["ids"])
         if meta.get("v") != 2 or os.path.normcase(meta["path"]) != os.path.normcase(path) or matrix.shape != (n, meta["dim"]) \
                 or not (len(meta["ts"]) == len(meta["util"]) == len(meta["dom"]) == len(meta["etype"]) == n):
             logger.info("grid DB %s: vector cache on disk does not match this build; rebuilding", i)
             return None
-        if _matrix_sha256(matrix) != meta.get("sha256"):
-            logger.warning("grid DB %s: vector cache on disk failed its checksum; rebuilding", i)
-            return None
+        if not _sidecar_stamp_ok(paths[0], meta.get("sha256"), loaded_key):
+            if _matrix_sha256(matrix) != meta.get("sha256"):
+                logger.warning("grid DB %s: vector cache on disk failed its checksum; rebuilding", i)
+                return None
+            if loaded_key is not None and _sidecar_stamp_key(paths[0], meta.get("sha256")) == loaded_key:
+                _write_sidecar_stamp(paths[0], loaded_key)
         legacy = [(r[0], r[1], r[2], r[3], r[4],
                    bytes.fromhex(r[5]["hex"]) if isinstance(r[5], dict) else r[5])
                   for r in meta.get("legacy", [])]
@@ -3611,6 +3857,15 @@ def _vector_cache_entry(i: int, conn) -> Optional[dict]:
         # the append path can never see - detected here and answered with a
         # full reload instead of serving a silently incomplete matrix.
         # [codex finding, 2026-08-30]
+        if since_id and (len(fresh["ids"]) + len(fresh["legacy"])) > n_embedded:
+            # More cached than embedded means rows were deleted while others
+            # were appended (the e2e canary writes+deletes every cycle), so the
+            # net count never dipped and the prune above never ran. An id-only
+            # scan drops the dead rows; a full blob reload (minutes, and a
+            # second resident matrix) is only for a count that still disagrees.
+            pruned = _prune_deleted(conn, fresh)
+            if pruned["n_embedded"] == n_embedded:
+                fresh = pruned
         if since_id and (len(fresh["ids"]) + len(fresh["legacy"])) != n_embedded:
             logger.info(
                 "vector cache for DB %s inconsistent after incremental refresh "
@@ -3879,7 +4134,7 @@ def _parse_weight_map(raw: str) -> dict:
     for part in (raw or "").split(","):
         if ":" not in part:
             continue
-        key, _, val = part.partition(":")
+        key, _, val = part.rpartition(":")  # keys may hold a colon (subconscious:insight)
         try:
             out[key.strip().lower()] = float(val)
         except ValueError:
@@ -3893,7 +4148,7 @@ def _parse_weight_map(raw: str) -> dict:
 #: #4 in the keyword lane and a doc dump that is #3 in a vault lane tie; these
 #: priors are the only place the KIND of shard is allowed to speak.
 _RECALL_EVENT_TYPE_WEIGHTS_FALLBACK = "DECISION:1.3,CANON:1.3,CORRECTION:1.25,DOCTRINE:1.2,LOCAL_VAULT:0.8,IMPORT:0.7,INGEST:0.7"
-_RECALL_TAG_WEIGHTS_FALLBACK = "bash-error:0.6,docs:0.8,indexer:0.8"
+_RECALL_TAG_WEIGHTS_FALLBACK = "bash-error:0.6,docs:0.8,indexer:0.8,subconscious:insight:0.5"
 _RECALL_TITLE_PREFIX_WEIGHTS_FALLBACK = "Bash error [:0.6"
 
 
@@ -3907,12 +4162,29 @@ def recall_prior_multiplier(item: dict) -> float:
     """
     if os.environ.get("NOUGEN_RECALL_PRIORS", "1").strip().lower() in ("0", "false", "no", "off"):
         return 1.0
+    # Subconscious layer: an own insight whose falsifier was judged false scores 0.
+    try:
+        from . import subconscious
+        if subconscious.is_falsified(item):
+            return 0.0
+    except Exception:
+        pass
     mult = 1.0
     et_weights = _parse_weight_map(os.environ.get("NOUGEN_RECALL_EVENT_TYPE_WEIGHTS", _RECALL_EVENT_TYPE_WEIGHTS_FALLBACK))
     et = str(item.get("event_type") or "").strip().lower()
     if et and et in et_weights:
         mult *= et_weights[et]
-    tag_weights = _parse_weight_map(os.environ.get("NOUGEN_RECALL_TAG_WEIGHTS", _RECALL_TAG_WEIGHTS_FALLBACK))
+    explicit_tag_weights = os.environ.get("NOUGEN_RECALL_TAG_WEIGHTS")
+    tag_weights = _parse_weight_map(explicit_tag_weights if explicit_tag_weights is not None
+                                    else _RECALL_TAG_WEIGHTS_FALLBACK)
+    if explicit_tag_weights is None:
+        # One knob for the own-insight down-rank: NOUGEN_SUBCONSCIOUS_WEIGHT moves this prior
+        # and subconscious.rerank together; an explicit tag-weight map still wins.
+        try:
+            from . import subconscious
+            tag_weights[subconscious.INSIGHT_TAG] = subconscious.own_insight_weight()
+        except Exception:
+            pass
     if tag_weights:
         raw_tags = item.get("tags")
         tags: List[str] = []
@@ -4531,7 +4803,12 @@ def retrieve(query: str, limit: int = 3, query_embedding: Optional[List[float]] 
     _mark_expired(all_results, score_now)
     for item in all_results:
         raw_rel = item.get("rerank_score", item.get("final_score", 0.5))
-        if rel_span > 0:
+        if min_rel >= 0 and max_rel > 0:
+            # Ratio-to-max preserves relative proximity for non-negative RRF/rerank scores
+            # so a small rank gap cannot stretch into a 10x cliff and evict older shards
+            # (relevance=0.1 * decay=0.1 * density<1.0 < 0.01).
+            relevance = 0.1 + 0.9 * (raw_rel / max_rel)
+        elif rel_span > 0:
             relevance = 0.1 + 0.9 * ((raw_rel - min_rel) / rel_span)
         else:
             relevance = 1.0 if raw_rel > 0 else 0.5
@@ -5387,11 +5664,42 @@ def process_rss_bytes() -> Optional[int]:
         return None
 
 
+def process_private_bytes() -> Optional[int]:
+    """Anonymous (non file-backed) memory this process holds, or None. Never raises.
+
+    ``rss_bytes`` counts memory-mapped SQLite file pages, which are reclaimable
+    and grow toward the on-disk size as the vault is read (measured on blade
+    2026-12-01: rss swung 2.8 to 4.0 GB inside four minutes while private bytes
+    moved 25 MB). A watchdog that restarts on rss restarts a healthy node.
+
+    Windows: private bytes (psutil ``private``). Linux: ``RssAnon`` from
+    /proc/self/status; USS is not used there because it counts a file mapped by
+    one process as private. Elsewhere (macOS) there is no counter that leaves out
+    mapped files, so this returns None rather than a misleading number.
+    """
+    try:
+        import psutil
+        private = getattr(psutil.Process().memory_info(), "private", None)  # Windows
+        if private is not None:
+            return int(private)
+    except Exception:
+        pass
+    try:
+        with open("/proc/self/status", encoding="ascii", errors="replace") as fh:
+            for line in fh:
+                if line.startswith("RssAnon:"):
+                    return int(line.split()[1]) * 1024
+    except Exception:
+        pass
+    return None
+
+
 def recall_memory_stats() -> dict:
     """What recall holds in memory, for the health payload and a watchdog. Never raises."""
     stats = {
         "guard": recall_memory_guard_enabled(),
         "rss_bytes": process_rss_bytes(),
+        "private_bytes": process_private_bytes(),
         "ro_pool_connections": len(_RO_CONN_POOL),
         "ro_cache_kb": ro_cache_kb(),
         "vector_matrix_bytes": 0,
