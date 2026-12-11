@@ -49,16 +49,15 @@ KNOWN_NODES = _known_nodes()
 
 
 def _msg_token() -> str:
-    tok = os.environ.get("NOUGEN_AGY_MSG_TOKEN", "").strip()
-    if tok:
-        return tok
-    try:
-        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-        from nougen_shards.keymaker import get_secret
-        return (get_secret("NOUGEN_AGY_MSG_TOKEN") or "").strip()
-    except Exception as exc:  # pylint: disable=broad-except
-        print(f"cc_msg: no /msg token from keymaker ({type(exc).__name__}); sending without X-NGS-Token", file=sys.stderr)
-        return ""
+    """The node's /msg token, from the one shared lookup in agy_msg.
+
+    This was a private copy that pushed src onto sys.path again on every send
+    (src is already on it, see the top of this file) and drifted from
+    agy_msg.msg_token's error handling. Keep a single lookup.
+    """
+    from nougen_shards.agy_msg import msg_token  # lazy: same as before
+
+    return msg_token()
 
 def resolve_route(target: str, known_nodes: Optional[dict] = None) -> Tuple[str, str, str]:
     """Split a bare target into (host, node, lane) for the HTTP hop.
