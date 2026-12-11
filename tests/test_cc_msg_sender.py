@@ -19,6 +19,20 @@ def test_default_sender_follows_node_env(monkeypatch):
     assert _load().default_sender() == "probe-node-xyz"
 
 
+def test_msg_token_uses_shared_lookup_and_leaves_sys_path_alone(monkeypatch):
+    import sys
+
+    from nougen_shards import agy_msg
+
+    mod = _load()
+    monkeypatch.delenv("NOUGEN_AGY_MSG_TOKEN", raising=False)
+    monkeypatch.setattr(agy_msg, "msg_token", lambda: "shared-tok")
+    before = list(sys.path)
+    for _ in range(3):
+        assert mod._msg_token() == "shared-tok"
+    assert sys.path == before
+
+
 def test_default_sender_is_not_the_old_hardcoded_identity(monkeypatch):
     for var in ("NOUGEN_NODE", "NOUGEN_NODE_NAME", "NOUGEN_MACHINE"):
         monkeypatch.delenv(var, raising=False)

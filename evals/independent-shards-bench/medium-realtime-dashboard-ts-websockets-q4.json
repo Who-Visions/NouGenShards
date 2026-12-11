@@ -1,0 +1,99 @@
+{
+  "doc": "medium-realtime-dashboard-ts-websockets.md",
+  "question": "What fields does the MetricData interface define in the visible text?",
+  "model": "claude-haiku-5-5",
+  "prices": {
+    "in": 1.0,
+    "out": 5.0,
+    "read": 0.1,
+    "write": 2.0
+  },
+  "rounds": 2,
+  "arms": {
+    "ngs": [
+      {
+        "input": 146,
+        "cache_write": 0,
+        "cache_read": 0,
+        "output": 131,
+        "stop": "end_turn",
+        "text": "The visible text only shows the start of the interface definition: `export interface MetricData {` followed by `timestamp: number\u2026`. The rest is cut off behind the member-only paywall, so the recalled context does not reveal the full set of fields.\n\nThe only field visible is:\n\n- **timestamp**: typed as `number`\n\nAny other fields the interface defines are not included in the recalled context, so I can't list them without guessing.",
+        "round": 1,
+        "cost": 0.000801
+      },
+      {
+        "input": 146,
+        "cache_write": 0,
+        "cache_read": 0,
+        "output": 117,
+        "stop": "end_turn",
+        "text": "The visible text only shows the start of the MetricData interface: it begins with `timestamp: number`, and the excerpt then cuts off (\"[Visible text ends here \u2014 member-only past this point.]\"). So the only field I can confirm is `timestamp`, typed as `number`. Any other fields would appear past the cutoff, which I can't see, so I can't list them.",
+        "round": 2,
+        "cost": 0.000731
+      }
+    ],
+    "raw": [
+      {
+        "input": 4,
+        "cache_write": 705,
+        "cache_read": 0,
+        "output": 107,
+        "stop": "end_turn",
+        "text": "The visible text does not show the fields of the MetricData interface. The code block that defines it is cut off right after the first field, `timestamp: number\u2026`, and the article then says the rest is behind a paywall (\"Create an account to read the full story\"). So the only field visible is `timestamp`, with type `number`, and the document does not reveal any others.",
+        "round": 1,
+        "cost": 0.001949
+      },
+      {
+        "input": 4,
+        "cache_write": 0,
+        "cache_read": 705,
+        "output": 102,
+        "stop": "end_turn",
+        "text": "The visible text does not show the fields of the MetricData interface. The code block that defines it is cut off after the first field, `timestamp: number\u2026`, and the rest of the article is behind the member-only paywall. So the only field that is visible is `timestamp`, and its type is `number`. Any other fields are not shown in the document.",
+        "round": 2,
+        "cost": 0.0005845
+      }
+    ]
+  },
+  "order": "shards-first",
+  "ngs_ingest": {
+    "ingested": 4,
+    "sections": [
+      "Medium realtime dashboard (bench) \u2014 Int",
+      "Medium realtime dashboard (bench) \u2014 What We're Buildi",
+      "Medium realtime dashboard (bench) \u2014 Setting Up Our Proje",
+      "Medium realtime dashboard (bench) \u2014 Creating Our Core Typ"
+    ]
+  },
+  "recalled_chars": 246,
+  "recall": {
+    "source": "ngs",
+    "k": 5,
+    "token_budget": 4000,
+    "token_budget_unit": "engine tokens (chars/4 estimate); 4000 tokens is the same NUMBER as the fleet's 4000-char budget but ~4x the chars. R4: the budget binds, not k -- hits are returned in rank order until it is spent, past k when it allows; a fact that does not fit full is skipped for a smaller one that does, and a title-only stub is returned only for the highest-ranked deferred facts needed to reach k.",
+    "query": "What fields does the MetricData interface define in the visible text?",
+    "abstained": 0,
+    "arms_complete": 14,
+    "timed_out": 0,
+    "tokens_used": 78,
+    "tokens_budget": 4000,
+    "best_confidence": 0.7,
+    "min_confidence": 0.35,
+    "confidence_calibrated": 0,
+    "hits": [
+      {
+        "title": "Medium realtime dashboard (bench) \u2014 Creating Our Core Typ",
+        "score": 1.60839,
+        "confidence": 0.7,
+        "tokens": 78,
+        "stub": 0
+      }
+    ]
+  },
+  "totals": {
+    "ngs": 0.001532,
+    "raw": 0.0025335,
+    "ratio": 1.653720626631854,
+    "saved_pct": 39.530294059601346
+  }
+}

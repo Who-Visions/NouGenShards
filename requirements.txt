@@ -75,7 +75,7 @@ google-auth-oauthlib==1.4.1
     # via nougen-shards (pyproject.toml)
 googleapis-common-protos==1.76.0
     # via google-api-core
-gradio==6.32.0
+gradio==6.33.0
     # via nougen-shards (pyproject.toml)
 gradio-client==2.7.2
     # via
@@ -96,7 +96,7 @@ hf-xet==1.7.0 ; platform_machine == 'AMD64' or platform_machine == 'aarch64' or 
     # via huggingface-hub
 httpcore==1.0.9
     # via httpx
-httpcore2==2.16.2 ; sys_platform != 'emscripten'
+httpcore2==2.17.2 ; sys_platform != 'emscripten'
     # via httpx2
 httplib2==0.32.0
     # via
@@ -109,7 +109,7 @@ httpx==0.28.1
     #   huggingface-hub
     #   ollama
     #   safehttpx
-httpx2==2.16.2
+httpx2==2.17.2
     # via
     #   mcp
     #   openai
@@ -157,7 +157,7 @@ numpy==2.5.0 ; python_full_version >= '3.12'
     #   pandas
 oauthlib==4.0.1
     # via requests-oauthlib
-ollama==0.6.3
+ollama==0.6.5
     # via nougen-shards (pyproject.toml)
 openai==3.23.0
     # via nougen-shards (pyproject.toml)
@@ -268,7 +268,7 @@ tqdm==4.68.3
     # via
     #   nougen-shards (pyproject.toml)
     #   huggingface-hub
-truststore==0.10.4 ; sys_platform != 'emscripten'
+truststore==0.10.5 ; sys_platform != 'emscripten'
     # via
     #   httpcore2
     #   httpx2
@@ -307,7 +307,7 @@ uritemplate==4.2.0
     # via google-api-python-client
 urllib3==2.8.0
     # via requests
-uvicorn==0.54.0
+uvicorn==0.55.0
     # via
     #   nougen-shards (pyproject.toml)
     #   gradio

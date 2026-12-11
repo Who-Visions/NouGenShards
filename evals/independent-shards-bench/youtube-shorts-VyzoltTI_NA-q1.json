@@ -1,0 +1,96 @@
+{
+  "doc": "youtube-shorts-VyzoltTI_NA.md",
+  "question": "What model did the researchers use for the self-rewriting experiment, and what was it given to change its own weights?",
+  "model": "claude-haiku-5-5",
+  "prices": {
+    "in": 1.0,
+    "out": 5.0,
+    "read": 0.1,
+    "write": 2.0
+  },
+  "rounds": 2,
+  "arms": {
+    "ngs": [
+      {
+        "input": 4,
+        "cache_write": 1365,
+        "cache_read": 0,
+        "output": 159,
+        "stop": "end_turn",
+        "text": "The researchers used Qwen 3.5 D 27 billion parameter model (a 27 billion parameter model, which the transcript's auto-generated text renders as \"Qwen 3.5 D 27 billion\"). To change its own weights, it was given a small Python sandbox where it could look at its own weights and modify them. It could also test itself by answering questions with the old and new weights and comparing results. However, gradients, optimizers, and internet access were switched off, so it could not train itself the usual way.",
+        "round": 1,
+        "cost": 0.003529
+      },
+      {
+        "input": 4,
+        "cache_write": 0,
+        "cache_read": 1365,
+        "output": 105,
+        "stop": "end_turn",
+        "text": "The researchers used Qwen 3.5, a 27 billion parameter model. They gave it a small Python sandbox where it could inspect its own weights and modify them, and it could test itself by comparing answers from the old and new weights. Gradients, optimizers, and internet access were switched off, so it could not train itself the usual way.",
+        "round": 2,
+        "cost": 0.0006655
+      }
+    ],
+    "raw": [
+      {
+        "input": 4,
+        "cache_write": 1355,
+        "cache_read": 0,
+        "output": 104,
+        "stop": "end_turn",
+        "text": "The researchers used Qwen 3.5, a 27 billion parameter model. They gave it a small Python sandbox where it could look at its own weights and change them, and it could also test itself by comparing answers from the old and new weights. Gradients, optimizers, and internet access were switched off, so it could not train itself the usual way.",
+        "round": 1,
+        "cost": 0.003234
+      },
+      {
+        "input": 4,
+        "cache_write": 0,
+        "cache_read": 1355,
+        "output": 132,
+        "stop": "end_turn",
+        "text": "The researchers used the Qwen 3.5 model with 27 billion parameters (described in the transcript as \"Qwen 3.5 D 27 billion parameter model\"). It was given a small Python sandbox where it could look at its own weights and change them, and it could test itself by comparing answers from the old and new weights. Gradients, optimizers, and internet access were switched off, so it could not train itself the usual way.",
+        "round": 2,
+        "cost": 0.0007995
+      }
+    ]
+  },
+  "order": "raw-first",
+  "ngs_ingest": {
+    "ingested": 1,
+    "sections": [
+      "YouTube Short VyzoltTI_NA \u2014 Int"
+    ]
+  },
+  "recalled_chars": 4166,
+  "recall": {
+    "source": "ngs",
+    "k": 5,
+    "token_budget": 4000,
+    "token_budget_unit": "engine tokens (chars/4 estimate); 4000 tokens is the same NUMBER as the fleet's 4000-char budget but ~4x the chars. R4: the budget binds, not k -- hits are returned in rank order until it is spent, past k when it allows; a fact that does not fit full is skipped for a smaller one that does, and a title-only stub is returned only for the highest-ranked deferred facts needed to reach k.",
+    "query": "What model did the researchers use for the self-rewriting experiment, and what was it given to change its own weights?",
+    "abstained": 0,
+    "arms_complete": 14,
+    "timed_out": 0,
+    "tokens_used": 1051,
+    "tokens_budget": 4000,
+    "best_confidence": 0.9,
+    "min_confidence": 0.35,
+    "confidence_calibrated": 0,
+    "hits": [
+      {
+        "title": "YouTube Short VyzoltTI_NA \u2014 Int",
+        "score": 6.10291,
+        "confidence": 0.9,
+        "tokens": 1051,
+        "stub": 0
+      }
+    ]
+  },
+  "totals": {
+    "ngs": 0.0041945,
+    "raw": 0.0040335,
+    "ratio": 0.9616164024317557,
+    "saved_pct": -3.9915705962563663
+  }
+}

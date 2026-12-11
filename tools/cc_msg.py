@@ -48,6 +48,17 @@ def _known_nodes() -> dict:
 KNOWN_NODES = _known_nodes()
 
 
+def _msg_token() -> str:
+    """The node's /msg token, from the one shared lookup in agy_msg.
+
+    This was a private copy that pushed src onto sys.path again on every send
+    (src is already on it, see the top of this file) and drifted from
+    agy_msg.msg_token's error handling. Keep a single lookup.
+    """
+    from nougen_shards.agy_msg import msg_token  # lazy: same as before
+
+    return msg_token()
+
 def resolve_route(target: str, known_nodes: Optional[dict] = None) -> Tuple[str, str, str]:
     """Split a bare target into (host, node, lane) for the HTTP hop.
 
@@ -68,7 +79,11 @@ def resolve_route(target: str, known_nodes: Optional[dict] = None) -> Tuple[str,
 def send_http(host: str, port: int, payload: dict) -> dict:
     url = f"http://{host}:{port}/msg"
     data = json.dumps(payload).encode("utf-8")
-    req = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json", "User-Agent": "cc_msg_parity/1.0"})
+    headers = {"Content-Type": "application/json", "User-Agent": "cc_msg_parity/1.0"}
+    token = _msg_token()
+    if token:
+        headers["X-NGS-Token"] = token  # /msg answers 401 without it once auth is latched
+    req = urllib.request.Request(url, data=data, headers=headers)
     with urllib.request.urlopen(req, timeout=3.0) as resp:
         return json.loads(resp.read().decode("utf-8"))
 

@@ -6,6 +6,7 @@ is current or complete.
 """
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import re
@@ -258,13 +259,21 @@ class CanonicalFactIndex:
                 if conn.execute("PRAGMA user_version").fetchone()[0] < SCHEMA_VERSION:
                     raise ValueError("fact index needs migration; run `nougen facts migrate --index PATH` once")
 
-    def _connect(self) -> sqlite3.Connection:
+    @contextlib.contextmanager
+    def _connect(self):
+        """Commit on success, roll back on error, ALWAYS close. sqlite3's own
+        context manager never closes, which leaks a handle per call and keeps
+        the index file locked on Windows."""
         if self.read_only:
             conn = sqlite3.connect(f"file:{self.path}?mode=ro", uri=True, timeout=10)
         else:
             conn = sqlite3.connect(str(self.path), timeout=10)
-        conn.row_factory = sqlite3.Row
-        return conn
+        try:
+            conn.row_factory = sqlite3.Row
+            with conn:
+                yield conn
+        finally:
+            conn.close()
 
     @staticmethod
     def _backfill_v2(conn: sqlite3.Connection) -> None:
