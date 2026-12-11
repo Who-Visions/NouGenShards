@@ -1,3 +1,4 @@
+import sqlite3
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -57,6 +58,29 @@ def test_check_needs_evidence_and_a_known_verdict(ledger):
     sc.check(i, "falsified", "Y happened")
     with pytest.raises(KeyError):
         sc.check(i, "held", "again")
+
+
+def test_every_ledger_connection_is_closed(ledger, monkeypatch):
+    # sqlite3's `with conn:` only commits; an unclosed handle keeps the db file
+    # locked on Windows and raises ResourceWarning on Python 3.13+.
+    opened = []
+    real = sc._connect
+    def tracking():
+        conn = real()
+        opened.append(conn)
+        return conn
+    monkeypatch.setattr(sc, "_connect", tracking)
+    i = sc.write_insight("dream", "w", "t", "c", "f", now=T0)["id"]
+    sc.due_unchecked("w", now=T0 + timedelta(days=2))
+    sc.check(i, "falsified", "Y happened")
+    sc._FALSIFIED_CACHE.update(key=None)
+    assert sc.is_falsified({"title": "t", "tags": [sc.INSIGHT_TAG]})
+    with pytest.raises(KeyError):
+        sc.check(i, "held", "again")
+    assert opened
+    for conn in opened:
+        with pytest.raises(sqlite3.ProgrammingError):
+            conn.execute("SELECT 1")
 
 
 def test_own_insight_ranks_below_outside_shard_at_equal_score(ledger):

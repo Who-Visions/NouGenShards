@@ -20,9 +20,10 @@ import logging
 import math
 import os
 import sqlite3
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional
+from typing import Any, Dict, Iterable, Iterator, List, Optional
 
 INSIGHT_TAG = "subconscious:insight"
 _log = logging.getLogger(__name__)
@@ -122,6 +123,17 @@ def _connect() -> sqlite3.Connection:
     return conn
 
 
+@contextmanager
+def _db() -> Iterator[sqlite3.Connection]:
+    """Commit (or roll back) and always close: ``with sqlite3.Connection`` never closes."""
+    conn = _connect()
+    try:
+        with conn:
+            yield conn
+    finally:
+        conn.close()
+
+
 def falsifier_line(falsifier: str, due: datetime) -> str:
     """The line appended to the shard text, so a reader of the shard alone sees the test."""
     from .evolve_loop import fmt_et
@@ -130,7 +142,7 @@ def falsifier_line(falsifier: str, due: datetime) -> str:
 
 def due_unchecked(writer: str, *, now: Optional[datetime] = None) -> List[Dict[str, Any]]:
     """This writer's insights whose 24 h falsifier is due and has no verdict yet."""
-    with _connect() as conn:
+    with _db() as conn:
         rows = conn.execute(
             "SELECT * FROM insights WHERE writer=? AND verdict IS NULL AND due_at<=? ORDER BY id",
             (writer, _iso(_utc(now)))).fetchall()
@@ -143,7 +155,7 @@ def check(insight_id: int, verdict: str, evidence: str, *, now: Optional[datetim
         raise ValueError(f"verdict must be one of {VERDICTS}")
     if not (evidence or "").strip():
         raise ValueError("a verdict needs evidence")
-    with _connect() as conn:
+    with _db() as conn:
         cur = conn.execute(
             "UPDATE insights SET verdict=?, evidence=?, checked_at=? WHERE id=? AND verdict IS NULL",
             (verdict, evidence.strip(), _iso(_utc(now)), insight_id))
@@ -182,7 +194,7 @@ def write_insight(source: str, writer: str, title: str, content: str, falsifier:
         shard_ref = f"{res['db_index']}:{res['shard_id']}"
     else:
         shard_ref = None
-    with _connect() as conn:
+    with _db() as conn:
         cur = conn.execute(
             "INSERT INTO insights (source, writer, title, falsifier, created_at, due_at, shard_ref, destiny_id)"
             " VALUES (?,?,?,?,?,?,?,?)",
@@ -210,7 +222,7 @@ def _falsified_titles() -> frozenset:
         return frozenset()
     key = (str(path), st.st_mtime_ns, st.st_size)
     if _FALSIFIED_CACHE["key"] != key:
-        with _connect() as conn:
+        with _db() as conn:
             titles = frozenset(r[0] for r in conn.execute("SELECT title FROM insights WHERE verdict='falsified'"))
         _FALSIFIED_CACHE.update(key=key, titles=titles)
     return _FALSIFIED_CACHE["titles"]
