@@ -61,6 +61,23 @@ def test_keymaker_failure_is_logged_not_silent(monkeypatch, caplog):
     assert "no /msg token from keymaker" in caplog.text
 
 
+def test_non_str_keymaker_token_is_refused_loudly(monkeypatch, caplog):
+    import sys as _sys
+    import types as _types
+    monkeypatch.delenv("NOUGEN_AGY_MSG_TOKEN", raising=False)
+    fake = _types.ModuleType("nougen_shards.keymaker")
+    fake.get_secret = lambda _name: b"tok-bytes\n"
+    monkeypatch.setitem(_sys.modules, "nougen_shards.keymaker", fake)
+    with caplog.at_level("WARNING", logger=agy_msg.__name__):
+        assert agy_msg.msg_token() == ""
+        assert "X-NGS-Token" not in agy_msg.msg_headers()
+    assert "is bytes, not str" in caplog.text
+    fake.get_secret = lambda _name: "  tok-str \n"
+    assert agy_msg.msg_token() == "tok-str"
+    fake.get_secret = lambda _name: None
+    assert agy_msg.msg_token() == ""
+
+
 def test_node_tool_uses_delivery_status():
     src = (ROOT / "app.py").read_text(encoding="utf-8")
     body = src[src.index("def nougenmsg(message: str"):]

@@ -1715,15 +1715,14 @@ def _leakwatch_owner(tenant: tenants.Tenant = Depends(verify_token)) -> tenants.
 
 
 def _local_msg_token() -> str:
-    """Token the co-located NouGenMsg node expects: env first, then the keymaker."""
-    tok = os.environ.get("NOUGEN_AGY_MSG_TOKEN", "").strip()
-    if tok:
-        return tok
-    try:
-        from nougen_shards.keymaker import get_secret  # pylint: disable=import-outside-toplevel
-        return (get_secret("NOUGEN_AGY_MSG_TOKEN") or "").strip()
-    except Exception:  # pylint: disable=broad-except
-        return ""
+    """Token the co-located NouGenMsg node expects: env first, then the keymaker.
+
+    Shares agy_msg.msg_token() so a keymaker failure is logged here too; the old
+    copy swallowed it, the forward went out unauthenticated and the local node's
+    401 came back with no cause in the node log.
+    """
+    from nougen_shards.agy_msg import msg_token  # pylint: disable=import-outside-toplevel
+    return msg_token()
 
 
 @app.post("/msg")
