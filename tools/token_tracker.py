@@ -1299,6 +1299,127 @@ def compute_and_print_split(invocations, title):
     print("----------------------------------------------------------------------\n")
 
 
+def estimate_muse_cache(rows, fresh_rate=1.25, cached_rate=0.15, output_rate=4.25):
+    """Estimate cache vs fresh input for Muse runtime rows.
+
+    The Muse runtime table (agent.agent_message_token_usage) records no
+    cached_input_tokens split, so the daily headline (sum of input_tokens)
+    counts the same context over and over: every turn resends the whole
+    context, and every spawned agent re-reads its parent's context on its
+    first turn. Summing input_tokens therefore measures context re-reads,
+    not fresh tokens, and pricing it flat at the fresh rate overstates cost.
+
+    Method, verifiable by any agent from the same rows (agent_id,
+    created_at, message_id, input_tokens, output_tokens):
+
+    - Group rows by agent_id, ordered by (created_at, message_id).
+    - chain_cached: for every row after an agent's first, min(input,
+      previous input). That overlap is proven repeated context inside one
+      chain, so it is the cached lower bound.
+    - chain_fresh: for every row after an agent's first, max(0, input -
+      previous input). New tokens that grew the context in that chain.
+    - first_row_input: sum of every agent's first input. A spawned agent
+      inherits its parent's context, so most of this is context already
+      counted that day in another chain. It is NOT proven per row, so it
+      is reported as the inherited band, not as exact cache.
+    - root_first_input: the first input of the agent with the most rows
+      (the main chat agent). That seed context is counted as fresh in the
+      low-fresh end of the range, so the range stays conservative.
+
+    Returns a dict with both ends of the range:
+    - cached_low / fresh_high: only in-chain repeats count as cached.
+    - cached_high / fresh_low: inherited first prompts also count as cached.
+    - cost_low_cache / cost_high_cache: priced at the given rates
+      (fresh, cached, output per million tokens, Muse Spark standard
+      defaults). The true cost sits inside that range if the inherited
+      assumption holds; if it does not, the low-cache end is the safe
+      number. Never report either end as an exact cache split.
+    """
+    by_agent = defaultdict(list)
+    for r in rows:
+        by_agent[str(r.get("agent_id", ""))].append(r)
+    total_input = 0
+    total_output = 0
+    row_count = 0
+    chain_cached = 0
+    chain_fresh = 0
+    first_row_input = 0
+    root_first_input = 0
+    root_rows = -1
+    for agent_id, agent_rows in by_agent.items():
+        ordered = sorted(
+            agent_rows,
+            key=lambda r: (r.get("created_at", 0), str(r.get("message_id", ""))),
+        )
+        if len(ordered) > root_rows:
+            root_rows = len(ordered)
+            root_first_input = int(ordered[0].get("input_tokens", 0) or 0)
+        first_row_input += int(ordered[0].get("input_tokens", 0) or 0)
+        prev = None
+        for r in ordered:
+            inp = int(r.get("input_tokens", 0) or 0)
+            total_input += inp
+            total_output += int(r.get("output_tokens", 0) or 0)
+            row_count += 1
+            if prev is not None:
+                chain_cached += min(inp, prev)
+                chain_fresh += max(0, inp - prev)
+            prev = inp
+    inherited = max(0, first_row_input - root_first_input)
+    cached_low = chain_cached
+    cached_high = chain_cached + inherited
+    fresh_high = total_input - cached_low
+    fresh_low = total_input - cached_high
+    def _cost(fresh, cached):
+        return (
+            fresh / 1_000_000 * fresh_rate
+            + cached / 1_000_000 * cached_rate
+            + total_output / 1_000_000 * output_rate
+        )
+    return {
+        "rows": row_count,
+        "agents": len(by_agent),
+        "total_input": total_input,
+        "total_output": total_output,
+        "avg_input_per_row": (total_input / row_count) if row_count else 0,
+        "chain_cached": chain_cached,
+        "chain_fresh": chain_fresh,
+        "first_row_input": first_row_input,
+        "root_first_input": root_first_input,
+        "inherited_first_row_input": inherited,
+        "cached_low": cached_low,
+        "cached_high": cached_high,
+        "fresh_low": fresh_low,
+        "fresh_high": fresh_high,
+        "cached_share_low": (cached_low / total_input) if total_input else 0.0,
+        "cached_share_high": (cached_high / total_input) if total_input else 0.0,
+        "cost_low_cache": _cost(fresh_high, cached_low),
+        "cost_high_cache": _cost(fresh_low, cached_high),
+        "measurement": "estimated",
+    }
+
+
+def print_muse_cache_estimate(rows, **rates):
+    """Print estimate_muse_cache() as a human-readable, verifiable report."""
+    est = estimate_muse_cache(rows, **rates)
+    print("--- Muse cache estimate (ESTIMATED, not an exact cache split) ---")
+    print(f"Rows: {est['rows']}  Agents: {est['agents']}  Total input: {fmt(est['total_input'])}")
+    print(f"Avg input per row: {fmt(int(est['avg_input_per_row']))} (context resent every turn)")
+    print(f"Output: {fmt(est['total_output'])}")
+    print(f"In-chain cached (proven repeat): {fmt(est['chain_cached'])}")
+    print(f"In-chain fresh (context growth): {fmt(est['chain_fresh'])}")
+    print(f"Inherited first-row input (spawned agents): {fmt(est['inherited_first_row_input'])}")
+    print(f"Cached range: {fmt(est['cached_low'])} - {fmt(est['cached_high'])} "
+          f"({est['cached_share_low']*100:.1f}% - {est['cached_share_high']*100:.1f}%)")
+    print(f"Fresh range: {fmt(est['fresh_low'])} - {fmt(est['fresh_high'])}")
+    print(f"Cost range: ${est['cost_high_cache']:,.2f} - ${est['cost_low_cache']:,.2f}")
+    print("Verify: same rows, same grouping, same arithmetic. "
+          "Low end counts only in-chain repeats; high end also counts "
+          "inherited first prompts as repeats.")
+    print("----------------------------------------------------------------------")
+    return est
+
+
 def get_cache_label(share):
     if share >= 0.95:
         return "Excellent"
@@ -2460,6 +2581,16 @@ def print_analytics_dashboard(invocations, now):
     print(f"  Longest Streak: {best} days ({bstart}..{bend})")
     print(f"  Current Streak: {cstreak} days")
     return None
+
+
+if __name__ == "__main__" and "--muse-cache" in sys.argv:
+    # Verifiable cache estimate for Muse runtime rows:
+    #   muse.db SELECT agent_id, message_id, input_tokens, output_tokens,
+    #   created_at FROM agent.agent_message_token_usage WHERE ...
+    #   -> save as JSON rows -> python3 tools/token_tracker.py --muse-cache < rows.json
+    _rows = json.load(sys.stdin)
+    print_muse_cache_estimate(_rows)
+    raise SystemExit(0)
 
 
 if __name__ == "__main__" and LANES:
