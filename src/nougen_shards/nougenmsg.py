@@ -1360,7 +1360,10 @@ def delivery_status(res: Dict[str, Any]) -> str:
     if bad:
         return "partial"
     dicts = [v for v in values if isinstance(v, dict)]
-    if any(v.get("queued") or _reached_nobody(v) for v in dicts):
+    # pipe_delivered:false means the live pipe missed and only an inbox file
+    # was written (Codex/Antigravity "dropped", Codex/tenant Claude "saved").
+    if any(v.get("queued") or _reached_nobody(v) or v.get("pipe_delivered") is False
+           for v in dicts):
         return "queued"
     if any(v.get("delivery_verified") is False for v in dicts):
         return "unverified"
