@@ -92,6 +92,20 @@ __all__ = [
     "thumbnail_card_svg",
     "plan_hud",
     "hud_beat_at",
+    "dataviz_svg",
+    "fft_magnitudes",
+    "spectrum_bins",
+    "spring_value",
+    "spring_progress",
+    "paginate_captions",
+    "page_at_time",
+    "ass_time",
+    "ass_header",
+    "karaoke_dialogue",
+    "ticker_dialogue",
+    "live_badge_dialogue",
+    "build_ass_document",
+    "publish_youtube_video",
 ]
 
 
@@ -425,7 +439,6 @@ Ambiguities resolved (documented here, at the point of decision):
 
 import cmath
 import html
-__all__ = ["dataviz_svg", "fft_magnitudes", "spectrum_bins"]
 
 
 # --------------------------------------------------------------------------
@@ -777,7 +790,6 @@ Instrument #9 -- token-window caption paginator
 """
 
 
-__all__ = ["spring_value", "spring_progress", "paginate_captions", "page_at_time"]
 
 
 # ---------------------------------------------------------------------------
@@ -1448,15 +1460,6 @@ Instrument #11 -- resumable-youtube-v3-dryrun-publisher  [HELD]
 
 import os
 
-__all__ = [
-    "ass_time",
-    "ass_header",
-    "karaoke_dialogue",
-    "ticker_dialogue",
-    "live_badge_dialogue",
-    "build_ass_document",
-    "publish_youtube_video",
-]
 
 
 # ---------------------------------------------------------------------------
