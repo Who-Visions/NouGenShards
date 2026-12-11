@@ -33,6 +33,20 @@ def test_delivery_status_is_honest():
     assert delivery_status(None) == "failed"
 
 
+def test_delivery_status_duplicate_skip_is_not_a_failure():
+    # ping_claude's dedupe shape: the ledger key is only recorded after a
+    # delivery succeeds, so duplicate:true means the message already reached
+    # this box. It is not "failed" (a caller would retry into the same skip).
+    dup = {"delivered": [], "pruned": [], "registered": 0, "inbox_file": None,
+           "delivery_verified": False, "errors": [], "target_session": None,
+           "duplicate": True}
+    assert delivery_status({"results": {"claude": dup}}) == "unverified"
+    assert delivery_status({"results": {"claude": dup, "codex": "ok"}}) == "unverified"
+    # A truthy non-bool duplicate flag is not the dedupe contract.
+    odd = dict(dup, duplicate="yes")
+    assert delivery_status({"results": {"claude": odd}}) == "failed"
+
+
 def test_delivery_status_never_says_delivered_for_an_unverified_or_empty_route():
     sent = {"delivered": ["s1"], "registered": 1, "delivery_verified": False, "errors": []}
     assert delivery_status({"results": {"claude": sent}}) == "unverified"

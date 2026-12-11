@@ -1339,8 +1339,11 @@ def delivery_status(res: Dict[str, Any]) -> str:
 
     def _reached_nobody(v: Dict[str, Any]) -> bool:
         # Claude pipes report delivered as the list of sessions written to;
-        # an empty list (registered:0) reached no one.
-        return isinstance(v.get("delivered"), list) and not v["delivered"]
+        # an empty list (registered:0) reached no one. A dedupe skip
+        # (duplicate:True) is the same shape, but its key is only recorded
+        # after a delivery succeeded, so the message already reached the box.
+        return (isinstance(v.get("delivered"), list) and not v["delivered"]
+                and v.get("duplicate") is not True)
 
     def _bad(v: Any) -> bool:
         if isinstance(v, str):
