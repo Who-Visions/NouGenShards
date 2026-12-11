@@ -1554,19 +1554,26 @@ def karaoke_dialogue(words, start_s, style="Karaoke") -> str:
     ``words`` is a list of ``(word, dur_s)`` pairs. Each word is prefixed
     with a ``{\\k<centiseconds>}`` tag so the sweep advances word by word.
     The line starts at ``start_s`` and ends at ``start_s + sum(durations)``.
+
+    Each ``\\k`` is the difference between rounded *cumulative* word
+    boundaries, so the sweep total always equals the line duration in
+    centiseconds (rounding every word on its own drifts: ten 0.125 s
+    words round half-even to 12 cs each, a 120 cs sweep on a 125 cs line).
     """
     start_s = float(start_s)
+    start_cs = max(0, int(round(start_s * 100)))
     total_s = 0.0
+    done_cs = 0
     parts = []
     for word, dur_s in words:
-        dur_s = float(dur_s)
-        total_s += dur_s
-        cs = int(round(dur_s * 100))
-        parts.append("{\\k%d}%s" % (cs, word))
+        total_s += float(dur_s)
+        boundary_cs = int(round(total_s * 100))
+        parts.append("{\\k%d}%s" % (boundary_cs - done_cs, word))
+        done_cs = boundary_cs
     text = " ".join(parts)
     return "Dialogue: 0,%s,%s,%s,,0,0,0,,%s" % (
         ass_time(start_s),
-        ass_time(start_s + total_s),
+        ass_time((start_cs + done_cs) / 100.0),
         style,
         text,
     )

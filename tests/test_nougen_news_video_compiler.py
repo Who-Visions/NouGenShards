@@ -83,6 +83,19 @@ def test_ass_karaoke_sweep():
     assert "&H00EEE5AC" in header  # ice blue
 
 
+def test_ass_karaoke_sweep_matches_line_duration():
+    import re
+
+    # Ten 0.125 s words: per-word round-half-even gave 12 cs each (120 cs)
+    # on a 1.25 s line, so the sweep finished early and drifted.
+    line = vc.karaoke_dialogue([("w%d" % i, 0.125) for i in range(10)], 2.0)
+    ks = [int(k) for k in re.findall(r"\\k(\d+)", line)]
+    assert sum(ks) == 125
+    assert ",0:00:02.00,0:00:03.25," in line
+    thirds = vc.karaoke_dialogue([("a", 0.333), ("b", 0.333), ("c", 0.334)], 0.0)
+    assert sum(int(k) for k in re.findall(r"\\k(\d+)", thirds)) == 100
+
+
 # 6 — scrolling \move wire ticker ---------------------------------------------
 def test_ass_scrolling_ticker_move():
     line = vc.ticker_dialogue("WIRE: markets open higher", 2.0, 12.0, play_res_x=1280)
