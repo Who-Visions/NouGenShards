@@ -1,0 +1,96 @@
+{
+  "doc": "instagram-reel-DdXeJC-PRD.md",
+  "question": "What is the actual sum of the 16 listed offer amounts, and does it match the overlay claim?",
+  "model": "claude-haiku-5-5",
+  "prices": {
+    "in": 1.0,
+    "out": 5.0,
+    "read": 0.1,
+    "write": 2.0
+  },
+  "rounds": 2,
+  "arms": {
+    "ngs": [
+      {
+        "input": 4,
+        "cache_write": 1354,
+        "cache_read": 0,
+        "output": 880,
+        "stop": "end_turn",
+        "text": "The 16 listed header amounts sum to **$1,785,000**:\n\n$350K + $250K + $150K + $150K + $100K \u00d7 6 (AWS, DigitalOcean, Datadog, Anthropic, Oracle, Render) + $100K (Neon) + $50K \u00d7 2 (Databricks, PostHog) + $30K \u00d7 2 (Mistral, Runware) + $25K (Salesforce)\n\nThis does **not** match the on-screen claim of \"$1.5M worth of startup credits.\" The list totals about $285K more than the overlay states, so the headline figure is understated relative to the list itself.\n\nThe list also has internal inconsistencies. Some header amounts don't match their own descriptions:\n\n- **Google Cloud:** header $350,000, but the description says up to $200,000.\n- **DigitalOcean:** header $100,000, but the description says up to $5,000.\n- **Cloudflare:** header $250,000, but the description says tiers range from $5,000 to $250,000 depending on funding stage, so most founders would not get the top figure.\n- **Mixpanel, Datadog, Oracle, and others:** the headers are plausible maximums, but the descriptions show that eligibility and conditions apply.\n\nIf the headers are taken at face value, the total is $1.785M. If the descriptions are used for the lower amounts, the realistic total is considerably less. Neither readin",
+        "round": 1,
+        "cost": 0.007112
+      },
+      {
+        "input": 4,
+        "cache_write": 0,
+        "cache_read": 1354,
+        "output": 691,
+        "stop": "end_turn",
+        "text": "The 16 listed header amounts sum to **$1,785,000** ($1.785M).\n\nThis does **not** match the overlay claim of \"$1.5M worth of startup credits.\" The overlay understates the list total by $285,000, though it's the headline figure the reel is selling.\n\nThe list also has internal inconsistencies. Several header amounts don't match their own descriptions:\n- **Google Cloud:** header $350,000, but the description says \"up to $200,000.\"\n- **DigitalOcean:** header $100,000, but the description says \"up to $5,000.\"\n- **Cloudflare:** header $250,000, but the description says tiers run \"from $5,000 to $250,000 based on funding stage,\" so $250K is a maximum, not a typical offer.\n\nMost of the other entries are \"up to\" or \"valued at\" amounts, and some require VC backing or other conditions. The $1.785M figure is therefore a sum of maximum headline values, not a realistic amount a typical startup would receive.",
+        "round": 2,
+        "cost": 0.0035944
+      }
+    ],
+    "raw": [
+      {
+        "input": 4,
+        "cache_write": 1344,
+        "cache_read": 0,
+        "output": 789,
+        "stop": "end_turn",
+        "text": "The 16 listed header amounts sum to **$1,785,000**. This does not match the overlay claim of **$1.5M**. The total is $285,000 higher than the overlay.\n\nRunning total, in thousands: 350, 600, 750, 900, 1,000, 1,100, 1,200, 1,300, 1,400, 1,500, 1,600, 1,650, 1,700, 1,730, 1,760, 1,785.\n\nThe header amounts also conflict with the descriptions beneath them. For example:\n- Google Cloud is headed $350,000, but its description says \"up to $200,000.\"\n- DigitalOcean is headed $100,000, but its description says \"up to $5,000.\"\n- Cloudflare's description gives a range of $5,000 to $250,000 based on funding stage, so the header reflects only the maximum.\n\nSo the $1.785M figure relies on the maximum header values, which the descriptions do not support for every entry. The document alone cannot establish what a typical founder would receive.",
+        "round": 1,
+        "cost": 0.006637
+      },
+      {
+        "input": 4,
+        "cache_write": 0,
+        "cache_read": 1344,
+        "output": 629,
+        "stop": "end_turn",
+        "text": "The 16 listed amounts sum to **$1,785,000**, which does **not** match the overlay claim of \"$1.5M.\" The reel overstates the total by $285,000, roughly 19%.\n\nThe headline figures also don't match the descriptions in several entries:\n\n- **Google Cloud:** header $350,000, but the description says \"up to $200,000.\"\n- **DigitalOcean:** header $100,000, but the description says \"up to $5,000.\"\n- **Mixpanel, Datadog, Oracle Cloud, and Runware** carry conditions or \"up to\" qualifiers, so the amounts are maximums, not guaranteed value.\n\nThe reel also doesn't say whether these are cash or credits, or how long they last. The $1.5M figure therefore doesn't follow from the list, and the headline totals appear inflated relative to the descriptions given.",
+        "round": 2,
+        "cost": 0.0032834
+      }
+    ]
+  },
+  "order": "raw-first",
+  "ngs_ingest": {
+    "ingested": 1,
+    "sections": [
+      "Instagram reel DdXeJC-PRD \u2014 Int"
+    ]
+  },
+  "recalled_chars": 3107,
+  "recall": {
+    "source": "ngs",
+    "k": 5,
+    "token_budget": 4000,
+    "token_budget_unit": "engine tokens (chars/4 estimate); 4000 tokens is the same NUMBER as the fleet's 4000-char budget but ~4x the chars. R4: the budget binds, not k -- hits are returned in rank order until it is spent, past k when it allows; a fact that does not fit full is skipped for a smaller one that does, and a title-only stub is returned only for the highest-ranked deferred facts needed to reach k.",
+    "query": "What is the actual sum of the 16 listed offer amounts, and does it match the overlay claim?",
+    "abstained": 0,
+    "arms_complete": 14,
+    "timed_out": 0,
+    "tokens_used": 819,
+    "tokens_budget": 4000,
+    "best_confidence": 0.9,
+    "min_confidence": 0.35,
+    "confidence_calibrated": 0,
+    "hits": [
+      {
+        "title": "Instagram reel DdXeJC-PRD \u2014 Int",
+        "score": 4.95218,
+        "confidence": 0.9,
+        "tokens": 819,
+        "stub": 0
+      }
+    ]
+  },
+  "totals": {
+    "ngs": 0.010706400000000001,
+    "raw": 0.0099204,
+    "ratio": 0.926585967271912,
+    "saved_pct": -7.92306761824122
+  }
+}
