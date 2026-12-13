@@ -430,8 +430,9 @@ Ambiguities resolved (documented here, at the point of decision):
     verbatim as strings, per spec (``value_str``).
   * Empty data for ``hbars`` / ``line_graph`` / ``stat_dashboard``
     renders a valid SVG containing only background + title-less frame
-    (no bars/points/cells) rather than raising; only an unknown
-    ``mode`` raises ``ValueError``, per spec.
+    (no bars/points/cells) rather than raising; an unknown ``mode``
+    raises ``ValueError``, per spec, and so does a NaN/inf value (it
+    cannot be scaled or labelled).
   * Negative values in ``hbars`` are scaled against the max absolute
     value and drawn from the left edge with their signed label shown;
     ``line_graph`` handles a flat series (min == max) by centring it.
@@ -448,6 +449,14 @@ import html
 def _esc(text):
     """Escape text for safe inclusion in SVG/XML."""
     return html.escape(str(text), quote=True)
+
+
+def _finite(value):
+    """float(value), refusing NaN/inf so no chart scales on or prints them."""
+    v = float(value)
+    if not math.isfinite(v):
+        raise ValueError("dataviz value must be finite, got %r" % (value,))
+    return v
 
 
 def _fmt_num(value):
@@ -481,9 +490,9 @@ def _dataviz_hbars(data, width, height, accent, bg, fg):
     n = len(data)
     row_h = (height - 2 * pad_y) / n
     bar_h = min(36.0, row_h * 0.6)
-    max_abs = max(abs(float(v)) for _label, v in data) or 1.0
+    max_abs = max(abs(_finite(v)) for _label, v in data) or 1.0
     for i, (label, value) in enumerate(data):
-        v = float(value)
+        v = _finite(value)
         cy = pad_y + i * row_h + row_h / 2.0
         bar_w = chart_w * abs(v) / max_abs
         parts.append(
@@ -519,7 +528,7 @@ def _dataviz_line_graph(data, width, height, accent, bg, fg):
         % (pad_x, axis_y, pad_x + chart_w, axis_y, _esc(fg))
     )
     if data:
-        values = [float(v) for v in data]
+        values = [_finite(v) for v in data]
         lo = min(values)
         hi = max(values)
         span = hi - lo
@@ -556,8 +565,8 @@ def _dataviz_line_graph(data, width, height, accent, bg, fg):
 
 def _dataviz_split_compare(data, width, height, accent, bg, fg):
     label_a, value_a, label_b, value_b = data
-    va = float(value_a)
-    vb = float(value_b)
+    va = _finite(value_a)
+    vb = _finite(value_b)
     parts = [_svg_open(width, height, bg)]
     pad_x = 24
     mid_x = width / 2.0

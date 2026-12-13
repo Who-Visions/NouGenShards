@@ -116,6 +116,22 @@ def test_dataviz_split_compare():
     assert "Then" in svg and "Now" in svg and "+15" in svg
 
 
+def test_dataviz_refuses_non_finite_values():
+    # A NaN mid-series used to render silently as points="...,nan"; a NaN
+    # or inf elsewhere crashed with int()'s conversion error. Both now
+    # raise one clear ValueError before any SVG is built.
+    nan, inf = float("nan"), float("inf")
+    for mode, data in [
+        ("line_graph", [1, nan, 3]),
+        ("line_graph", [nan, 1]),
+        ("hbars", [("A", 3), ("B", nan)]),
+        ("hbars", [("A", -inf)]),
+        ("split_compare", ("Then", 1, "Now", inf)),
+    ]:
+        with pytest.raises(ValueError, match="must be finite"):
+            vc.dataviz_svg(mode, data)
+
+
 def test_dataviz_stat_dashboard():
     svg = vc.dataviz_svg("stat_dashboard", [("Viewers", "1.2M"), ("Shares", "34K")])
     assert "Viewers" in svg and "1.2M" in svg
