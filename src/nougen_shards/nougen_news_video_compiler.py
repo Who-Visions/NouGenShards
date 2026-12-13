@@ -1080,6 +1080,22 @@ def _num(value):
     return ("%.6f" % number).rstrip("0").rstrip(".")
 
 
+def _filter_expr(value, what, quoted):
+    """Return a caller-supplied ffmpeg expression, refusing graph breakouts.
+
+    Inside ``'...'`` a quote ends the quoting and ``\\`` escapes, so either
+    lets the text leave its option and add filters to the graph. Unquoted,
+    ``:`` starts another option and ``[]=;,`` end the filter (ffmpeg-filters
+    "Filtergraph syntax" / "Notes on filtergraph escaping"). Expressions
+    never need these, so they are refused rather than escaped.
+    """
+    text = str(value).strip()
+    banned = "'\\\r\n" if quoted else "'\\\r\n[]=;,:"
+    if not text or any(ch in text for ch in banned):
+        raise ValueError("invalid %s expression: %r" % (what, value))
+    return text
+
+
 # ---------------------------------------------------------------------------
 # Instrument #5a -- sidechain ducking
 # ---------------------------------------------------------------------------
@@ -1188,9 +1204,7 @@ def grade_filter(contrast=1.08, saturation=1.12, brightness=0.0,
         raise ValueError("contrast/gamma must be > 0, saturation >= 0")
     if not (-1 <= float(brightness) <= 1):
         raise ValueError("brightness must be in [-1, 1], got %r" % (brightness,))
-    angle = str(vignette_angle).strip()
-    if not angle or any(ch in angle for ch in "[],;"):
-        raise ValueError("invalid vignette angle: %r" % (vignette_angle,))
+    angle = _filter_expr(vignette_angle, "vignette angle", quoted=False)
 
     return (
         "eq=contrast={contrast}:saturation={saturation}:"
@@ -1272,6 +1286,8 @@ def ken_burns_plane_filter(input_label, output_label, width, height,
             % (duration_s, fps))
     if float(zoom_start) <= 0 or float(zoom_end) <= 0:
         raise ValueError("zoom_start/zoom_end must be > 0")
+    x_expr = _filter_expr(x_expr, "x", quoted=True)
+    y_expr = _filter_expr(y_expr, "y", quoted=True)
 
     denom = max(frames - 1, 1)
     zoom_expr = "%s+(%s-%s)*on/%d" % (

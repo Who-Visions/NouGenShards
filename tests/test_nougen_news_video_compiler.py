@@ -136,6 +136,24 @@ def test_sidechaincompress_filtergraph_compilation():
     assert "eq=" in grade and "vignette" in grade
 
 
+def test_filtergraph_expressions_cannot_break_out():
+    # Defaults still build, and a plain expression passes through unchanged.
+    plane = vc.ken_burns_plane_filter("0:v", "kb0", 1280, 720, 5, 30, x_expr="iw/3")
+    assert ":x='iw/3':" in plane and plane.endswith("[kb0]")
+    assert vc.grade_filter(vignette_angle="PI/4").endswith("vignette=angle=PI/4")
+    # A quote ends zoompan's quoted value and appends filters to the graph;
+    # a backslash escapes the closing quote.
+    for bad in ("0';[1:v]null[o];[o]null='", "ih/2\\", "iw\n/2"):
+        with pytest.raises(ValueError):
+            vc.ken_burns_plane_filter("0:v", "kb0", 1280, 720, 5, 30, x_expr=bad)
+        with pytest.raises(ValueError):
+            vc.ken_burns_plane_filter("0:v", "kb0", 1280, 720, 5, 30, y_expr=bad)
+    # The vignette angle is unquoted: ':' adds options, a quote opens quoting.
+    for bad in ("PI/5:mode=backward", "PI'/5", "PI/5,null", ""):
+        with pytest.raises(ValueError):
+            vc.grade_filter(vignette_angle=bad)
+
+
 # 13 — publish dry-run --------------------------------------------------------------
 def test_publish_youtube_video_dry_run(tmp_path):
     clip = tmp_path / "clip.mp4"
