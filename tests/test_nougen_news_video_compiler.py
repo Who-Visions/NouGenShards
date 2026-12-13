@@ -92,6 +92,21 @@ def test_ass_scrolling_ticker_move():
     assert x1 > 1280 and x2 < 0  # fully off-screen at both ends
 
 
+def test_ass_dialogue_text_is_escaped():
+    # Headline text must not open override blocks, form \N, or end the line.
+    hostile = "Rates {\\fs200}up\nDialogue: 0,0:00:00.00,9:00:00.00,Ticker,,0,0,0,,x"
+    doc = vc.build_ass_document([
+        vc.ticker_dialogue(hostile, 1.0, 5.0),
+        vc.karaoke_dialogue([("C:\\New", 0.5), ("{x}", 0.5)], 0.0),
+    ])
+    assert doc.count("Dialogue:") == 3  # 2 events + hostile text kept inline
+    assert doc.count("\nDialogue:") == 2
+    ticker, karaoke = doc.splitlines()[-2:]
+    assert "{\\fs200}" not in ticker and "\\{{}\\\u2060fs200}" in ticker
+    assert ticker.count("{\\move(") == 1
+    assert "C:\\\u2060New" in karaoke and "{\\k50}\\{{}x}" in karaoke
+
+
 # 7 — LIVE badge ----------------------------------------------------------------
 def test_ass_live_badge():
     line = vc.live_badge_dialogue(0.0, 75.0)

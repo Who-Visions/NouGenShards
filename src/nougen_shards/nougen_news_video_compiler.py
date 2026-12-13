@@ -1509,6 +1509,20 @@ def ass_time(t_s) -> str:
     return "%d:%02d:%02d.%02d" % (hours, minutes, seconds, centis)
 
 
+def _ass_text(text) -> str:
+    """Escape caller text (news headlines, words) for an ASS Dialogue Text.
+
+    Follows FFmpeg's ff_ass_bprint_text_event: ``{`` becomes ``\\{{}`` so
+    it cannot open an override block (libass reads ``\\{``; the empty
+    ``{}`` keeps plain-ASS renderers from swallowing the text), every
+    backslash gets a U+2060 word joiner after it so ``\\N``/``\\n``/``\\h``
+    cannot form, and CR/LF become spaces so the text cannot end the
+    Dialogue line and inject another event.
+    """
+    text = str(text).replace("\r\n", " ").replace("\r", " ").replace("\n", " ")
+    return text.replace("\\", "\\⁠").replace("{", "\\{{}")
+
+
 def ass_header(play_res_x=1280, play_res_y=720) -> str:
     """Return the ASS ``[Script Info]`` + ``[V4+ Styles]`` header.
 
@@ -1555,6 +1569,8 @@ def karaoke_dialogue(words, start_s, style="Karaoke") -> str:
     with a ``{\\k<centiseconds>}`` tag so the sweep advances word by word.
     The line starts at ``start_s`` and ends at ``start_s + sum(durations)``.
     """
+    words = [(_ass_text(word), dur_s) for word, dur_s in words]
+
     start_s = float(start_s)
     total_s = 0.0
     parts = []
@@ -1598,7 +1614,7 @@ def ticker_dialogue(text, start_s, duration_s, play_res_x=1280, y=690) -> str:
         int(y),
         x2,
         int(y),
-        text,
+        _ass_text(text),
     )
 
 
