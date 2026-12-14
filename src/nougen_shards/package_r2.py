@@ -26,6 +26,7 @@ import io
 import json
 import os
 import re
+import shutil
 import subprocess
 import tarfile
 import tempfile
@@ -449,6 +450,34 @@ def _safe_extract(tf: tarfile.TarFile, dest: Path) -> None:
         tf.extractall(dest)  # noqa: S202
 
 
+def _publish_install(fresh: Path, folder: Path) -> None:
+    """Publish a prepared tree, retaining the previous tree if rollback fails."""
+    if not folder.exists():
+        fresh.replace(folder)
+        return
+
+    # Recovery must outlive the staging context's automatic cleanup.
+    recovery = Path(tempfile.mkdtemp(prefix=".nougen-recovery-", dir=folder.parent))
+    previous = recovery / "previous"
+    try:
+        folder.replace(previous)
+    except BaseException:
+        shutil.rmtree(recovery, ignore_errors=True)
+        raise
+    try:
+        fresh.replace(folder)
+    except BaseException:
+        try:
+            previous.replace(folder)
+        except BaseException as restore_error:
+            raise R2Error(
+                f"install replacement and rollback failed; previous install retained at {previous}"
+            ) from restore_error
+        shutil.rmtree(recovery, ignore_errors=True)
+        raise
+    shutil.rmtree(recovery, ignore_errors=True)
+
+
 def install_from(link: str, dest: str, *, only: Optional[List[str]] = None, force: bool = False) -> Dict[str, Any]:
     """Download the share file at ``link``, then each tarball; verify sha256; unpack side by side."""
     doc = json.loads(_fetch(link, 60))
@@ -477,12 +506,10 @@ def install_from(link: str, dest: str, *, only: Optional[List[str]] = None, forc
             if not fresh.is_dir():
                 out[name] = {"state": "bad_archive"}
                 continue
-            if folder.exists():
-                old = Path(stage) / ".previous"
-                folder.replace(old)
-            fresh.replace(folder)
-        (folder / ".nougen-dist.json").write_text(json.dumps(
-            {"commit": row["commit"], "sha256": row["sha256"], "committed": row["committed"]}) + "\n", encoding="utf-8")
+            (fresh / ".nougen-dist.json").write_text(json.dumps(
+                {"commit": row["commit"], "sha256": row["sha256"], "committed": row["committed"]}) + "\n",
+                encoding="utf-8")
+            _publish_install(fresh, folder)
         out[name] = {"state": "installed", "path": str(folder), "commit": row["commit"][:12]}
     return {"expires": doc.get("expires"), "repos": out}
 
