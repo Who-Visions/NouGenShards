@@ -44,7 +44,7 @@ import json
 import re
 from dataclasses import dataclass
 from fractions import Fraction
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Any
 
 from .amv_contract import AMVManifest, round_ratio_ties_even, source_duration_to_output_frames
@@ -216,10 +216,14 @@ def import_timeline(
     hash_table = _pick(timeline, _SOURCE_HASHES_KEYS) or {}
 
     def project_uri(raw_path: str, *, label: str) -> str:
-        if not raw_path.startswith(("/", "\\")):
+        # A Windows drive ("C:\...", "C:...") or UNC share is absolute too;
+        # without this a Windows timeline skipped --strip-prefix entirely.
+        if not raw_path.startswith(("/", "\\")) and not PureWindowsPath(raw_path).drive:
             return raw_path.replace("\\", "/")
-        if strip_prefix and raw_path.startswith(strip_prefix):
-            return raw_path[len(strip_prefix):]
+        posix_path = raw_path.replace("\\", "/")
+        posix_prefix = (strip_prefix or "").replace("\\", "/")
+        if posix_prefix and posix_path.startswith(posix_prefix):
+            return posix_path[len(posix_prefix):]
         raise TimelineImportError(
             f"{label}: path {raw_path!r} is absolute and no matching"
             " --strip-prefix was given; the contract requires"

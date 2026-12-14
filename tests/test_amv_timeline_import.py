@@ -124,6 +124,28 @@ def test_missing_source_fps_fails_loudly():
         import_timeline(timeline)
 
 
+def test_windows_drive_paths_are_absolute_and_take_strip_prefix():
+    timeline = _synthetic_timeline()
+    win = {p: "C:\\Users\\op\\amv\\" + p.replace("/", "\\")
+           for p in timeline["source_hashes"]}
+    timeline["source_hashes"] = {win[p]: h for p, h in timeline["source_hashes"].items()}
+    for edit in timeline["edits"]:
+        edit["source_path"] = win[edit["source_path"]]
+    timeline["audio_path"] = "C:\\Users\\op\\amv\\audio\\song.webm"
+    # No prefix: a drive path must fail loudly like a POSIX absolute path,
+    # never slip through as a "relative" C:/... URI.
+    with pytest.raises(TimelineImportError, match="strip-prefix"):
+        import_timeline(timeline)
+    result = import_timeline(timeline, strip_prefix="C:\\Users\\op\\amv\\")
+    assert result.validation_error is None
+    assert result.manifest_data["audio_project_uri"] == "audio/song.webm"
+    assert sorted(a["project_uri"] for a in result.manifest_data["assets"]) == [
+        "sources/ep01.mkv", "sources/ep02.mkv"]
+    # Forward-slash prefix spelling works on a backslash timeline too.
+    same = import_timeline(timeline, strip_prefix="C:/Users/op/amv/")
+    assert same.manifest_sha256 == result.manifest_sha256
+
+
 def test_key_variants_and_seconds_only_in_point():
     timeline = {
         "project": "variant-session",
