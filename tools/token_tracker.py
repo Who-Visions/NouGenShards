@@ -1300,56 +1300,14 @@ def compute_and_print_split(invocations, title):
 
 
 def estimate_muse_cache(rows, fresh_rate=1.25, cached_rate=0.15, output_rate=4.25):
-    """Estimate cache vs fresh input for Muse runtime rows.
+    """Estimate cache vs fresh input for Muse rows without cache telemetry.
 
-    The Muse runtime table (agent.agent_message_token_usage) records no
-    cached_input_tokens split, so the daily headline (sum of input_tokens)
-    counts the same context over and over: every turn resends the whole
-    context, and every spawned agent re-reads its parent's context on its
-    first turn. Summing input_tokens therefore measures context re-reads,
-    not fresh tokens, and pricing it flat at the fresh rate overstates cost.
-
-    Method, verifiable by any agent from the same rows (agent_id,
-    created_at, message_id, input_tokens, output_tokens):
-
-    - Group rows by agent_id, ordered by (created_at, message_id).
-    - chain_cached: for every row after an agent's first, min(input,
-      previous input). That overlap is proven repeated context inside one
-      chain, so it is the cached lower bound.
-    - chain_fresh: for every row after an agent's first, max(0, input -
-      previous input). New tokens that grew the context in that chain.
-    - first_row_input: sum of every agent's first input. A spawned agent
-      inherits its parent's context, so most of this is context already
-      counted that day in another chain. It is NOT proven per row, so it
-      is reported as the inherited band, not as exact cache.
-    - root_first_input: the first input of the agent with the most rows
-      (the main chat agent). That seed context is counted as fresh in the
-      low-fresh end of the range, so the range stays conservative.
-
-    Point estimate, validated live 2026-12-11 (Dave confirmed the math,
-    do NOT hardcode a percentage): fresh_point = chain_fresh,
-    cached_point = total_input - chain_fresh. That is total input minus
-    the fresh growth the rows themselves show. A spawned agent's first
-    row and the root agent's first row that day are both counted as
-    re-reads, because that context was built before that day's first
-    turn, not as fresh words that day. Verified Dec 6-10 2026 from
-    agent.agent_message_token_usage: Dec 6 cached 84.5%, Dec 7 78.5%,
-    Dec 8 84.5%, Dec 9 93.8%, Dec 10 95.8%, overall cached 89.6%
-    (2,177,770,181 of 2,429,360,160 input), cost $681.37 vs $3,076.91
-    flat at Muse Spark standard rates. The range below stays the honest
-    bound: if inherited context were fresh after all, only cached_low
-    is proven.
-
-    Returns a dict with both ends of the range plus the point estimate:
-    - cached_low / fresh_high: only in-chain repeats count as cached.
-    - cached_high / fresh_low: inherited first prompts also count as cached.
-    - cached_point / fresh_point / cached_share_point / cost_point:
-      the total-minus-fresh-growth point estimate above.
-    - cost_low_cache / cost_high_cache: priced at the given rates
-      (fresh, cached, output per million tokens, Muse Spark standard
-      defaults). The true cost sits inside that range if the inherited
-      assumption holds; if it does not, the low-cache end is the safe
-      number. Never report either end as an exact cache split.
+    Adjacent input sizes suggest possible overlap, not identical prefixes
+    or cache hits. The point model uses min(current, previous) within a
+    chain and assumes no cache on each chain's first observation. First-row
+    sizes are descriptive only; the data cannot establish inheritance.
+    The conservative scenario range spans zero to all input cached
+    under the supplied rates. None of these splits are measured.
     """
     by_agent = defaultdict(list)
     for r in rows:
@@ -1382,13 +1340,13 @@ def estimate_muse_cache(rows, fresh_rate=1.25, cached_rate=0.15, output_rate=4.2
                 chain_fresh += max(0, inp - prev)
             prev = inp
     inherited = max(0, first_row_input - root_first_input)
-    cached_low = chain_cached
-    cached_high = chain_cached + inherited
+    cached_low = 0
+    cached_high = total_input
     fresh_high = total_input - cached_low
     fresh_low = total_input - cached_high
-    # Point estimate: total minus fresh growth, Dave's validated math.
-    fresh_point = chain_fresh
-    cached_point = total_input - fresh_point
+    # Conditional overlap model; never assume first observations were warm.
+    cached_point = chain_cached
+    fresh_point = total_input - cached_point
     def _cost(fresh, cached):
         return (
             fresh / 1_000_000 * fresh_rate
@@ -1442,25 +1400,24 @@ def print_muse_cache_estimate(rows, **rates):
     print(f"Rows: {est['rows']}  Agents: {est['agents']}  Total input: {fmt(est['total_input'])}")
     print(f"Avg input per row: {fmt(int(est['avg_input_per_row']))} (context resent every turn)")
     print(f"Output: {fmt(est['total_output'])}")
-    print(f"In-chain cached (proven repeat): {fmt(est['chain_cached'])}")
+    print(f"In-chain overlap hypothesis: {fmt(est['chain_cached'])}")
     print(f"In-chain fresh (context growth): {fmt(est['chain_fresh'])}")
-    print(f"Inherited first-row input (spawned agents): {fmt(est['inherited_first_row_input'])}")
+    print(f"Non-root first-row input (unverified context): {fmt(est['inherited_first_row_input'])}")
     print(f"Cached range: {fmt(est['cached_low'])} - {fmt(est['cached_high'])} "
           f"({est['cached_share_low']*100:.1f}% - {est['cached_share_high']*100:.1f}%)")
     print(f"Fresh range: {fmt(est['fresh_low'])} - {fmt(est['fresh_high'])}")
-    print(f"Point estimate (total minus fresh growth): "
+    print(f"Point estimate (potential in-chain overlap): "
           f"{fmt(est['cached_point'])} cached ({est['cached_share_point']*100:.1f}%), "
           f"{fmt(est['fresh_point'])} fresh")
     print(f"Flat cost (all input fresh): ${est['cost_flat']:,.2f}")
-    print(f"Cached cost: ${est['cost_point']:,.2f} "
+    print(f"Estimated cost: ${est['cost_point']:,.2f} "
           f"(fresh ${est['cost_fresh_component']:,.2f} + "
           f"cached ${est['cost_cached_component']:,.2f} + "
           f"output ${est['cost_output_component']:,.2f})")
-    print(f"Saved by cache: ${est['savings']:,.2f} ({est['savings_share']*100:.1f}%)")
-    print(f"Cost range: ${est['cost_high_cache']:,.2f} - ${est['cost_low_cache']:,.2f}")
-    print("Verify: same rows, same grouping, same arithmetic. "
-          "Low end counts only in-chain repeats; high end also counts "
-          "inherited first prompts as repeats.")
+    print(f"Estimated savings: ${est['savings']:,.2f} ({est['savings_share']*100:.1f}%)")
+    lo, hi = sorted((est["cost_high_cache"], est["cost_low_cache"]))
+    print(f"Cost scenario range: ${lo:,.2f} - ${hi:,.2f}")
+    print("Bounds assume zero to all input cached; the point model is not cache telemetry.")
     print("----------------------------------------------------------------------")
     return est
 
