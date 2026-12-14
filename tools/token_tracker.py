@@ -1678,6 +1678,17 @@ def _fmt_window_time(dt):
 
 
 # --- Main Reporting ---
+if __name__ == "__main__" and "--muse-cache" in sys.argv:
+    # Verifiable cache estimate for Muse runtime rows:
+    #   muse.db SELECT agent_id, message_id, input_tokens, output_tokens,
+    #   created_at FROM agent.agent_message_token_usage WHERE ...
+    #   -> save as JSON rows -> python3 tools/token_tracker.py --muse-cache < rows.json
+    # Must exit before the top-level report below, or that report scans
+    # every local transcript and prints in front of the estimate.
+    _rows = json.load(sys.stdin)
+    print_muse_cache_estimate(_rows)
+    raise SystemExit(0)
+
 if CODEX_ONLY:
     print("Token usage monitor - Codex only")
     print(f"window: {_fmt_window_time(CUTOFF)} -> {_fmt_window_time(NOW)}")
@@ -2636,16 +2647,6 @@ def print_analytics_dashboard(invocations, now):
     print(f"  Longest Streak: {best} days ({bstart}..{bend})")
     print(f"  Current Streak: {cstreak} days")
     return None
-
-
-if __name__ == "__main__" and "--muse-cache" in sys.argv:
-    # Verifiable cache estimate for Muse runtime rows:
-    #   muse.db SELECT agent_id, message_id, input_tokens, output_tokens,
-    #   created_at FROM agent.agent_message_token_usage WHERE ...
-    #   -> save as JSON rows -> python3 tools/token_tracker.py --muse-cache < rows.json
-    _rows = json.load(sys.stdin)
-    print_muse_cache_estimate(_rows)
-    raise SystemExit(0)
 
 
 if __name__ == "__main__" and LANES:
