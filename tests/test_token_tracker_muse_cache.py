@@ -163,3 +163,28 @@ def test_report_does_not_call_the_overlap_proven(capsys):
     out = capsys.readouterr().out
     assert "proven repeat" not in out
     assert "Guaranteed ceiling (no cache at all)" in out
+
+
+def test_mixed_created_at_types_do_not_crash_the_sort():
+    # A JSON export can carry null, missing, epoch and ISO created_at in one
+    # agent's rows; Python 3 refuses to order None/int/str and the whole
+    # estimate died with TypeError.
+    rows = [
+        {"agent_id": "a", "message_id": "3", "input_tokens": 120,
+         "created_at": "2026-12-10T02:00:00Z"},
+        {"agent_id": "a", "message_id": "2", "input_tokens": 110,
+         "created_at": 1765328400},
+        {"agent_id": "a", "message_id": "1", "input_tokens": 100,
+         "created_at": None},
+        {"agent_id": "a", "message_id": "0", "input_tokens": 90},
+        {"agent_id": "a", "message_id": "4", "input_tokens": 130,
+         "created_at": True},
+    ]
+    est = estimate_muse_cache(rows)
+    assert est["rows"] == 5
+    assert est["total_input"] == 550
+    # Missing/null first (by message_id), then numbers, then strings:
+    # 90, 100, 110, 130 (True is not a number here, it sorts as "True"
+    # after the ISO string), 120 -> order 90,100,110,120,130.
+    assert est["chain_fresh"] == 40
+    assert est["chain_cached"] == 90 + 100 + 110 + 120

@@ -1299,6 +1299,24 @@ def compute_and_print_split(invocations, title):
     print("----------------------------------------------------------------------\n")
 
 
+def _muse_row_order(r):
+    """Sort key for Muse rows that never compares unlike types.
+
+    created_at may be missing, null, an epoch number or an ISO string in
+    the same export; Python 3 raises TypeError when sort compares None,
+    int and str. Rank the kind first (missing/null, number, string),
+    then the value, then message_id.
+    """
+    ts = r.get("created_at")
+    if ts is None:
+        kind = (0, 0.0, "")
+    elif isinstance(ts, (int, float)) and not isinstance(ts, bool):
+        kind = (1, float(ts), "")
+    else:
+        kind = (2, 0.0, str(ts))
+    return kind + (str(r.get("message_id", "")),)
+
+
 def estimate_muse_cache(rows, fresh_rate=1.25, cached_rate=0.15, output_rate=4.25):
     """Estimate cache vs fresh input for Muse runtime rows.
 
@@ -1369,10 +1387,7 @@ def estimate_muse_cache(rows, fresh_rate=1.25, cached_rate=0.15, output_rate=4.2
     root_first_input = 0
     root_rows = -1
     for agent_id, agent_rows in by_agent.items():
-        ordered = sorted(
-            agent_rows,
-            key=lambda r: (r.get("created_at", 0), str(r.get("message_id", ""))),
-        )
+        ordered = sorted(agent_rows, key=_muse_row_order)
         if len(ordered) > root_rows:
             root_rows = len(ordered)
             root_first_input = int(ordered[0].get("input_tokens", 0) or 0)
