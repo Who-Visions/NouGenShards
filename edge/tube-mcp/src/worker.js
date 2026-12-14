@@ -521,7 +521,7 @@ export const TOOLS = [
     name: "tube_ingest",
     title: "NouGenTube Era-Stamped Shard Ingest",
     description:
-      "Fetch a YouTube video's metadata and full-length rolling-deduped transcript, split via Recursive-512 with standalone provenance headers, check exact-ID dedupe (tube:<id>), and capture era-stamped shards into the NouGen grid.",
+      "Fetch a YouTube video's metadata and full-length rolling-deduped transcript, split via Recursive-512 with standalone provenance headers, check exact-ID dedupe (tube:<id>), and capture era-stamped shards into the NouGen grid. Interrupted writes resume by per-part receipts.",
     annotations: {
       title: "NouGenTube Era-Stamped Shard Ingest",
       readOnlyHint: false,
@@ -542,7 +542,7 @@ export const TOOLS = [
         },
         force: {
           type: "boolean",
-          description: "If true, bypass the exact-ID dedupe gate and re-ingest.",
+          description: "If true, skip receipt lookup and submit each part to the content-deduplicating writer.",
           default: false,
         },
       },
@@ -1868,7 +1868,8 @@ export async function authenticateRequest(request, env, fetchFn = fetch) {
   return null;
 }
 
-async function callFleetShardMcp(toolName, toolArgs, env, fetchFn) {
+async function callFleetShardMcp(toolName, toolArgs, env, fetchFn, { strict = false } = {}) {
+  const requireAnswer = strict || toolName === "shards_capture";
   const ngsToken = env?.SHARD_GATEWAY_TOKEN || "";
   const gatewayBase = String(env?.WHOART_ORIGIN || env?.SHARD_GATEWAY_URL || "").replace(/\/+$/, "");
   const nodeToolName =
@@ -1915,11 +1916,22 @@ async function callFleetShardMcp(toolName, toolArgs, env, fetchFn) {
               }
             })
             .filter(Boolean);
-          return items.length === 1 && Array.isArray(items[0]) ? items[0] : items;
+          if (requireAnswer && (!Array.isArray(payload.result.content) ||
+              items.length !== payload.result.content.length)) {
+            throw new Error(`Shard grid ${toolName} returned invalid content.`);
+          }
+          return items.length === 1 && (Array.isArray(items[0]) || requireAnswer) ? items[0] : items;
         }
+        if (requireAnswer && payload?.error?.code !== -32601) {
+          throw new Error(`Shard grid ${toolName} returned a tool error.`);
+        }
+      } else if (requireAnswer && ![404, 405].includes(nodeResp.status)) {
+        throw new Error(`Shard grid ${toolName} failed (${nodeResp.status}).`);
       }
-    } catch {
-      // fall through to OAUTH_UPSTREAM / REST fallback
+    } catch (error) {
+      // An ambiguous write may have landed; do not fall through to a sibling vault.
+      // A failed receipt lookup likewise cannot certify absence on the preferred route.
+      if (requireAnswer) throw error;
     }
   }
 
@@ -1951,9 +1963,15 @@ async function callFleetShardMcp(toolName, toolArgs, env, fetchFn) {
         try {
           return JSON.parse(text);
         } catch {
+          if (requireAnswer) throw new Error(`Shard grid ${toolName} returned an invalid reply.`);
           return { raw_text: text };
         }
       }
+      if (requireAnswer && payload?.error?.code !== -32601) {
+        throw new Error(`Shard grid ${toolName} returned a tool error.`);
+      }
+    } else if (requireAnswer && ![404, 405].includes(mcpResp.status)) {
+      throw new Error(`Shard grid ${toolName} failed (${mcpResp.status}).`);
     }
   }
 
@@ -1970,22 +1988,87 @@ async function callFleetShardMcp(toolName, toolArgs, env, fetchFn) {
   return await restResp.json();
 }
 
+function shardTags(row) {
+  if (Array.isArray(row?.tags)) return row.tags;
+  if (typeof row?.tags === "string") {
+    try {
+      const tags = JSON.parse(row.tags);
+      if (Array.isArray(tags)) return tags;
+    } catch {
+      return row.tags.split(",").map((tag) => tag.trim());
+    }
+  }
+  return [];
+}
+
+async function lookupTubeReceipts(videoId, env, fetchFn) {
+  const data = await callFleetShardMcp(
+    "shards_search", { query: `tube ${videoId}`, limit: 20 }, env, fetchFn, { strict: true }
+  );
+  const rows = Array.isArray(data) ? data : data?.hits ?? data?.results ?? data?.result;
+  if (data?.error || data?.isError || !Array.isArray(rows) ||
+      rows.some((row) => !row || typeof row !== "object" || Array.isArray(row) || row.id == null || row.error || row.isError)) {
+    throw new Error("Shard grid receipt lookup returned an invalid reply; no ingest writes made.");
+  }
+  if (data.complete === false || rows.some((row) => row.event_type === "FEDERATION_STATUS" ||
+      row.id === "federation_meta" || shardTags(row).includes("federation_status"))) {
+    throw new Error("Shard grid receipt lookup was incomplete; no ingest writes made.");
+  }
+  return rows;
+}
+
+async function tubePartReceiptKey(videoId, part, content) {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(content));
+  const hash = Array.from(new Uint8Array(digest).subarray(0, 8), (byte) =>
+    byte.toString(16).padStart(2, "0")).join("");
+  return `tube:${videoId}:part:${part}:${hash}`;
+}
+
+function captureReceipt(data) {
+  const value = Array.isArray(data) && data.length === 1 ? data[0] : data;
+  if (!value || value.isError || (value.captured === true && value.stored === false)) return null;
+  if (value.captured === true && Number.isSafeInteger(value.shard_id) && value.shard_id > 0 &&
+      Number.isSafeInteger(value.db_index) && value.db_index > 0) {
+    return { status: "captured", shard_id: value.shard_id, db_index: value.db_index };
+  }
+  if (value.captured === false && value.reason === "duplicate" && value.durable === true &&
+      Number.isSafeInteger(value.existing_shard_id) && value.existing_shard_id > 0 &&
+      Number.isSafeInteger(value.existing_db_index) && value.existing_db_index > 0) {
+    return { status: "already_stored", shard_id: value.existing_shard_id, db_index: value.existing_db_index };
+  }
+  return null;
+}
+
 async function handleTubeDedupeCheck(args, env, fetchFn) {
   const videoId = extractVideoId(args?.url);
   if (!videoId) throw new Error("Could not extract a valid 11-char YouTube video ID.");
   const marker = `tube:${videoId}`;
-  const data = await callFleetShardMcp("shards_search", { query: `tube ${videoId}`, limit: 5 }, env, fetchFn);
-  const blob = JSON.stringify(data || "");
-  const hasMarker = blob.includes(marker) || blob.includes(videoId);
-  const matches = hasMarker
-    ? (blob.match(new RegExp(videoId.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "g")) || []).length
-    : 0;
-  return {
-    video_id: videoId,
-    tag: marker,
-    exists: matches > 0,
-    matches,
-  };
+  const rows = await lookupTubeReceipts(videoId, env, fetchFn);
+  const matches = rows.filter((row) => shardTags(row).includes(marker));
+  // New writes mark the final confirmed part with the video tag. Older Worker
+  // writes tagged every part. A legacy multipart set needs all numbered parts.
+  const legacy = new Map();
+  let complete = false;
+  for (const row of matches) {
+    const tags = shardTags(row);
+    const part = tags.find((tag) => typeof tag === "string" && /^part:\d+\/\d+$/.test(tag));
+    if (!part || tags.includes("tube-ingest-complete")) {
+      complete = true;
+      break;
+    }
+    const [index, total] = part.slice(5).split("/").map(Number);
+    if (!Number.isSafeInteger(total) || index < 1 || index > total) continue;
+    const lang = tags.find((tag) => typeof tag === "string" && tag.startsWith("lang:")) ?? "";
+    const group = `${lang}:${total}`;
+    const parts = legacy.get(group) ?? new Set();
+    parts.add(index);
+    legacy.set(group, parts);
+    if (parts.size === total) {
+      complete = true;
+      break;
+    }
+  }
+  return { video_id: videoId, tag: marker, exists: complete, matches: matches.length };
 }
 
 async function handleTubeSearchShards(args, env, fetchFn) {
@@ -2102,23 +2185,6 @@ async function handleTubeIngest(args, request, env, fetchFn) {
   if (!videoId) throw new Error("Could not extract a valid 11-char YouTube video ID.");
   const canonicalUrl = `https://www.youtube.com/watch?v=${videoId}`;
 
-  if (!dryRun && !force) {
-    const dedupe = await handleTubeDedupeCheck({ url: videoId }, env, fetchFn).catch(() => ({
-      exists: false,
-    }));
-    if (dedupe.exists) {
-      return {
-        video_id: videoId,
-        dry_run: false,
-        skipped_duplicate: true,
-        parts_count: 0,
-        duplication_ratio: 0,
-        tags: ["nougentube", `tube:${videoId}`],
-        shards: [],
-      };
-    }
-  }
-
   let txData = null;
   try {
     // Pass truncate: false so full transcripts >30k chars are split across shards without 25k clipping
@@ -2161,28 +2227,67 @@ async function handleTubeIngest(args, request, env, fetchFn) {
     };
   }
 
+  // Search once per video. Only exact content-keyed receipts establish that a
+  // specific planned part has landed. For unindexed/legacy parts the writer
+  // still deduplicates identical content and returns its existing locator.
+  const rows = force ? [] : await lookupTubeReceipts(videoId, env, fetchFn);
+  if (!txData && rows.some((row) => {
+    const tags = shardTags(row);
+    return !tags.includes("no-transcript") && tags.some((tag) =>
+      tag === `tube:${videoId}` ||
+      (typeof tag === "string" && tag.startsWith(`tube:${videoId}:part:`))
+    );
+  })) {
+    throw new Error("Transcript is unavailable for a previously captured video; no replacement stub was written.");
+  }
+  const stored = new Map();
+  for (const row of rows) {
+    const db = row._db_index ?? row.db_index ?? row.db;
+    if (!Number.isSafeInteger(row.id) || row.id < 1 || !Number.isSafeInteger(db) || db < 1) continue;
+    for (const tag of shardTags(row)) stored.set(tag, { shard_id: row.id, db_index: db });
+  }
+
   const captured = [];
   for (let i = 0; i < payloads.length; i++) {
     const p = payloads[i];
-    const partTags = payloads.length > 1 ? [...tags, `part:${i + 1}/${payloads.length}`] : tags;
-    const resJson = await callFleetShardMcp(
-      "shards_capture",
-      {
-        event_type: "INGEST",
-        title: p.title,
-        content: p.content,
-        tags: partTags,
-      },
-      env,
-      fetchFn
-    );
-    captured.push({ part: i + 1, title: p.title, chars: p.content.length, capture: resJson });
+    const part = i + 1;
+    const receiptKey = await tubePartReceiptKey(videoId, part, p.content);
+    const result = { part, title: p.title, chars: p.content.length, receipt_key: receiptKey };
+    if (stored.has(receiptKey)) {
+      captured.push({ ...result, status: "already_stored", ...stored.get(receiptKey) });
+      continue;
+    }
+
+    const partTags = [
+      ...tags.filter((tag) => tag !== `tube:${videoId}`),
+      `part:${part}/${payloads.length}`,
+      receiptKey,
+      // Capture in order. Only a fully confirmed sequence gets the final video marker.
+      ...(part === payloads.length ? [`tube:${videoId}`, "tube-ingest-complete"] : []),
+    ];
+    let receipt;
+    try {
+      const response = await callFleetShardMcp(
+        "shards_capture",
+        { event_type: "INGEST", title: p.title, content: p.content, tags: partTags },
+        env,
+        fetchFn
+      );
+      receipt = captureReceipt(response);
+    } catch {
+      // A timeout may have followed a committed write. Stop here; a retry
+      // will check stored receipts before continuing the sequence.
+    }
+    if (!receipt) {
+      throw new Error(`Ingest stopped at part ${part}/${payloads.length}: no durable shard receipt. Retry to resume.`);
+    }
+    captured.push({ ...result, ...receipt });
   }
 
   return {
     video_id: videoId,
     dry_run: false,
-    skipped_duplicate: false,
+    skipped_duplicate: captured.every((part) => part.status === "already_stored"),
     parts_count: payloads.length,
     duplication_ratio: txData?.duplication_ratio ?? 0,
     tags,
