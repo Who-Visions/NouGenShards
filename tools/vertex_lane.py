@@ -50,6 +50,9 @@ import os, subprocess, sys, threading, time
 VERTEX_PROJECTS = [
     ("cw", "project-c76da12d-f33f-4525-b1f"),
     ("gl", "gen-lang-client-0751460202"),
+    # Added 2026-12-14: ADC lane on the $300-credit project. Live 200 on
+    # google/gemini-3.7-flash; gemini-2.5-flash 404s here (not served).
+    ("cl", "project-424194aa-2a0a-40df-89f"),
 ]
 
 # location -> host. "global" has the widest model coverage; regional hosts are
