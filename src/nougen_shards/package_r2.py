@@ -245,7 +245,8 @@ def presign(method: str, url: str, key_id: str, signing_key: str, *, expires: in
 
 
 def _signed_request(method: str, url: str, s: Dict[str, Any], body: bytes = b"",
-                    content_type: Optional[str] = None, timeout: float = 120) -> Tuple[int, bytes, Dict[str, str]]:
+                    content_type: Optional[str] = None, timeout: float = 120,
+                    max_bytes: Optional[int] = None) -> Tuple[int, bytes, Dict[str, str]]:
     now = _dt.datetime.now(_dt.timezone.utc)
     amz, date = now.strftime("%Y%m%dT%H%M%SZ"), now.strftime("%Y%m%d")
     u = urllib.parse.urlsplit(url)
@@ -263,9 +264,11 @@ def _signed_request(method: str, url: str, s: Dict[str, Any], body: bytes = b"",
     req = urllib.request.Request(url, data=body if method in ("PUT", "POST") else None, headers=hdrs, method=method)
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:
-            return r.status, r.read(), dict(r.headers)
+            data = r.read() if max_bytes is None else r.read(max_bytes + 1)
+            return r.status, data, dict(r.headers)
     except urllib.error.HTTPError as e:
-        return e.code, e.read() or b"", dict(e.headers or {})
+        data = e.read() if max_bytes is None else e.read(max_bytes + 1)
+        return e.code, data or b"", dict(e.headers or {})
 
 
 def _object_url(s: Dict[str, Any], key: str) -> str:
@@ -363,10 +366,15 @@ def publish(dist: Optional[str] = None, *, dry_run: bool = False, settings: Opti
     for name, row in sorted(manifest["repos"].items()):
         key = f"{s['prefix']}/{row['file']}"
         if not dry_run:
-            code, _, _ = _signed_request("HEAD", _object_url(s, key), s)
+            expected_bytes = (d / row["file"]).stat().st_size
+            code, remote, _ = _signed_request("GET", _object_url(s, key), s, max_bytes=expected_bytes)
             if code == 200:
+                if len(remote) != expected_bytes or _h(remote) != row["sha256"]:
+                    raise R2Error(f"existing object {key} does not match the package; nothing was uploaded")
                 plan.append({"key": key, "action": "present"})
                 continue
+            if code != 404:
+                raise R2Error(f"could not validate existing object {key}: HTTP {code}; nothing was uploaded")
         plan.append({"key": key, "action": "upload", "bytes": row["bytes"]})
     if dry_run:
         return {"dry_run": True, "plan": plan + [
