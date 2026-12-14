@@ -1314,8 +1314,11 @@ def estimate_muse_cache(rows, fresh_rate=1.25, cached_rate=0.15, output_rate=4.2
 
     - Group rows by agent_id, ordered by (created_at, message_id).
     - chain_cached: for every row after an agent's first, min(input,
-      previous input). That overlap is proven repeated context inside one
-      chain, so it is the cached lower bound.
+      previous input). That overlap is INFERRED from token counts alone:
+      after a compaction or rewrite two requests can be the same length
+      with different content, and nothing in these rows says the repeat
+      was billed at the cached rate. It is the low end of the estimate,
+      not a guarantee.
     - chain_fresh: for every row after an agent's first, max(0, input -
       previous input). New tokens that grew the context in that chain.
     - first_row_input: sum of every agent's first input. A spawned agent
@@ -1336,9 +1339,10 @@ def estimate_muse_cache(rows, fresh_rate=1.25, cached_rate=0.15, output_rate=4.2
     agent.agent_message_token_usage: Dec 6 cached 84.5%, Dec 7 78.5%,
     Dec 8 84.5%, Dec 9 93.8%, Dec 10 95.8%, overall cached 89.6%
     (2,177,770,181 of 2,429,360,160 input), cost $681.37 vs $3,076.91
-    flat at Muse Spark standard rates. The range below stays the honest
-    bound: if inherited context were fresh after all, only cached_low
-    is proven.
+    flat at Muse Spark standard rates. The range below is an estimate
+    band, not a guarantee. Without cache telemetry no cached token is
+    proven, so the guaranteed floor is zero cached (cached_floor) and
+    the guaranteed cost ceiling is cost_no_cache, the flat price.
 
     Returns a dict with both ends of the range plus the point estimate:
     - cached_low / fresh_high: only in-chain repeats count as cached.
@@ -1348,8 +1352,10 @@ def estimate_muse_cache(rows, fresh_rate=1.25, cached_rate=0.15, output_rate=4.2
     - cost_low_cache / cost_high_cache: priced at the given rates
       (fresh, cached, output per million tokens, Muse Spark standard
       defaults). The true cost sits inside that range if the inherited
-      assumption holds; if it does not, the low-cache end is the safe
-      number. Never report either end as an exact cache split.
+      assumption holds. Never report either end as an exact cache split.
+    - cached_floor / cost_no_cache: the only bound the rows guarantee,
+      zero cached tokens and every input token at the fresh rate. The
+      true cost is never above cost_no_cache.
     """
     by_agent = defaultdict(list)
     for r in rows:
@@ -1431,6 +1437,8 @@ def estimate_muse_cache(rows, fresh_rate=1.25, cached_rate=0.15, output_rate=4.2
         "cached_share_high": (cached_high / total_input) if total_input else 0.0,
         "cost_low_cache": _cost(fresh_high, cached_low),
         "cost_high_cache": _cost(fresh_low, cached_high),
+        "cached_floor": 0,
+        "cost_no_cache": cost_flat,
         "measurement": "estimated",
     }
 
@@ -1442,7 +1450,7 @@ def print_muse_cache_estimate(rows, **rates):
     print(f"Rows: {est['rows']}  Agents: {est['agents']}  Total input: {fmt(est['total_input'])}")
     print(f"Avg input per row: {fmt(int(est['avg_input_per_row']))} (context resent every turn)")
     print(f"Output: {fmt(est['total_output'])}")
-    print(f"In-chain cached (proven repeat): {fmt(est['chain_cached'])}")
+    print(f"In-chain overlap (inferred repeat, not proven cached): {fmt(est['chain_cached'])}")
     print(f"In-chain fresh (context growth): {fmt(est['chain_fresh'])}")
     print(f"Inherited first-row input (spawned agents): {fmt(est['inherited_first_row_input'])}")
     print(f"Cached range: {fmt(est['cached_low'])} - {fmt(est['cached_high'])} "
@@ -1457,10 +1465,12 @@ def print_muse_cache_estimate(rows, **rates):
           f"cached ${est['cost_cached_component']:,.2f} + "
           f"output ${est['cost_output_component']:,.2f})")
     print(f"Saved by cache: ${est['savings']:,.2f} ({est['savings_share']*100:.1f}%)")
-    print(f"Cost range: ${est['cost_high_cache']:,.2f} - ${est['cost_low_cache']:,.2f}")
+    print(f"Estimated cost range: ${est['cost_high_cache']:,.2f} - ${est['cost_low_cache']:,.2f}")
+    print(f"Guaranteed ceiling (no cache at all): ${est['cost_no_cache']:,.2f}")
     print("Verify: same rows, same grouping, same arithmetic. "
           "Low end counts only in-chain repeats; high end also counts "
-          "inherited first prompts as repeats.")
+          "inherited first prompts as repeats. Both ends assume repeats were "
+          "cache-priced; only the no-cache ceiling is guaranteed.")
     print("----------------------------------------------------------------------")
     return est
 

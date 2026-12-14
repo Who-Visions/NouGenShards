@@ -130,3 +130,36 @@ def test_empty_rows_do_not_crash():
     assert est["cost_low_cache"] == 0.0
     assert est["cached_point"] == 0
     assert est["cost_point"] == 0.0
+
+
+def test_no_cache_ceiling_covers_a_rewritten_context():
+    """Codex P2 on PR 1324: one agent, 100k then 110k input. Equal-length
+    overlap is not proof of a cache hit (the context may have been
+    compacted), so the guaranteed bound must allow zero cached tokens."""
+    rows = [
+        {"agent_id": "a", "message_id": "1", "created_at": 1,
+         "input_tokens": 100_000, "output_tokens": 0},
+        {"agent_id": "a", "message_id": "2", "created_at": 2,
+         "input_tokens": 110_000, "output_tokens": 0},
+    ]
+    est = estimate_muse_cache(rows)
+    # The estimate band collapses to one number here...
+    assert round(est["cost_low_cache"], 4) == round(est["cost_high_cache"], 4) == 0.1525
+    # ...but the guaranteed bound still reaches the all-fresh price.
+    assert est["cached_floor"] == 0
+    assert round(est["cost_no_cache"], 4) == 0.2625
+    assert est["cost_no_cache"] >= est["cost_low_cache"] >= est["cost_high_cache"]
+
+
+def test_report_does_not_call_the_overlap_proven(capsys):
+    rows = [
+        {"agent_id": "a", "message_id": "1", "created_at": 1,
+         "input_tokens": 100_000, "output_tokens": 10},
+        {"agent_id": "a", "message_id": "2", "created_at": 2,
+         "input_tokens": 110_000, "output_tokens": 10},
+    ]
+    from token_tracker import print_muse_cache_estimate
+    print_muse_cache_estimate(rows)
+    out = capsys.readouterr().out
+    assert "proven repeat" not in out
+    assert "Guaranteed ceiling (no cache at all)" in out
