@@ -74,6 +74,12 @@ def objects(std="c11"):
 
 def build_tests(std="c11"):
     objs = objects(std)
+    # Observe the queued writer at the lock boundary in the test binary only.
+    # The hook still takes the real mutex and is not linked into normal builds.
+    test_log = os.path.join(BUILD, "test_log.c.o")
+    compile_one(os.path.join("src", "log.c"), test_log, std,
+                ["-Dngs__mutex_lock=ngs__test_mutex_lock"])
+    objs[objs.index(os.path.join(BUILD, "core_log.c.o"))] = test_log
     out = os.path.join(BUILD, "ngs_test" + (".exe" if WIN else ""))
     srcs = ["test_main.c", "simfs.c"]
     tobjs = []
