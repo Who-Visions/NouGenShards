@@ -271,3 +271,22 @@ def test_filtergraph_cross_check_against_oct9_recipe():
     assert "setsar=1,format=yuv420p" in ours
     assert "setsar=1[v0]" in real_graph
     assert "setsar=1[v0]" not in ours
+
+
+def test_overrun_is_caught_when_the_last_edit_is_not_the_latest():
+    # Edits that state output_start_frame need not arrive in output order.
+    # The total_frames gate must look at the furthest edit, not the last one.
+    timeline = _synthetic_timeline()
+    edits = timeline["edits"]
+    timeline["edits"] = [edits[-1]] + edits[:-1]
+    timeline["total_frames"] = 33 * 30
+    with pytest.raises(TimelineImportError, match="past the timeline's total_frames"):
+        import_timeline(timeline)
+
+
+def test_load_timeline_accepts_a_utf8_bom(tmp_path):
+    # Windows editors (Notepad, PowerShell 5.1 Set-Content -Encoding utf8)
+    # write a BOM; json.loads refuses U+FEFF at position 0.
+    path = tmp_path / "bom.timeline.json"
+    path.write_text('{"project": "bom"}', encoding="utf-8-sig")
+    assert load_timeline(path) == {"project": "bom"}

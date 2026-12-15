@@ -368,7 +368,9 @@ def import_timeline(
 
     total_frames = _pick(timeline, _TOTAL_FRAMES_KEYS)
     duration_frames = int(total_frames) if total_frames else cursor
-    if edits and edits[-1]["output_end_frame"] > duration_frames:
+    # cursor is max(out_end): edits with an explicit output_start_frame can
+    # arrive out of output order, so the last edit is not always the furthest.
+    if edits and cursor > duration_frames:
         raise TimelineImportError("edits extend past the timeline's total_frames")
 
     # --- config / renderer ---------------------------------------------------
@@ -468,7 +470,7 @@ def _rights_for(timeline: dict, raw_path: str) -> tuple[str, str | None]:
 
 def load_timeline(path: str | Path) -> dict:
     """Load a session timeline JSON file."""
-    return json.loads(Path(path).read_text(encoding="utf-8"))
+    return json.loads(Path(path).read_text(encoding="utf-8-sig"))
 
 
 def main(argv: list[str] | None = None) -> int:
