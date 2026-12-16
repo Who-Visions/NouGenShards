@@ -63,7 +63,11 @@ def done(task: str, status: str, pr: str = "", summary: str = "", to: str | None
     body = json.dumps({"event": "lane.done", "task": task, "status": status, "pr": pr, "summary": summary}, sort_keys=True)
     result = send(body, target=to or os.environ.get("NOUGEN_DISPATCHER") or "claude", broadcast=broadcast)
     if relay:
-        subprocess.run([sys.executable, "-m", "nougen_shards.cli", "relay", "create", "--title", f"Lane done: {task}", "--body", body], check=True)
+        subprocess.run(
+            [sys.executable, "-m", "nougen_shards.cli", "relay", "create",
+             "--goal", f"Lane done: {task}", "--message", body],
+            check=True,
+        )
     return result
 
 
