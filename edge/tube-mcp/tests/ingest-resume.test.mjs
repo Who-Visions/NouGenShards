@@ -67,7 +67,7 @@ function fixture() {
         if (faults.search === "rpc") return Response.json({
           jsonrpc: "2.0", id: 1, result: { content: [{ type: "text", text: "unavailable" }], isError: true },
         });
-        return ok({ result: records });
+        return ok({ result: records.slice(0, args.limit) });
       }
       assert.equal(name, "capture_experience");
       writes.push(args);
@@ -157,6 +157,49 @@ test("resumes legacy partial records by durable duplicate receipt without storin
   assert.equal(f.records.length, 2);
 });
 
+test("legacy completeness checks include parts beyond the first 20 hits", async () => {
+  const f = fixture();
+  for (let id = 1; id <= 21; id++) {
+    f.records.push({ id, tags: [`tube:${videoId}`, `part:${id}/21`, "lang:en"] });
+  }
+  assert.equal((await f.rpc("tube_dedupe_check")).structuredContent.exists, true);
+  f.records.pop();
+  assert.equal((await f.rpc("tube_dedupe_check")).structuredContent.exists, false);
+});
+
+test("a saturated receipt search fails closed before ingest writes", async () => {
+  const f = fixture();
+  for (let id = 1; id <= 2560; id++) f.records.push({ id, tags: [] });
+  const result = await f.rpc();
+  assert.equal(result.isError, true);
+  assert.match(result.content[0].text, /lookup reached its limit/);
+  assert.equal(f.writes.length, 0);
+});
+
+test("a legacy final duplicate completes only after missing parts land", async () => {
+  const f = fixture();
+  await f.rpc();
+  f.records.shift();
+  f.records[0].id = 1;
+  f.records[0].tags = [`tube:${videoId}`, "part:2/2", "lang:en"];
+  assert.equal((await f.rpc("tube_dedupe_check")).structuredContent.exists, false);
+  const resumed = await f.rpc();
+  assert.deepEqual(resumed.structuredContent.shards.map(p => p.status), ["captured", "already_stored"]);
+  assert.equal((await f.rpc("tube_dedupe_check")).structuredContent.exists, true);
+  assert.equal(f.records.filter(row => row.body === f.records[0].body).length, 1);
+});
+
+test("a failed legacy completion write leaves dedupe false until retry", async () => {
+  const f = fixture();
+  await f.rpc();
+  f.records[1].tags = [`tube:${videoId}`, "part:2/2", "lang:en"];
+  f.faults.failAt = f.writes.length + 2;
+  assert.equal((await f.rpc()).isError, true);
+  assert.equal((await f.rpc("tube_dedupe_check")).structuredContent.exists, false);
+  assert.equal((await f.rpc()).isError, false);
+  assert.equal((await f.rpc("tube_dedupe_check")).structuredContent.exists, true);
+});
+
 test("irrelevant content mentioning the video ID is not a receipt", async () => {
   const f = fixture();
   f.records.push({ id: 1, _db_index: 3, body: `note about ${videoId}`, tags: ["other"] });
@@ -195,6 +238,9 @@ test("a transcript outage after a partial ingest cannot publish a completion stu
   const interrupted = await f.rpc("tube_ingest", { lang: "fr" });
   assert.equal(interrupted.isError, true);
   assert.match(interrupted.content[0].text, /no replacement stub/);
+  const forced = await f.rpc("tube_ingest", { lang: "fr", force: true });
+  assert.equal(forced.isError, true);
+  assert.match(forced.content[0].text, /no replacement stub/);
   assert.equal(f.records.length, 1);
   assert.equal(f.writes.length, 2);
 });
@@ -218,5 +264,7 @@ test("a single receipt returned as one content block still resumes", async () =>
   f.faults.failAt = undefined;
   const resumed = await f.rpc();
   assert.equal(resumed.isError, false, JSON.stringify(resumed));
+  assert.equal(f.writes.length, 3);
+  assert.equal(resumed.structuredContent.shards[0].status, "already_stored");
   assert.equal(f.records.length, 2);
 });

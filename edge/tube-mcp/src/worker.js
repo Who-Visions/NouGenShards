@@ -542,7 +542,7 @@ export const TOOLS = [
         },
         force: {
           type: "boolean",
-          description: "If true, skip receipt lookup and submit each part to the content-deduplicating writer.",
+          description: "If true, submit each part to the content-deduplicating writer even when receipts exist. Transcript outage protection still applies.",
           default: false,
         },
       },
@@ -2002,8 +2002,18 @@ function shardTags(row) {
 }
 
 async function lookupTubeReceipts(videoId, env, fetchFn) {
+  // recall_memory has no offset. Re-read a wider prefix until it fits,
+  // failing closed if the response still fills the safety bound.
+  for (let limit = 20; limit <= 2560; limit *= 2) {
+    const rows = await searchTubeReceipts(videoId, limit, env, fetchFn);
+    if (rows.length < limit) return rows;
+  }
+  throw new Error("Shard grid receipt lookup reached its limit; no ingest writes made.");
+}
+
+async function searchTubeReceipts(videoId, limit, env, fetchFn) {
   const data = await callFleetShardMcp(
-    "shards_search", { query: `tube ${videoId}`, limit: 20 }, env, fetchFn, { strict: true }
+    "shards_search", { query: `tube ${videoId}`, limit }, env, fetchFn, { strict: true }
   );
   // One content block per row with a single hit unwraps to the bare row.
   const single = data && typeof data === "object" && !Array.isArray(data) && data.id != null &&
@@ -2230,10 +2240,10 @@ async function handleTubeIngest(args, request, env, fetchFn) {
     };
   }
 
-  // Search once per video. Only exact content-keyed receipts establish that a
+  // Only exact content-keyed receipts establish that a
   // specific planned part has landed. For unindexed/legacy parts the writer
   // still deduplicates identical content and returns its existing locator.
-  const rows = force ? [] : await lookupTubeReceipts(videoId, env, fetchFn);
+  const rows = await lookupTubeReceipts(videoId, env, fetchFn);
   if (!txData && rows.some((row) => {
     const tags = shardTags(row);
     return !tags.includes("no-transcript") && tags.some((tag) =>
@@ -2256,7 +2266,7 @@ async function handleTubeIngest(args, request, env, fetchFn) {
     const part = i + 1;
     const receiptKey = await tubePartReceiptKey(videoId, part, p.content);
     const result = { part, title: p.title, chars: p.content.length, receipt_key: receiptKey };
-    if (stored.has(receiptKey)) {
+    if (!force && stored.has(receiptKey)) {
       captured.push({ ...result, status: "already_stored", ...stored.get(receiptKey) });
       continue;
     }
@@ -2285,6 +2295,20 @@ async function handleTubeIngest(args, request, env, fetchFn) {
       throw new Error(`Ingest stopped at part ${part}/${payloads.length}: no durable shard receipt. Retry to resume.`);
     }
     captured.push({ ...result, ...receipt });
+    // A duplicate preserves the original tags. Record completion separately
+    // when the final body predates our content-keyed receipts.
+    if (part === payloads.length && receipt.status === "already_stored" &&
+        !stored.has(receiptKey) && !stored.has(`complete:${receiptKey}`)) {
+      const completion = await callFleetShardMcp("shards_capture", {
+        event_type: "INGEST",
+        title: `Tube ingest complete: ${videoId}`,
+        content: `Completed tube:${videoId} using ${captured.map(p => p.receipt_key).join(", ")}`,
+        tags: [...tags, "tube-ingest-complete", `complete:${receiptKey}`],
+      }, env, fetchFn);
+      if (!captureReceipt(completion)) {
+        throw new Error("No durable completion receipt. Retry to resume.");
+      }
+    }
   }
 
   return {
