@@ -92,7 +92,7 @@ def test_contract_shipped_surfaces_have_no_private_data(tmp_path, monkeypatch):
                 assert secret not in surface
 
 
-def test_install_only_detected_hosts_and_preserves_user_lines(tmp_path, monkeypatch):
+def test_install_selected_claude_and_detected_peers_preserves_user_lines(tmp_path, monkeypatch):
     from nougen_shards import agent_hooks
     home = tmp_path / "home"
     monkeypatch.setenv("HOME", str(home))
@@ -123,7 +123,9 @@ def test_install_only_detected_hosts_and_preserves_user_lines(tmp_path, monkeypa
     monkeypatch.setenv("CODEX_HOME", str(untouched / ".codex"))
     monkeypatch.setattr(cc.shutil, "which", lambda _name: None)
     agent_hooks.install(untouched / ".claude" / "settings.json", python="/x/python")
-    assert not any(untouched.rglob("*.md"))
+    # The selected Claude profile is always managed, but undiscovered peers are not.
+    assert sorted(untouched.rglob("*.md")) == [untouched / ".claude" / "CLAUDE.md"]
+    assert agent_hooks.status(untouched / ".claude" / "settings.json")["contract"] == "present"
 
 
 def test_nested_marker_never_deletes_instructions(tmp_path):
