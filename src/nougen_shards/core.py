@@ -1859,7 +1859,8 @@ def capture(event_type: str, title: str, content: str,
             target_idx = _next_healthy_write_index(target_idx)
             init_db(target_idx)
         inserted = False
-        for _reroute in range(MAX_DB_COUNT):
+        _schema_healed = False
+        for _reroute in range(MAX_DB_COUNT + 1):
             conn = None
             try:
                 # init_db and get_connection both open the DB file, so they
@@ -1889,7 +1890,18 @@ def capture(event_type: str, title: str, content: str,
                 return CaptureResult(captured=False, reason="duplicate",
                                      db_index=target_idx,
                                      error="duplicate: row already present in the routed DB")
-            except sqlite3.OperationalError:
+            except sqlite3.OperationalError as op_err:
+                # A DB file replaced or emptied mid-process (rotation, restore,
+                # a fresh vault dir) still sits in _INITIALIZED_DBS, so
+                # init_db() skips it and the INSERT hits "no such table".
+                # Self-heal deterministically: forget the cached init, rebuild
+                # the schema (idempotent CREATE IF NOT EXISTS), retry once.
+                if "no such table" in str(op_err) and not _schema_healed:
+                    _schema_healed = True
+                    _INITIALIZED_DBS.discard((str(_ensure_active_vault_dir()), target_idx))
+                    logger.warning("grid DB %s lost its schema (%s); re-initializing",
+                                   target_idx, op_err)
+                    continue
                 # Locked/busy is NOT corruption: quarantining a merely-locked
                 # DB would permanently divert its hash range. Preserve the
                 # pre-quarantine contract and let the caller see it.
