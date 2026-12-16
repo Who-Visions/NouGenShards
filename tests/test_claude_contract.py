@@ -39,10 +39,30 @@ def test_hook_install_manages_contract_on_temp_home(tmp_path, monkeypatch):
     home = tmp_path / "home"
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.delenv("NOUGEN_CLAUDE_MD_PATH", raising=False)
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "other-profile"))
+    monkeypatch.setattr(cc, "host_paths", lambda: {})
     settings = home / ".claude" / "settings.json"
     agent_hooks.install(settings, python="/x/python")
     target = home / ".claude" / "CLAUDE.md"
-    assert target.exists() and cc.state() == "present"
+    assert target.exists() and cc.state(target) == "present"
+    assert not cc.contract_path().exists()
     assert agent_hooks.status(settings)["contract"] == "present"
     agent_hooks.install(settings, python="/x/python", uninstall=True)
-    assert cc.state() == "missing"
+    assert cc.state(target) == "missing"
+
+
+def test_hook_honors_explicit_contract_override(tmp_path, monkeypatch):
+    target = tmp_path / "custom.md"
+    monkeypatch.setenv("NOUGEN_CLAUDE_MD_PATH", str(target))
+    monkeypatch.setattr(cc, "host_paths", lambda: {})
+    assert cc.hook_contract_paths(tmp_path / "settings.json") == {"claude": target}
+
+
+def test_unreadable_contract_is_reported_without_writing(tmp_path):
+    target = tmp_path / "CLAUDE.md"
+    assert cc.state(target) == "missing"
+    original = bytes([0xff, 0xfe, 0x0a])
+    target.write_bytes(original)
+    assert cc.state(target) == "unreadable"
+    assert target.read_bytes() == original
+    assert cc.state(tmp_path) == "unreadable"
