@@ -304,3 +304,12 @@ def test_ladder_file_orders_and_filters_to_discovered():
 def test_no_ladder_entry_drops_low_effort_rungs():
     assert rt.apply_ladder_order("x", ["a-low", "a-medium", "a-high"], {}) == ["a-medium", "a-high"]
     assert rt.apply_ladder_order("x", ["a-low"], {}) == ["a-low"]
+
+
+def test_ladder_file_entries_not_offered_are_reported():
+    notes = []
+    got = rt.apply_ladder_order("antigravity", ["g-hydrogen-medium", "g-neon-high"],
+                                {"antigravity": ["g-hydrogen-medium", "g-argon", "g-neon-high"]},
+                                notes=notes)
+    assert got == ["g-hydrogen-medium", "g-neon-high"]
+    assert notes and "g-argon" in notes[0]

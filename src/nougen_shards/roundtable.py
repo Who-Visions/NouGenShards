@@ -231,7 +231,8 @@ def ladders_file() -> Path:
                 or Path.home() / ".nougen" / "roundtable" / "ladders.json")
 
 
-def apply_ladder_order(lane_name: str, discovered: List[str], order: Optional[dict] = None) -> List[str]:
+def apply_ladder_order(lane_name: str, discovered: List[str], order: Optional[dict] = None,
+                       notes: Optional[List[str]] = None) -> List[str]:
     """Reorder a discovered ladder by the operator's ladder file.
 
     The file maps a lane name to models, cheapest first. It is data, kept out of
@@ -248,6 +249,12 @@ def apply_ladder_order(lane_name: str, discovered: List[str], order: Optional[di
     wanted = order.get(lane_name) if isinstance(order, dict) else None
     if wanted:
         got = [m for m in wanted if m in discovered]
+        missing = [m for m in wanted if m not in discovered]
+        if missing and notes is not None:
+            # A ladder entry this machine cannot call is skipped, never invented;
+            # say so, or a renamed model silently shortens the ladder.
+            notes.append(f"{lane_name}: ladder file lists {', '.join(missing)}; "
+                         "not offered here, skipped")
         if got:
             return got
     no_low = [m for m in discovered if m.rsplit("-", 1)[-1].lower() not in ("low", "minimal", "none")]
@@ -263,7 +270,7 @@ def discover_lanes(*, open_providers: Sequence[str] = ("openrouter",),
     if shutil.which("codex"):
         ladder = codex_ladder()
         if ladder:
-            lanes.append(Lane("codex", "openai", "openai", apply_ladder_order("codex", ladder), _codex_runner,
+            lanes.append(Lane("codex", "openai", "openai", apply_ladder_order("codex", ladder, notes=notes), _codex_runner,
                               ("codex", "openai", "chatgpt", "gpt")))
         else:
             notes.append("codex: models_cache.json missing or empty")
@@ -275,7 +282,7 @@ def discover_lanes(*, open_providers: Sequence[str] = ("openrouter",),
         ladder = parse_agy_models(res.text, agy_family)
         if ladder:
             fam = ladder[0].split("-", 1)[0].lower()
-            lanes.append(Lane("antigravity", fam, "antigravity", apply_ladder_order("antigravity", ladder),
+            lanes.append(Lane("antigravity", fam, "antigravity", apply_ladder_order("antigravity", ladder, notes=notes),
                               _agy_runner,
                               ("antigravity", "agy", fam)))
         else:
