@@ -29,7 +29,9 @@ def route(text: str, explicit: str | None = None, dispatcher: str | None = None)
     known.add(fallback)
     try:
         with urllib.request.urlopen("http://127.0.0.1:11434/api/tags", timeout=2) as response:
-            models = json.load(response).get("models", [])
+            models = json.load(response)["models"]
+        if not isinstance(models, list) or not all(isinstance(m, dict) for m in models):
+            raise ValueError("invalid model discovery")
         preferred = os.environ.get("NOUGEN_ROUTER_MODEL")
         model = preferred or min(models, key=lambda m: m.get("size", float("inf")))["name"]
         payload = json.dumps({"model": model, "stream": False, "format": "json", "prompt":
@@ -40,7 +42,7 @@ def route(text: str, explicit: str | None = None, dispatcher: str | None = None)
         names = choice["to"]
         if not isinstance(names, list) or not 1 <= len(names) <= 3 or any(n not in known or n in BROADCAST_TARGETS for n in names):
             raise ValueError("invalid recipients")
-        decision = {"to": names, "reason": str(choice["reason"])[:160], "via": model}
+        decision = {"to": list(dict.fromkeys(names)), "reason": str(choice["reason"])[:160], "via": model}
     except (OSError, ValueError, KeyError, TypeError, TimeoutError):
         decision = {"to": [fallback], "reason": "deterministic fallback", "via": "rule"}
     print("NouGen route: " + json.dumps(decision, sort_keys=True), file=sys.stderr)
@@ -74,7 +76,8 @@ def run(task: str, command: list[str], *, timeout: float | None = None, to: str 
     status = "fail"
     code = 1
     try:
-        proc = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=timeout)
+        proc = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                              text=True, errors="replace", timeout=timeout)
         output = proc.stdout or ""
         code = proc.returncode
         status = "ok" if code == 0 else "fail"
@@ -87,7 +90,10 @@ def run(task: str, command: list[str], *, timeout: float | None = None, to: str 
         output = str(exc)
         code = 127
     finally:
-        print(output, end="")
         urls = PR.findall(output)
         done(task, status, urls[-1] if urls else "", "completed" if status == "ok" else "failed or timed out", to, relay)
+    try:
+        print(output, end="")
+    except BrokenPipeError:
+        pass
     return code

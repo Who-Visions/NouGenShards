@@ -3774,6 +3774,17 @@ def cmd_algo(args):
 
 
 
+def _doctor_vault():
+    path = keymaker.DB_PATH
+    report = {"path": str(path.absolute()), "exists": path.exists(), "providers": []}
+    if report["exists"]:
+        try:
+            report["providers"] = keymaker.list_providers()
+        except Exception:
+            report["error"] = "provider discovery unavailable"
+    return report
+
+
 def keymaker_vault_report() -> list:
     """Doctor lines for the Keymaker secrets vault.
 
@@ -3784,7 +3795,10 @@ def keymaker_vault_report() -> list:
     """
     vault_path = keymaker.DB_PATH
     if vault_path.exists():
-        providers = keymaker.list_providers()
+        report = _doctor_vault()
+        if "error" in report:
+            return [f" Keymaker vault: {vault_path.absolute()} ({report['error']})"]
+        providers = report["providers"]
         return [
             f" ✅ Keymaker vault: {vault_path.absolute()}",
             f" ✅ Connected Providers: {', '.join(providers) if providers else 'None'}",
@@ -3974,11 +3988,16 @@ def cmd_agent_permissions(args):
 def cmd_doctor(args):
     """Verifies installation, database health, and service connectivity (NouGenMorph Engine)."""
     from . import agent_hooks
-    hook_state = agent_hooks.status()
-    # stderr under --json so the JSON document on stdout stays parseable.
-    print(f"Claude contract: {hook_state['contract']}; hooks: "
-          f"{'present' if not hook_state['missing'] else 'stale' if hook_state['installed'] else 'missing'}",
-          file=sys.stderr if getattr(args, 'json', False) else sys.stdout)
+    try:
+        hook_state = agent_hooks.status()
+        hooks = "present" if not hook_state["missing"] else "stale" if hook_state["installed"] else "missing"
+        diagnostic = f"Claude contract: {hook_state['contract']}; hooks: {hooks}"
+    except Exception:
+        diagnostic = "Claude contract: unavailable; hooks: unavailable"
+    def progress(message):
+        print(message, file=sys.stderr if getattr(args, "json", False) else sys.stdout)
+
+    progress(diagnostic)
     if not getattr(args, 'json', False) and not getattr(args, 'plain', False):
         try:
             from .rich_hud import render_rich_doctor, is_rich_enabled
@@ -3991,9 +4010,7 @@ def cmd_doctor(args):
                     p_status[name] = c.is_alive() if c else False
                 report = {
                     "substrate": {"active_index": active, "found": found_db},
-                    "vault": {"path": str(keymaker.DB_PATH.absolute()),
-                              "exists": keymaker.DB_PATH.exists(),
-                              "providers": keymaker.list_providers() if keymaker.DB_PATH.exists() else []},
+                    "vault": _doctor_vault(),
                     "connectivity": p_status
                 }
                 render_rich_doctor(report)
@@ -4001,68 +4018,65 @@ def cmd_doctor(args):
         except Exception:
             pass
 
-    print("👨‍⚕️ NouGenShards Doctor (NouGenMorph): Running diagnostics...")
+    progress("👨‍⚕️ NouGenShards Doctor (NouGenMorph): Running diagnostics...")
     
     # 1. Check Substrate
-    print("\n[Substrate]")
+    progress("\n[Substrate]")
     active = shards.get_active_db_index()
     found_db = False
     for i in range(1, shards.MAX_DB_COUNT + 1):
         p = shards.get_db_path(i)
         if p.exists():
             size = p.stat().st_size / (1024 * 1024)
-            print(f" ✅ DB #{i}: {p} ({size:.2f} MB)")
+            progress(f" ✅ DB #{i}: {p} ({size:.2f} MB)")
             found_db = True
     if not found_db:
-        print(" ❌ No database shards found. Run 'nougen init' to bootstrap.")
+        progress(" ❌ No database shards found. Run 'nougen init' to bootstrap.")
 
     # 2. Check the Keymaker secrets vault.
-    print("\n[Keymaker Vault]")
+    progress("\n[Keymaker Vault]")
     for line in keymaker_vault_report():
-        print(line)
+        progress(line)
 
     # 3. Check Providers
-    print("\n[Service Connectivity]")
+    progress("\n[Service Connectivity]")
     p_status = {}
     for name in ["openai", "anthropic", "google", "openrouter", "local"]:
         c = get_client(name)
         alive = c.is_alive() if c else False
         p_status[name] = alive
-        print(f" {'✅' if alive else '❌'} {name.capitalize()}")
+        progress(f" {'✅' if alive else '❌'} {name.capitalize()}")
 
     # 4. Check NouGenMorph Engine Modules
-    print("\n[NouGenMorph Cognitive Engines]")
+    progress("\n[NouGenMorph Cognitive Engines]")
     try:
         from . import dream, evolution  # noqa: F401 - imported to probe availability for `nougen doctor`
-        print(" ✅ Dream State (TMEM): Ready")
-        print(" ✅ Evolution Engine (OpenSkill): Ready")
+        progress(" ✅ Dream State (TMEM): Ready")
+        progress(" ✅ Evolution Engine (OpenSkill): Ready")
     except ImportError as e:
-        print(f" ❌ Engine Modules missing: {e}")
+        progress(f" ❌ Engine Modules missing: {e}")
 
     # 5. Check Cloudflare Edge Substrate & Fleet Gateway
-    print("\n[Cloudflare Edge Substrate]")
+    progress("\n[Cloudflare Edge Substrate]")
     cf_diag = {}
     try:
         from . import cloudflare
         cf_client = cloudflare.CloudflareClient()
         ping_res = cf_client.ping()
         cf_diag = ping_res
-        print(f" ✅ Cloudflare Account: {ping_res['account_name']} ({ping_res['account_id'][:10]}...)")
-        print(f" ✅ Active Workers: {ping_res['active_workers']} deployed in orbit")
-        print(f" ✅ Fleet MCP Gateway: {ping_res['gateway_status']} ({ping_res.get('gateway_latency_ms', '?')} ms)")
-        print(f" ✅ Workers AI Edge: Ready (API latency: {ping_res['api_latency_ms']} ms)")
+        progress(f" ✅ Cloudflare Account: {ping_res['account_name']} ({ping_res['account_id'][:10]}...)")
+        progress(f" ✅ Active Workers: {ping_res['active_workers']} deployed in orbit")
+        progress(f" ✅ Fleet MCP Gateway: {ping_res['gateway_status']} ({ping_res.get('gateway_latency_ms', '?')} ms)")
+        progress(f" ✅ Workers AI Edge: Ready (API latency: {ping_res['api_latency_ms']} ms)")
     except Exception as e:
         cf_diag = {"error": str(e)}
-        print(f" ⚠️ Cloudflare Edge Substrate: {e}")
+        progress(f" ⚠️ Cloudflare Edge Substrate: {e}")
 
     if getattr(args, 'json', False):
         import json
-        print("\n[JSON Output]")
         report = {
             "substrate": {"active_index": active, "found": found_db},
-            "vault": {"path": str(keymaker.DB_PATH.absolute()),
-                      "exists": keymaker.DB_PATH.exists(),
-                      "providers": keymaker.list_providers() if keymaker.DB_PATH.exists() else []},
+            "vault": _doctor_vault(),
             "connectivity": p_status,
             "cloudflare_edge": cf_diag
         }
@@ -4498,37 +4512,32 @@ def cmd_msg(args):
     elif target is None:
         chosen = lane_completion.route(msg_text)["to"]
         target = chosen[0]
-    lane_completion.require_broadcast(target, getattr(args, "broadcast", False))
-
-    from .nougenmsg import target_unknown
-    refusal = target_unknown(target)
-    if refusal:
-        def _plain_refusal(p, style):
-            yield f"Not sent: {p['error']}"
-            yield f"Resolvable now: {' '.join(p['resolvable'])}"
-        emit(refusal, plain=_plain_refusal, args=args)
-        return
-
+    from .nougenmsg import resolve_target, target_unknown
+    targets = chosen or [target]
+    for lane in targets:
+        lane_completion.require_broadcast(lane, getattr(args, "broadcast", False))
+        refusal = target_unknown(lane)
+        if refusal:
+            def _plain_refusal(p, style):
+                yield f"Not sent: {p['error']}"
+                yield f"Resolvable now: {' '.join(p['resolvable'])}"
+            emit(refusal, plain=_plain_refusal, args=args)
+            return
     if getattr(args, "dry_run", False):
-        from .nougenmsg import resolve_target
-        resolution = resolve_target(target).as_dict()
-        preview = {"target": target, "deliveries": resolution["deliveries"],
+        deliveries = [(lane, d) for lane in targets for d in resolve_target(lane).as_dict()["deliveries"]]
+        preview = {"target": target if len(targets) == 1 else targets,
+                   "deliveries": [d for _, d in deliveries],
                    "would_call": "send_resolved", "message": msg_text}
         def _plain_dry_run(p, style):
-            for d in p["deliveries"]:
-                yield f"[dry-run] --to {p['target']!r} -> node={d['node']!r} lane={d['lane']!r} ({d['how']})"
+            for lane, d in deliveries:
+                yield f"[dry-run] --to {lane!r} -> node={d['node']!r} lane={d['lane']!r} ({d['how']})"
             yield "[dry-run] nothing sent"
         emit(preview, plain=_plain_dry_run, args=args)
         return
-
-    # Send to exactly what the live resolver named (never the legacy parse, which read
-    # a lane it did not know as "every agent on this node").
-    for lane in chosen or [target]:
-        lane_completion.require_broadcast(lane, getattr(args, "broadcast", False))
     res = bus.send_resolved(target, msg_text) if not chosen else {
         lane: bus.send_resolved(lane, msg_text) for lane in chosen}
     def _plain_send(p, style):
-        yield f"Message dispatched to {target}: {p}"
+        yield f"Message dispatched to {', '.join(targets)}: {p}"
     emit(res if isinstance(res, dict) else {"result": res}, plain=_plain_send, args=args)
 
 

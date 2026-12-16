@@ -32,3 +32,24 @@ def test_present_vault_reports_path_and_providers(monkeypatch, tmp_path):
     assert str(db.absolute()) in text
     assert "anthropic" in text
     assert "ℹ️" not in text
+
+
+def test_doctor_survives_hook_and_keymaker_failures(tmp_path, monkeypatch, capsys):
+    import json
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+    from nougen_shards import agent_hooks, cloudflare
+
+    db = tmp_path / "vault.db"
+    db.touch()
+    monkeypatch.setattr(keymaker, "DB_PATH", db)
+    monkeypatch.setattr(keymaker, "list_providers", Mock(side_effect=RuntimeError))
+    monkeypatch.setattr(agent_hooks, "status", Mock(side_effect=OSError))
+    monkeypatch.setattr(cli.shards, "get_active_db_index", lambda: 1)
+    monkeypatch.setattr(cli.shards, "MAX_DB_COUNT", 0)
+    monkeypatch.setattr(cli, "get_client", lambda _: None)
+    monkeypatch.setattr(cloudflare, "CloudflareClient", Mock(side_effect=OSError))
+    cli.cmd_doctor(SimpleNamespace(json=True))
+    output = capsys.readouterr()
+    assert "hooks: unavailable" in output.err
+    assert json.loads(output.out)["vault"]["error"] == "provider discovery unavailable"

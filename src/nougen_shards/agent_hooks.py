@@ -196,7 +196,10 @@ def session_start(evt: dict) -> dict:
         pass
     parts: list[str] = []
     from .claude_contract import available_lanes
-    lanes = available_lanes()
+    try:
+        lanes = available_lanes()
+    except Exception:  # Preserve the handoff even if provider discovery fails.
+        lanes = ["discovery unavailable"]
     parts.append("AVAILABLE LANES (discovered locally):\n" + ("\n".join(lanes) if lanes else "none detected"))
     handoff = latest_handoff_text()
     if handoff:
@@ -763,8 +766,14 @@ def install(settings_path: Optional[Path] = None, python: Optional[str] = None,
     changed = planned != current
     report = {"settings": str(path), "changed": changed, "action": "uninstall" if uninstall else "install",
               "events": list(CLAUDE_EVENTS.values()), "python": python or sys.executable}
-    contract = {name: claude_contract.update(uninstall=uninstall, dry_run=dry_run, path=host_path, host=name)
-                for name, host_path in claude_contract.host_paths().items()}
+    contract = {}
+    for name, host_path in claude_contract.host_paths().items():
+        try:
+            contract[name] = claude_contract.update(uninstall=uninstall, dry_run=dry_run,
+                                                     path=host_path, host=name)
+        except Exception as exc:  # A single host must not block settings or other hosts.
+            contract[name] = {"path": str(host_path), "changed": False,
+                              "state": "error", "error": type(exc).__name__}
     report["contract"] = contract
     if dry_run or not changed:
         report["dry_run"] = dry_run

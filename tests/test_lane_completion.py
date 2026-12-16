@@ -11,7 +11,7 @@ def test_run_sends_once_for_success_failure_missing_pr_and_timeout(monkeypatch):
     sent = []
     monkeypatch.setattr(lc, "done", lambda *args: sent.append(args))
     url = "https://github.com/example/repo/pull/7"
-    assert lc.run("one", [sys.executable, "-c", f"print('{url}')"]) == 0
+    assert lc.run("one", [sys.executable, "-c", f"print('secret-value'); print('{url}')"]) == 0
     assert sent[-1][1:3] == ("ok", url)
     assert lc.run("two", [sys.executable, "-c", "raise SystemExit(3)"]) == 3
     assert sent[-1][1:3] == ("fail", "")
@@ -22,12 +22,18 @@ def test_run_sends_once_for_success_failure_missing_pr_and_timeout(monkeypatch):
 
 
 def test_route_explicit_and_fallback(monkeypatch):
-    monkeypatch.setattr(lc, "route", lambda text, explicit=None, dispatcher=None: {"to": [explicit or "claude"]})
+    offline = Mock(side_effect=OSError)
+    monkeypatch.setattr(lc.urllib.request, "urlopen", offline)
     from nougen_shards import nougenmsg
     send = Mock(return_value={"delivered": True})
     monkeypatch.setattr(nougenmsg.NouGenMsgBus, "send_resolved", send)
     lc.send("work", target="codex")
     send.assert_called_once_with("codex", "work")
+    offline.assert_not_called()
+    monkeypatch.setattr(nougenmsg, "resolve_target", lambda _: Mock(resolvable=["claude"]))
+    lc.send("work", dispatcher="claude")
+    offline.assert_called_once()
+    send.assert_called_with("claude", "work")
 
 
 @pytest.mark.parametrize("target", ["all", "@all", "fleet", "@fleet"])
@@ -130,3 +136,54 @@ def test_contract_no_personal_data(tmp_path, monkeypatch):
         denylist = tmp_path / "denylist.txt"
         denylist.write_text("private-fixture-string\n")
         assert all(word not in text for word in denylist.read_text().splitlines())
+
+
+@pytest.mark.parametrize("broken_pipe", [False, True])
+def test_success_wakes_once_despite_output_errors(monkeypatch, broken_pipe):
+    wake = Mock()
+    monkeypatch.setattr(lc, "done", wake)
+    if broken_pipe:
+        monkeypatch.setattr(lc, "print", Mock(side_effect=BrokenPipeError), raising=False)
+    assert lc.run("job", [sys.executable, "-c", "import os; os.write(1, bytes([255, 129]))"]) == 0
+    wake.assert_called_once_with("job", "ok", "", "completed", None, False)
+
+
+def test_invalid_model_discovery_falls_back(monkeypatch):
+    from io import BytesIO
+    from nougen_shards import nougenmsg
+    monkeypatch.delenv("NOUGEN_ROUTER_MODEL", raising=False)
+    monkeypatch.setattr(nougenmsg, "resolve_target", lambda _: Mock(resolvable=["codex"]))
+    monkeypatch.setattr(lc.urllib.request, "urlopen", Mock(return_value=BytesIO(b'{"models":[null]}')))
+    assert lc.route("work", dispatcher="codex")["to"] == ["codex"]
+
+
+@pytest.mark.parametrize("names", [["codex", "codex"], ["codex", "claude"]])
+def test_cli_preview_matches_unique_deliveries(monkeypatch, names):
+    from io import BytesIO
+    from types import SimpleNamespace
+    from nougen_shards import cli, nougenmsg
+
+    def resolve(name):
+        delivery = {"node": "local", "lane": name, "how": "direct"}
+        return Mock(resolvable=names, as_dict=lambda: {"deliveries": [delivery]})
+
+    def respond(request, timeout):
+        data = ({"models": [{"name": "tiny"}]} if isinstance(request, str) else
+                {"response": json.dumps({"to": names, "reason": "work"})})
+        return BytesIO(json.dumps(data).encode())
+
+    monkeypatch.setattr(lc.urllib.request, "urlopen", respond)
+    monkeypatch.setattr(nougenmsg, "resolve_target", resolve)
+    monkeypatch.setattr(nougenmsg, "target_unknown", lambda _: None)
+    send = Mock()
+    monkeypatch.setattr(nougenmsg.NouGenMsgBus, "send_resolved", send)
+    emit = Mock()
+    monkeypatch.setattr(cli, "emit", emit)
+    args = SimpleNamespace(message="work", dry_run=True)
+    cli.cmd_msg(args)
+    send.assert_not_called()
+    expected = list(dict.fromkeys(names))
+    assert [d["lane"] for d in emit.call_args.args[0]["deliveries"]] == expected
+    args.dry_run = False
+    cli.cmd_msg(args)
+    assert [call.args[0] for call in send.call_args_list] == expected

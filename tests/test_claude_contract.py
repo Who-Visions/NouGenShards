@@ -31,6 +31,7 @@ def test_stale_and_discovery(tmp_path, monkeypatch):
     monkeypatch.setattr(cc.shutil, "which", lambda name: f"/bin/{name}" if name in {"codex", "agy", "ollama"} else None)
     from nougen_shards import keymaker
     monkeypatch.setattr(keymaker, "list_providers", lambda: ["NVIDIA_API_KEY", "OPENROUTER_API_KEY", "HF_TOKEN"])
+    monkeypatch.setenv("NVIDIA_API_KEY", "secret-value")
     lines = "\n".join(cc.available_lanes())
     for command in ("codex exec", "agy -p", "ollama run", "NvidiaNimClient", "nougen router chat", "--provider huggingface"):
         assert command in lines
@@ -60,6 +61,7 @@ def test_hook_install_manages_contract_on_temp_home(tmp_path, monkeypatch):
 
 
 def test_golden_render_is_stable_and_machine_specific(monkeypatch):
+    monkeypatch.delenv("NOUGEN_NODE_ID", raising=False)
     monkeypatch.setenv("NOUGEN_MACHINE_ID", "fake-machine-a")
     monkeypatch.setenv("SHELL", "/bin/sh")
     monkeypatch.setattr(cc.shutil, "which", lambda _name: None)
@@ -122,3 +124,67 @@ def test_install_only_detected_hosts_and_preserves_user_lines(tmp_path, monkeypa
     monkeypatch.setattr(cc.shutil, "which", lambda _name: None)
     agent_hooks.install(untouched / ".claude" / "settings.json", python="/x/python")
     assert not any(untouched.rglob("*.md"))
+
+
+def test_nested_marker_never_deletes_instructions(tmp_path):
+    import pytest
+    target = tmp_path / "CLAUDE.md"
+    original = (cc.BEGIN + " -->\npersonal instructions\n" + cc.block(portable=True)).encode()
+    target.write_bytes(original)
+    assert cc.state(target) == "malformed"
+    for uninstall in (False, True):
+        with pytest.raises(ValueError, match="Malformed"):
+            cc.update(uninstall=uninstall, path=target)
+        assert target.read_bytes() == original
+
+
+def test_unreadable_contract_is_reported_without_writing(tmp_path):
+    target = tmp_path / "CLAUDE.md"
+    assert cc.state(target) == "missing"
+    original = bytes([255, 254, 10])
+    target.write_bytes(original)
+    assert cc.state(target) == "unreadable"
+    assert target.read_bytes() == original
+    assert cc.state(tmp_path) == "unreadable"
+
+
+def test_profile_install_survives_bad_sibling(monkeypatch, tmp_path):
+    from nougen_shards import agent_hooks
+    profile = tmp_path / "custom"
+    profile.mkdir()
+    sibling = tmp_path / "codex"
+    sibling.mkdir()
+    bad = sibling / "AGENTS.md"
+    bad.write_text(cc.BEGIN)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("CODEX_HOME", str(sibling))
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(profile))
+    monkeypatch.delenv("NOUGEN_CLAUDE_MD_PATH", raising=False)
+    monkeypatch.setattr(cc.shutil, "which", lambda _: None)
+    monkeypatch.setattr(cc, "available_lanes", lambda: [])
+    report = agent_hooks.install(python="/x/python")
+    assert report["contract"]["codex"]["state"] == "error"
+    assert bad.read_text() == cc.BEGIN
+    assert (profile / "settings.json").exists()
+    assert (profile / "CLAUDE.md").exists()
+    assert not (tmp_path / ".claude").exists()
+    assert agent_hooks.status()["contract"] == "present"
+    override = tmp_path / "override.md"
+    monkeypatch.setenv("NOUGEN_CLAUDE_MD_PATH", str(override))
+    assert cc.contract_path() == override
+    assert agent_hooks.status()["contract"] == "missing"
+
+
+def test_discovery_failure_preserves_diagnostics_and_handoff(monkeypatch, tmp_path):
+    from unittest.mock import Mock
+    from nougen_shards import agent_hooks as hooks, keymaker
+    target = tmp_path / "CLAUDE.md"
+    target.write_text(cc.block(portable=True))
+    monkeypatch.setattr(keymaker, "list_providers", Mock(side_effect=RuntimeError))
+    assert cc.state(target) == "unavailable"
+    monkeypatch.setattr(hooks, "_marker", lambda _: tmp_path / "marker")
+    monkeypatch.setattr(hooks, "latest_handoff_text", lambda: "fixture handoff")
+    for name in ("recent_shards", "subscription_digest", "active_relay_summary"):
+        monkeypatch.setattr(hooks, name, lambda: None)
+    result = str(hooks.session_start({}))
+    assert "fixture handoff" in result and "discovery unavailable" in result
