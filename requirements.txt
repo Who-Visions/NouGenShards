@@ -98,7 +98,7 @@ httpcore==1.0.9
     # via httpx
 httpcore2==2.18.1 ; sys_platform != 'emscripten'
     # via httpx2
-httplib2==0.32.0
+httplib2==0.32.1
     # via
     #   google-api-python-client
     #   google-auth-httplib2
