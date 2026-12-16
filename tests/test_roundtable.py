@@ -218,7 +218,10 @@ def test_final_refuses_when_every_lane_authored(tmp_path):
 
 def test_branch_authors_reads_trailers(tmp_path):
     repo = str(tmp_path)
-    g = lambda *a: subprocess.run(["git", "-C", repo, *a], check=True, capture_output=True)
+
+    def g(*args):
+        return subprocess.run(["git", "-C", repo, *args], check=True, capture_output=True)
+
     g("init", "-q", "-b", "main")
     g("-c", "user.name=Base", "-c", "user.email=b@x", "commit", "-q", "--allow-empty", "-m", "base")
     g("-c", "user.name=Dev", "-c", "user.email=d@x", "commit", "-q", "--allow-empty", "-m",
@@ -313,3 +316,24 @@ def test_ladder_file_entries_not_offered_are_reported():
                                 notes=notes)
     assert got == ["g-hydrogen-medium", "g-neon-high"]
     assert notes and "g-argon" in notes[0]
+
+
+def test_attempt_log_failure_prevents_ready_and_retries_missing_lane(tmp_path, monkeypatch):
+    lanes = three_lanes({name: "VERDICT: READY" for name in ("codex", "antigravity", "open:openrouter")})
+    context = ctx(tmp_path, lanes)
+    write_text = Path.write_text
+
+    def fail_one_log(path, *args, **kwargs):
+        if path.name.startswith("antigravity-attempt") and path.suffix == ".log":
+            raise OSError("fixture: cannot write attempt log")
+        return write_text(path, *args, **kwargs)
+
+    with monkeypatch.context() as local:
+        local.setattr(Path, "write_text", fail_one_log)
+        first = rt.run_peers(context, "review", "fixture", HEAD)
+    assert first["overall"] == "UNSURE"
+    assert len(first["lanes"]) == 3
+    failed = next(item for item in first["lanes"] if item["lane"] == "antigravity")
+    assert not failed["conclusive"]
+    assert failed["stopped"] == "review lane failed (OSError)"
+    assert rt.run_peers(context, "review", "fixture", HEAD)["overall"] == "READY"
