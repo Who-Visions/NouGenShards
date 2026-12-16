@@ -3975,8 +3975,10 @@ def cmd_doctor(args):
     """Verifies installation, database health, and service connectivity (NouGenMorph Engine)."""
     from . import agent_hooks
     hook_state = agent_hooks.status()
+    # stderr under --json so the JSON document on stdout stays parseable.
     print(f"Claude contract: {hook_state['contract']}; hooks: "
-          f"{'present' if not hook_state['missing'] else 'stale' if hook_state['installed'] else 'missing'}")
+          f"{'present' if not hook_state['missing'] else 'stale' if hook_state['installed'] else 'missing'}",
+          file=sys.stderr if getattr(args, 'json', False) else sys.stdout)
     if not getattr(args, 'json', False) and not getattr(args, 'plain', False):
         try:
             from .rich_hud import render_rich_doctor, is_rich_enabled
@@ -4476,15 +4478,6 @@ def cmd_msg(args):
     bus = nougenmsg.NouGenMsgBus
     msg_text = getattr(args, "message", "")
     from . import lane_completion
-    target = getattr(args, "target", None)
-    chosen = None
-    if getattr(args, "broadcast", False):
-        target = "all"
-    elif target is None:
-        chosen = lane_completion.route(msg_text)["to"]
-        target = chosen[0]
-    lane_completion.require_broadcast(target, getattr(args, "broadcast", False))
-
     if not msg_text and not getattr(args, "peers", False):
         print("Usage: nougen msg '<message>' [--to <target>]")
         return
@@ -4495,6 +4488,17 @@ def cmd_msg(args):
             yield f"Reachable fleet nodes: {p}"
         emit(peers if isinstance(peers, dict) else {"peers": peers}, plain=_plain_peers, args=args)
         return
+
+    # Route only once there is a message to send: --peers and the usage
+    # line must not call the local router.
+    target = getattr(args, "target", None)
+    chosen = None
+    if getattr(args, "broadcast", False):
+        target = "all"
+    elif target is None:
+        chosen = lane_completion.route(msg_text)["to"]
+        target = chosen[0]
+    lane_completion.require_broadcast(target, getattr(args, "broadcast", False))
 
     from .nougenmsg import target_unknown
     refusal = target_unknown(target)
