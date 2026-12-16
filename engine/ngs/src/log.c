@@ -912,34 +912,30 @@ int ngs__not_in_m1(ngs *db) {
   return fail(db, NGS_MISUSE, "not in M1");
 }
 
-static int writable(ngs *db) {
-  if (!db) return NGS_MISUSE;
-  if (db->failed) return NGS_MISUSE;
+static int remember(ngs *db, const ngs_fact_in *in, size_t n, int32_t flags,
+                    ngs_id *out_ids, const char *empty_msg) {
+  int rc;
+  CHECK_HANDLE(db);
   if (db->ro) return fail(db, NGS_MISUSE, "database is open read-only");
-  if (db->broken) return fail(db, NGS_IOERR, "handle is broken after an I/O failure; reopen the database");
-  return NGS_OK;
+
+  ngs__mutex_lock(db->mu);
+  /* A writer ahead of us can mark the handle broken while we wait. Read the
+  ** flag under the same mutex as the failure and the append it protects. */
+  if (db->broken) rc = fail(db, NGS_IOERR, "handle is broken after an I/O failure; reopen the database");
+  else if (!in || n == 0) rc = fail(db, NGS_MISUSE, empty_msg);
+  else rc = do_remember(db, in, n, flags, out_ids);
+  ngs__mutex_unlock(db->mu);
+  return rc;
 }
 
 int ngs_remember(ngs *db, const ngs_fact_in *in, int32_t flags, ngs_id *out_id) {
-  int rc = writable(db);
-  if (rc) return rc;
-  if (!in) return fail(db, NGS_MISUSE, "in is NULL");
-  ngs__mutex_lock(db->mu);
-  rc = do_remember(db, in, 1, flags, out_id);
-  ngs__mutex_unlock(db->mu);
-  return rc;
+  return remember(db, in, 1, flags, out_id, "in is NULL");
 }
 
 int ngs_remember_many(ngs *db, const ngs_fact_in *in, size_t n, int32_t flags, ngs_id *out_ids) {
-  int rc = writable(db);
-  if (rc) return rc;
-  if (!in || n == 0) return fail(db, NGS_MISUSE, "no facts");
   /* ngs_fact_in is an array of structs that each carry their own size; the caller's array stride is
   ** sizeof(ngs_fact_in), which is the only stride this header can express. */
-  ngs__mutex_lock(db->mu);
-  rc = do_remember(db, in, n, flags, out_ids);
-  ngs__mutex_unlock(db->mu);
-  return rc;
+  return remember(db, in, n, flags, out_ids, "no facts");
 }
 
 int ngs_flush(ngs *db) {

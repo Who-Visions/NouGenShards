@@ -110,6 +110,12 @@ ALLOWED = {
         "prose describing the patterns the redactor looks for",
     "tests/test_published_surface.py":
         "this file: the patterns live here by definition",
+    "engine/ngs/third_party/ed25519/license.txt":
+        "vendored upstream license: the copyright line must name the "
+        "upstream author verbatim, it is not one of ours",
+    "engine/ngs/third_party/ed25519/sha512.c":
+        "vendored upstream source: its attribution header names the "
+        "original LibTomCrypt author and must stay unedited",
 }
 
 

@@ -14,6 +14,7 @@
 */
 #include <stddef.h>
 #include <stdint.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -25,6 +26,7 @@
 #include <process.h>
 #else
 #include <pthread.h>
+#include <sched.h>
 #endif
 
 #include "ngs_int.h"
@@ -888,6 +890,107 @@ static void thr_join(thr_t t) { pthread_join(t, NULL); }
 #define THR_RET return NULL
 #endif
 
+/* A simulated flush waits at fsync until the contender reaches the lock
+** boundary. That boundary is after the old (unlocked) broken check. */
+typedef struct {
+  ngs *db;
+  atomic_int in_fsync, queued;
+  int many, overlap, flush_rc, writer_rc;
+} broken_write_ctx;
+
+static broken_write_ctx *broken_write;
+static _Thread_local atomic_int *queued_writer;
+
+void ngs__test_mutex_lock(ngs_mutex *mu) {
+  if (queued_writer) atomic_store(queued_writer, 1);
+  ngs__mutex_lock(mu);
+}
+
+static int wait_for_flag(atomic_int *flag) {
+  const time_t deadline = time(NULL) + 5;
+  while (!atomic_load(flag) && time(NULL) < deadline) {
+#ifdef _WIN32
+    Sleep(1);
+#else
+    sched_yield();
+#endif
+  }
+  return atomic_load(flag);
+}
+
+static int fail_fsync_with_writer_waiting(ngs_file *f) {
+  (void)f;
+  atomic_store(&broken_write->in_fsync, 1);
+  broken_write->overlap = wait_for_flag(&broken_write->queued);
+  return NGS_IOERR;
+}
+
+THR_FN(fail_flush_main) {
+  broken_write_ctx *w = arg;
+  w->flush_rc = ngs_flush(w->db);
+  THR_RET;
+}
+
+THR_FN(queued_write_main) {
+  broken_write_ctx *w = arg;
+  ngs_fact_in facts[] = {
+    mkfact("queued", "first", "waits on failed flush", NGS_EPISODIC),
+    mkfact("queued", "second", "must not be written", NGS_EPISODIC),
+  };
+  if (wait_for_flag(&w->in_fsync)) {
+    queued_writer = &w->queued;
+    w->writer_rc = w->many
+      ? ngs_remember_many(w->db, facts, 2, NGS_WRITE_NO_SYNC, NULL)
+      : ngs_remember(w->db, facts, NGS_WRITE_NO_SYNC, NULL);
+    queued_writer = NULL;
+  }
+  THR_RET;
+}
+
+static void test_broken_queued_write(int many) {
+  sim *disk = sim_new(1234);
+  broken_write_ctx w = { 0 };
+  ngs_vfs *vfs;
+  int (*saved_fsync)(ngs_file *);
+  ngs_fact_in seed = mkfact("queued", "seed", "already durable", NGS_EPISODIC);
+  thr_t flush_thread, writer_thread;
+  int writer_ok, flush_ok;
+  g_name = many ? "broken-queued-many" : "broken-queued-single";
+
+  CHECK(disk != NULL);
+  if (!disk) return;
+  if (open_sim(disk, 1, G_SK, 0, 0, &w.db) != NGS_OK) {
+    CHECKF(0, "opening the simulated database failed");
+    goto cleanup;
+  }
+  if (ngs_remember(w.db, &seed, 0, NULL) != NGS_OK) {
+    CHECKF(0, "writing the seed fact failed");
+    goto cleanup;
+  }
+  atomic_init(&w.in_fsync, 0);
+  atomic_init(&w.queued, 0);
+  w.many = many;
+  sim_reset_ops(disk);
+  vfs = sim_vfs(disk);
+  saved_fsync = vfs->fsync;
+  broken_write = &w;
+  vfs->fsync = fail_fsync_with_writer_waiting;
+  flush_ok = thr_start(&flush_thread, fail_flush_main, &w) == 0;
+  writer_ok = flush_ok && thr_start(&writer_thread, queued_write_main, &w) == 0;
+  if (flush_ok) thr_join(flush_thread);
+  if (writer_ok) thr_join(writer_thread);
+  vfs->fsync = saved_fsync;
+  broken_write = NULL;
+
+  CHECK(flush_ok && writer_ok && w.overlap);
+  CHECK(w.flush_rc == NGS_IOERR);
+  CHECK(w.writer_rc == NGS_IOERR);
+  CHECKF(sim_ops(disk) == 0, "queued writer reached the filesystem after failed flush");
+cleanup:
+  ngs_close(w.db);
+  sim_free(disk);
+}
+
 typedef struct { ngs *db; int id; int n; int failures; } wctx;
 
 THR_FN(writer_main) {
@@ -1021,6 +1124,8 @@ int main(int argc, char **argv) {
   test_segments_and_keys();
   test_abi();
   test_real_fs();
+  test_broken_queued_write(0);
+  test_broken_queued_write(1);
   test_torture();
   if (!only_fast) test_crash();
   printf("\n%lu checks, %lu failed, %.1f s\n", g_checks, g_fail, (double)(clock() - t0) / CLOCKS_PER_SEC);
