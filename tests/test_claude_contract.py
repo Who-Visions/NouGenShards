@@ -46,3 +46,13 @@ def test_hook_install_manages_contract_on_temp_home(tmp_path, monkeypatch):
     assert agent_hooks.status(settings)["contract"] == "present"
     agent_hooks.install(settings, python="/x/python", uninstall=True)
     assert cc.state() == "missing"
+
+
+def test_unreadable_contract_is_reported_without_writing(tmp_path):
+    target = tmp_path / "CLAUDE.md"
+    assert cc.state(target) == "missing"
+    original = bytes([0xff, 0xfe, 0x0a])
+    target.write_bytes(original)
+    assert cc.state(target) == "unreadable"
+    assert target.read_bytes() == original
+    assert cc.state(tmp_path) == "unreadable"
