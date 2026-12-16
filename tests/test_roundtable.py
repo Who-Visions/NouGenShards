@@ -5,7 +5,6 @@ import json
 import subprocess
 import threading
 import time
-from pathlib import Path
 
 import pytest
 
@@ -218,7 +217,9 @@ def test_final_refuses_when_every_lane_authored(tmp_path):
 
 def test_branch_authors_reads_trailers(tmp_path):
     repo = str(tmp_path)
-    g = lambda *a: subprocess.run(["git", "-C", repo, *a], check=True, capture_output=True)
+
+    def g(*a):
+        return subprocess.run(["git", "-C", repo, *a], check=True, capture_output=True)
     g("init", "-q", "-b", "main")
     g("-c", "user.name=Base", "-c", "user.email=b@x", "commit", "-q", "--allow-empty", "-m", "base")
     g("-c", "user.name=Dev", "-c", "user.email=d@x", "commit", "-q", "--allow-empty", "-m",
