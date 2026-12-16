@@ -343,4 +343,14 @@ def test_attempt_log_failure_prevents_ready_and_retries_missing_lane(tmp_path, m
     failed = next(item for item in first["lanes"] if item["lane"] == "antigravity")
     assert not failed["conclusive"]
     assert failed["stopped"] == "review lane failed (OSError)"
-    assert rt.run_peers(context, "review", "fixture", HEAD)["overall"] == "READY"
+    original_ladder = rt.run_ladder
+    retried = []
+
+    def record_retry(lane, *args, **kwargs):
+        retried.append(lane.name)
+        return original_ladder(lane, *args, **kwargs)
+
+    with monkeypatch.context() as local:
+        local.setattr(rt, "run_ladder", record_retry)
+        assert rt.run_peers(context, "review", "fixture", HEAD)["overall"] == "READY"
+    assert retried == ["antigravity"]
