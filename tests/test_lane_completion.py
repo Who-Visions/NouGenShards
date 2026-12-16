@@ -1,6 +1,7 @@
 import json
 import sys
 from unittest.mock import Mock
+import pytest
 
 from nougen_shards import lane_completion as lc
 from nougen_shards import claude_contract as cc
@@ -27,6 +28,36 @@ def test_route_explicit_and_fallback(monkeypatch):
     monkeypatch.setattr(nougenmsg.NouGenMsgBus, "send_resolved", send)
     lc.send("work", target="codex")
     send.assert_called_once_with("codex", "work")
+
+
+@pytest.mark.parametrize("target", ["all", "@all", "fleet", "@fleet"])
+def test_broadcast_aliases_never_send_without_flag(monkeypatch, target):
+    from nougen_shards import nougenmsg, cli
+    send = Mock(return_value={"delivered": True})
+    monkeypatch.setattr(nougenmsg.NouGenMsgBus, "send_resolved", send)
+    with pytest.raises(ValueError, match="broadcast"):
+        lc.send("work", target=target)
+    with pytest.raises(ValueError, match="broadcast"):
+        lc.done("job", "ok", to=target)
+    args = type("Args", (), {"target": target, "message": "work", "broadcast": False,
+                               "peers": False, "dry_run": False})()
+    with pytest.raises(ValueError, match="broadcast"):
+        cli.cmd_msg(args)
+    send.assert_not_called()
+
+
+def test_router_cannot_broadcast_without_flag(monkeypatch):
+    from nougen_shards import nougenmsg, cli
+    send = Mock()
+    monkeypatch.setattr(nougenmsg.NouGenMsgBus, "send_resolved", send)
+    monkeypatch.setattr(lc, "route", lambda *_args, **_kwargs: {"to": ["@all"]})
+    with pytest.raises(ValueError, match="broadcast"):
+        lc.send("work")
+    args = type("Args", (), {"target": None, "message": "work", "broadcast": False,
+                               "peers": False, "dry_run": False})()
+    with pytest.raises(ValueError, match="broadcast"):
+        cli.cmd_msg(args)
+    send.assert_not_called()
 
 
 def test_contract_deterministic_hosts(tmp_path, monkeypatch):

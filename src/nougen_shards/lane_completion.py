@@ -9,13 +9,18 @@ import sys
 import urllib.request
 
 PR = re.compile(r"https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/\d+")
+BROADCAST_TARGETS = frozenset({"all", "@all", "fleet", "@fleet"})
+
+
+def require_broadcast(target: str, broadcast: bool = False) -> None:
+    if target.strip().lower() in BROADCAST_TARGETS and not broadcast:
+        raise ValueError("broadcast target requires --broadcast")
 
 
 def route(text: str, explicit: str | None = None, dispatcher: str | None = None) -> dict:
     from . import nougenmsg
     if explicit:
-        if explicit == "all":
-            raise ValueError("broadcast requires --broadcast")
+        require_broadcast(explicit)
         decision = {"to": [explicit], "reason": "explicit", "via": "rule"}
         print("NouGen route: " + json.dumps(decision, sort_keys=True), file=sys.stderr)
         return decision
@@ -33,7 +38,7 @@ def route(text: str, explicit: str | None = None, dispatcher: str | None = None)
         with urllib.request.urlopen(request, timeout=4) as response:
             choice = json.loads(json.load(response)["response"])
         names = choice["to"]
-        if not isinstance(names, list) or not 1 <= len(names) <= 3 or any(n not in known or n == "all" for n in names):
+        if not isinstance(names, list) or not 1 <= len(names) <= 3 or any(n not in known or n in BROADCAST_TARGETS for n in names):
             raise ValueError("invalid recipients")
         decision = {"to": names, "reason": str(choice["reason"])[:160], "via": model}
     except (OSError, ValueError, KeyError, TypeError, TimeoutError):
@@ -47,12 +52,14 @@ def send(text: str, *, target: str | None = None, dispatcher: str | None = None,
     decision = {"to": ["all"], "reason": "explicit broadcast", "via": "rule"} if broadcast else route(text, target, dispatcher)
     if broadcast:
         print("NouGen route: " + json.dumps(decision, sort_keys=True), file=sys.stderr)
+    for name in decision["to"]:
+        require_broadcast(name, broadcast)
     return [NouGenMsgBus.send_resolved(name, text) for name in decision["to"]]
 
 
-def done(task: str, status: str, pr: str = "", summary: str = "", to: str | None = None, relay: bool = False):
+def done(task: str, status: str, pr: str = "", summary: str = "", to: str | None = None, relay: bool = False, broadcast: bool = False):
     body = json.dumps({"event": "lane.done", "task": task, "status": status, "pr": pr, "summary": summary}, sort_keys=True)
-    result = send(body, target=to or os.environ.get("NOUGEN_DISPATCHER") or "claude")
+    result = send(body, target=to or os.environ.get("NOUGEN_DISPATCHER") or "claude", broadcast=broadcast)
     if relay:
         subprocess.run([sys.executable, "-m", "nougen_shards.cli", "relay", "create", "--title", f"Lane done: {task}", "--body", body], check=True)
     return result

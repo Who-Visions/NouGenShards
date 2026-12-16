@@ -4483,8 +4483,7 @@ def cmd_msg(args):
     elif target is None:
         chosen = lane_completion.route(msg_text)["to"]
         target = chosen[0]
-    elif target == "all":
-        raise ValueError("--to all requires --broadcast")
+    lane_completion.require_broadcast(target, getattr(args, "broadcast", False))
 
     if not msg_text and not getattr(args, "peers", False):
         print("Usage: nougen msg '<message>' [--to <target>]")
@@ -4520,6 +4519,8 @@ def cmd_msg(args):
 
     # Send to exactly what the live resolver named (never the legacy parse, which read
     # a lane it did not know as "every agent on this node").
+    for lane in chosen or [target]:
+        lane_completion.require_broadcast(lane, getattr(args, "broadcast", False))
     res = bus.send_resolved(target, msg_text) if not chosen else {
         lane: bus.send_resolved(lane, msg_text) for lane in chosen}
     def _plain_send(p, style):
@@ -5057,6 +5058,7 @@ def main():
         d.add_argument("--pr", default="")
         d.add_argument("--summary", default="")
         d.add_argument("--to")
+        d.add_argument("--broadcast", action="store_true")
         d.add_argument("--relay", action="store_true")
         r = lane_sub.add_parser("run")
         r.add_argument("--task", required=True)
@@ -5066,7 +5068,7 @@ def main():
         r.add_argument("job", nargs=argparse.REMAINDER)
         lane_args = lane_parser.parse_args(sys.argv[2:])
         if lane_args.action == "done":
-            print(lane_completion.done(lane_args.task, lane_args.status, lane_args.pr, lane_args.summary, lane_args.to, lane_args.relay))
+            print(lane_completion.done(lane_args.task, lane_args.status, lane_args.pr, lane_args.summary, lane_args.to, lane_args.relay, lane_args.broadcast))
         else:
             sys.exit(lane_completion.run(lane_args.task, lane_args.job, timeout=lane_args.timeout, to=lane_args.to, relay=lane_args.relay))
         return
