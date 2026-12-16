@@ -10,6 +10,11 @@ from nougen_shards import agent_hooks as ah
 @pytest.fixture
 def env(tmp_path, monkeypatch):
     monkeypatch.setenv("NOUGEN_CLAUDE_MD_PATH", str(tmp_path / "CLAUDE.md"))
+    # Hook install also writes the codex/gemini contracts: keep them in tmp,
+    # never the developer's real ~/.codex or ~/.gemini.
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    for name in ("CLAUDE_CONFIG_DIR", "CODEX_HOME"):
+        monkeypatch.delenv(name, raising=False)
     vault = tmp_path / "vault"
     vault.mkdir()
     con = sqlite3.connect(vault / "nougen_shards_1.db")

@@ -64,6 +64,8 @@ def test_contract_deterministic_hosts(tmp_path, monkeypatch):
     home = tmp_path / "home"
     for name in (".claude", ".codex", ".gemini"):
         (home / name).mkdir(parents=True)
+    for name in ("NOUGEN_CLAUDE_MD_PATH", "CLAUDE_CONFIG_DIR", "CODEX_HOME"):
+        monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("NOUGEN_MACHINE_ID", "fake-machine-a")
     monkeypatch.setattr(cc.shutil, "which", lambda name: None)
@@ -71,6 +73,7 @@ def test_contract_deterministic_hosts(tmp_path, monkeypatch):
     paths = cc.host_paths()
     assert set(paths) == {"claude", "codex", "gemini"}
     for name, path in paths.items():
+        assert home in path.parents, f"{path} escapes the temp home"
         path.write_text("user line\n")
         cc.update(path=path, host=name)
         first = path.read_bytes()
