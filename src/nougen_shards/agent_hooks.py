@@ -195,6 +195,9 @@ def session_start(evt: dict) -> dict:
     except OSError:
         pass
     parts: list[str] = []
+    from .claude_contract import available_lanes
+    lanes = available_lanes()
+    parts.append("AVAILABLE LANES (discovered locally):\n" + ("\n".join(lanes) if lanes else "none detected"))
     handoff = latest_handoff_text()
     if handoff:
         parts.append("LATEST CROSS-AGENT HANDOFF (read before planning; leave a fresh one "
@@ -751,6 +754,7 @@ def plan_settings(settings: dict, python: str, uninstall: bool = False) -> dict:
 
 def install(settings_path: Optional[Path] = None, python: Optional[str] = None,
             uninstall: bool = False, dry_run: bool = False) -> dict[str, Any]:
+    from . import claude_contract
     path = settings_path or claude_settings_path()
     current: dict = {}
     if path.exists():
@@ -759,6 +763,8 @@ def install(settings_path: Optional[Path] = None, python: Optional[str] = None,
     changed = planned != current
     report = {"settings": str(path), "changed": changed, "action": "uninstall" if uninstall else "install",
               "events": list(CLAUDE_EVENTS.values()), "python": python or sys.executable}
+    contract = claude_contract.update(uninstall=uninstall, dry_run=dry_run)
+    report["contract"] = contract
     if dry_run or not changed:
         report["dry_run"] = dry_run
         return report
@@ -774,6 +780,7 @@ def install(settings_path: Optional[Path] = None, python: Optional[str] = None,
 
 
 def status(settings_path: Optional[Path] = None) -> dict[str, Any]:
+    from . import claude_contract
     path = settings_path or claude_settings_path()
     try:
         settings = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
@@ -785,7 +792,7 @@ def status(settings_path: Optional[Path] = None) -> dict[str, Any]:
             if isinstance(e, dict) and _ours(e):
                 found[claude_event] = e["hooks"][0]["command"]
     pythons = {c.split('"')[1] for c in found.values() if c.startswith('"')}
-    return {"settings": str(path), "installed": sorted(found),
+    return {"settings": str(path), "contract": claude_contract.state(), "installed": sorted(found),
             "missing": sorted(set(CLAUDE_EVENTS.values()) - set(found)),
             "interpreter_ok": all(Path(p).exists() for p in pythons) if pythons else None}
 

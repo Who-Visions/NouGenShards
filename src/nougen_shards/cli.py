@@ -602,6 +602,7 @@ def cmd_setup(args):
     import subprocess
     from pathlib import Path
     from . import tenant_onboard
+    from . import claude_contract
 
     code = getattr(args, "code", None)
     if not code:
@@ -612,6 +613,7 @@ def cmd_setup(args):
     try:
         print("Setting up NouGen on this computer...")
         cmd_init(argparse.Namespace(defaults=True, no_onboarding=False, json=False))
+        claude_contract.update()
         print("Joining your NouGen node...")
         join_url = os.environ.get("NOUGEN_JOIN_URL", "")
         values = tenant_onboard.redeem_invite(code, join_url)
@@ -3969,6 +3971,10 @@ def cmd_agent_permissions(args):
 
 def cmd_doctor(args):
     """Verifies installation, database health, and service connectivity (NouGenMorph Engine)."""
+    from . import agent_hooks
+    hook_state = agent_hooks.status()
+    print(f"Claude contract: {hook_state['contract']}; hooks: "
+          f"{'present' if not hook_state['missing'] else 'stale' if hook_state['installed'] else 'missing'}")
     if not getattr(args, 'json', False) and not getattr(args, 'plain', False):
         try:
             from .rich_hud import render_rich_doctor, is_rich_enabled
