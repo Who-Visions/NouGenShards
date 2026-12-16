@@ -733,8 +733,12 @@ def run_peers(ctx: Context, stage: str, prompt: str, head: str) -> dict:
     lock = threading.Lock()
 
     def work(lane: Lane):
-        r = run_ladder(lane, prompt, cwd=ctx.repo, head=head, log_dir=ctx.run_dir / stage,
-                       gate=ctx.gate, start_rung=starts.get(lane.name, 0), sleep=ctx.sleep, gap_s=ctx.gap_s)
+        try:
+            r = run_ladder(lane, prompt, cwd=ctx.repo, head=head, log_dir=ctx.run_dir / stage,
+                           gate=ctx.gate, start_rung=starts.get(lane.name, 0), sleep=ctx.sleep, gap_s=ctx.gap_s)
+        except Exception as exc:
+            r = LaneResult(lane.name, lane.family, lane.provider, head,
+                           stopped=f"review lane failed ({type(exc).__name__})")
         with lock:
             results[lane.name] = r
 
@@ -744,7 +748,8 @@ def run_peers(ctx: Context, stage: str, prompt: str, head: str) -> dict:
         threads.append(t)
     for t in threads:
         t.join()
-    ordered = [results[lane.name] for lane in lanes if lane.name in results]
+    ordered = [results.get(lane.name) or LaneResult(lane.name, lane.family, lane.provider, head,
+                                                   stopped="no review result") for lane in lanes]
     _save(ctx, stage, head, ordered)
     report = merge_report(stage, ctx.repo_slug, head, ordered)
     capture_shard(report, add=ctx.add)
