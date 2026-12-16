@@ -210,3 +210,41 @@ def test_sync_refuses_to_publish_when_a_repo_is_missing(tmp_path, monkeypatch):
     monkeypatch.setattr(pr, "publish", lambda *a, **k: pytest.fail("publish must not run"))
     out = pr.sync(str(tmp_path / "repos"), pull=False)
     assert not out["ok"] and out["missing"] == ["relay"] and out["uploaded"] == []
+
+
+@pytest.mark.parametrize(
+    ("remote_status", "remote_body", "fail"),
+    [(200, b"local", False), (200, b"wrong", True),
+     (200, b"too long", True), (403, b"", True), (404, b"", False)],
+)
+def test_publish_validates_existing_archive_before_any_write(
+    tmp_path, monkeypatch, remote_status, remote_body, fail
+):
+    local = b"local"
+    (tmp_path / "test.tar.gz").write_bytes(local)
+    (tmp_path / "manifest.json").write_text(json.dumps({
+        "repos": {"test": {"file": "test.tar.gz", "sha256": pr._h(local), "bytes": len(local)}},
+    }))
+    monkeypatch.setattr(pr, "scan_tarball", lambda *_: [])
+    calls = []
+
+    def request(method, url, *_args, **kwargs):
+        calls.append((method, url))
+        if method in ("HEAD", "GET"):
+            if method == "GET":
+                assert kwargs["max_bytes"] == len(local)
+            return remote_status, remote_body, {}
+        return 200, b"", {}
+
+    monkeypatch.setattr(pr, "_signed_request", request)
+    settings = {"endpoint": "https://example.invalid", "bucket": "b", "prefix": "p"}
+    if fail:
+        with pytest.raises(pr.R2Error):
+            pr.publish(str(tmp_path), settings=settings)
+        assert [method for method, _ in calls] == ["GET"]
+    else:
+        result = pr.publish(str(tmp_path), settings=settings)
+        assert [method for method, _ in calls] == (
+            ["GET", "PUT", "PUT"] if remote_status == 200 else ["GET", "PUT", "PUT", "PUT"]
+        )
+        assert result["present"] == (["p/test.tar.gz"] if remote_status == 200 else [])

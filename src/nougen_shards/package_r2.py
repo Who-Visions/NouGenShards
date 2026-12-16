@@ -26,6 +26,7 @@ import io
 import json
 import os
 import re
+import shutil
 import subprocess
 import tarfile
 import tempfile
@@ -245,7 +246,8 @@ def presign(method: str, url: str, key_id: str, signing_key: str, *, expires: in
 
 
 def _signed_request(method: str, url: str, s: Dict[str, Any], body: bytes = b"",
-                    content_type: Optional[str] = None, timeout: float = 120) -> Tuple[int, bytes, Dict[str, str]]:
+                    content_type: Optional[str] = None, timeout: float = 120,
+                    max_bytes: Optional[int] = None) -> Tuple[int, bytes, Dict[str, str]]:
     now = _dt.datetime.now(_dt.timezone.utc)
     amz, date = now.strftime("%Y%m%dT%H%M%SZ"), now.strftime("%Y%m%d")
     u = urllib.parse.urlsplit(url)
@@ -263,9 +265,11 @@ def _signed_request(method: str, url: str, s: Dict[str, Any], body: bytes = b"",
     req = urllib.request.Request(url, data=body if method in ("PUT", "POST") else None, headers=hdrs, method=method)
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:
-            return r.status, r.read(), dict(r.headers)
+            data = r.read() if max_bytes is None else r.read(max_bytes + 1)
+            return r.status, data, dict(r.headers)
     except urllib.error.HTTPError as e:
-        return e.code, e.read() or b"", dict(e.headers or {})
+        data = e.read() if max_bytes is None else e.read(max_bytes + 1)
+        return e.code, data or b"", dict(e.headers or {})
 
 
 def _object_url(s: Dict[str, Any], key: str) -> str:
@@ -363,10 +367,15 @@ def publish(dist: Optional[str] = None, *, dry_run: bool = False, settings: Opti
     for name, row in sorted(manifest["repos"].items()):
         key = f"{s['prefix']}/{row['file']}"
         if not dry_run:
-            code, _, _ = _signed_request("HEAD", _object_url(s, key), s)
+            expected_bytes = (d / row["file"]).stat().st_size
+            code, remote, _ = _signed_request("GET", _object_url(s, key), s, max_bytes=expected_bytes)
             if code == 200:
+                if len(remote) != expected_bytes or _h(remote) != row["sha256"]:
+                    raise R2Error(f"existing object {key} does not match the package; nothing was uploaded")
                 plan.append({"key": key, "action": "present"})
                 continue
+            if code != 404:
+                raise R2Error(f"could not validate existing object {key}: HTTP {code}; nothing was uploaded")
         plan.append({"key": key, "action": "upload", "bytes": row["bytes"]})
     if dry_run:
         return {"dry_run": True, "plan": plan + [
@@ -441,6 +450,34 @@ def _safe_extract(tf: tarfile.TarFile, dest: Path) -> None:
         tf.extractall(dest)  # noqa: S202
 
 
+def _publish_install(fresh: Path, folder: Path) -> None:
+    """Publish a prepared tree, retaining the previous tree if rollback fails."""
+    if not folder.exists():
+        fresh.replace(folder)
+        return
+
+    # Recovery must outlive the staging context's automatic cleanup.
+    recovery = Path(tempfile.mkdtemp(prefix=".nougen-recovery-", dir=folder.parent))
+    previous = recovery / "previous"
+    try:
+        folder.replace(previous)
+    except BaseException:
+        shutil.rmtree(recovery, ignore_errors=True)
+        raise
+    try:
+        fresh.replace(folder)
+    except BaseException:
+        try:
+            previous.replace(folder)
+        except BaseException as restore_error:
+            raise R2Error(
+                f"install replacement and rollback failed; previous install retained at {previous}"
+            ) from restore_error
+        shutil.rmtree(recovery, ignore_errors=True)
+        raise
+    shutil.rmtree(recovery, ignore_errors=True)
+
+
 def install_from(link: str, dest: str, *, only: Optional[List[str]] = None, force: bool = False) -> Dict[str, Any]:
     """Download the share file at ``link``, then each tarball; verify sha256; unpack side by side."""
     doc = json.loads(_fetch(link, 60))
@@ -469,12 +506,10 @@ def install_from(link: str, dest: str, *, only: Optional[List[str]] = None, forc
             if not fresh.is_dir():
                 out[name] = {"state": "bad_archive"}
                 continue
-            if folder.exists():
-                old = Path(stage) / ".previous"
-                folder.replace(old)
-            fresh.replace(folder)
-        (folder / ".nougen-dist.json").write_text(json.dumps(
-            {"commit": row["commit"], "sha256": row["sha256"], "committed": row["committed"]}) + "\n", encoding="utf-8")
+            (fresh / ".nougen-dist.json").write_text(json.dumps(
+                {"commit": row["commit"], "sha256": row["sha256"], "committed": row["committed"]}) + "\n",
+                encoding="utf-8")
+            _publish_install(fresh, folder)
         out[name] = {"state": "installed", "path": str(folder), "commit": row["commit"][:12]}
     return {"expires": doc.get("expires"), "repos": out}
 
