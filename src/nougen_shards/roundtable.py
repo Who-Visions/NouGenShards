@@ -50,7 +50,15 @@ _QUOTA_RE = re.compile(
 )
 _STOP_RE = re.compile(
     r"\b402\b|insufficient (credits|balance|funds)|out of credits|payment required|"
-    r"credit balance|bot check|captcha|verify you are human|are you a robot",
+    r"credit balance|bot check|captcha|verify you are human|are you a robot|"
+    # Account-wide caps every model on the provider shares: climbing cannot help.
+    r"free-models-per-day|add \d+ credits|location is not supported|region (is )?not supported",
+    re.I,
+)
+# A model that cannot answer a plain review prompt at all (e.g. tool-call-only
+# models in a free catalogue). Skipping it is not an error and not a retry.
+_UNUSABLE_RE = re.compile(
+    r"requires a non-empty 'tools'|only respond with a tool|empty content|does not support (chat|text)",
     re.I,
 )
 _EFFORT_RANK = {"none": 0, "minimal": 1, "low": 2, "medium": 3, "high": 4, "xhigh": 5, "max": 6}
@@ -185,8 +193,14 @@ def _agy_runner(model: str, prompt: str, cwd: str) -> CallResult:
     with os.fdopen(fd, "w", encoding="utf-8") as fh:
         fh.write(prompt)
     pf = Path(name)
-    return _run([exe, "-p", f"Read the file {pf} and do exactly what it asks. Do not edit any file.",
-                 "--model", model, "--mode", "plan", "--add-dir", str(pf.parent)], cwd=cwd)
+    try:
+        return _run([exe, "-p", f"Read the file {pf} and do exactly what it asks. Do not edit any file.",
+                     "--model", model, "--mode", "plan", "--add-dir", str(pf.parent)], cwd=cwd)
+    finally:
+        try:
+            pf.unlink()
+        except OSError:
+            pass
 
 
 def _open_runner(provider: str) -> Runner:
@@ -287,9 +301,12 @@ def parse_findings(text: str) -> List[Finding]:
 
 
 def classify_error(err: str) -> str:
-    """"stop" for credits and bot checks, "quota" for limits, else "error"."""
+    """"stop" for credits, account caps and bot checks; "quota" for limits;
+    "unusable" for a model that cannot take a plain prompt; else "error"."""
     if not err:
         return ""
+    if _UNUSABLE_RE.search(err):
+        return "unusable"
     if _STOP_RE.search(err):
         return "stop"
     if _QUOTA_RE.search(err):
@@ -399,11 +416,12 @@ def run_ladder(lane: Lane, prompt: str, *, cwd: str, head: str, log_dir: Path,
         if outcome == "quota":
             res.quota_hits += 1
             continue
-        if outcome == "stop":
+        if outcome == "unusable":
+            continue
+        if outcome in ("stop", "error"):
+            # Only quota and inconclusive answers climb; anything else ends the lane.
             res.stopped = call.error[:300]
             break
-        if outcome == "error":
-            continue
         res.findings = parse_findings(call.text)
         res.verdict = verdict
         if outcome == "verdict":
@@ -498,14 +516,21 @@ def capture_shard(report: dict, *, add: Optional[Callable[[str], None]] = None) 
             + "\n".join(f"- {k}: {v['final_model']} rung {v['final_rung']} -> {v['verdict']}, "
                         f"quota hits {v['quota_hits']}" for k, v in summary["lanes"].items())
             + "\nROUNDTABLE_JSON: " + json.dumps(summary, sort_keys=True) + "\n")
+    ok, why = True, ""
     try:
         if add:
             add(body)
         else:
-            subprocess.run(["nougen", "add", "--stdin", "--tags", "roundtable"], input=body, text=True,
-                           capture_output=True, timeout=60, encoding="utf-8")
-    except Exception:
-        pass
+            p = subprocess.run(["nougen", "add", "--stdin", "--tags", "roundtable"], input=body, text=True,
+                               capture_output=True, timeout=60, encoding="utf-8")
+            if p.returncode != 0:
+                ok, why = False, (p.stderr or p.stdout or f"exit {p.returncode}").strip()[:200]
+    except Exception as e:  # never blocks the run, but never silent either
+        ok, why = False, f"{type(e).__name__}: {e}"
+    report["shard_captured"] = ok
+    if not ok:
+        report["shard_error"] = why
+        print(f"[roundtable] shard capture failed: {why}", file=sys.stderr)
     return body
 
 

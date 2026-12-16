@@ -252,3 +252,43 @@ def test_shard_captured_with_tag_fields(tmp_path):
     data = json.loads(bodies[0].split("ROUNDTABLE_JSON: ", 1)[1])
     assert data["repo"] == "o/r" and data["head"] == HEAD
     assert data["lanes"]["codex"] == {"final_model": "c0", "final_rung": 0, "verdict": "READY", "quota_hits": 0}
+
+
+# --- fixes from the PR 1342 self-review ------------------------------------
+
+def _ladder(tmp_path, answers, ladder):
+    calls = []
+    ln = lane("l", "f", ladder, answers, calls)
+    r = rt.run_ladder(ln, "p", cwd=str(tmp_path), head=HEAD, log_dir=tmp_path / "l",
+                      gate=rt.ProviderGate(), sleep=lambda s: None)
+    return r, calls
+
+
+def test_generic_error_stops_instead_of_climbing(tmp_path):
+    r, calls = _ladder(tmp_path, {"a": ("error", "FAILED_PRECONDITION (code 400): User location is not supported"),
+                                  "b": "VERDICT: READY"}, ["a", "b"])
+    assert calls == ["a"] and r.stopped
+    r, calls = _ladder(tmp_path / "2", {"a": ("error", "segfault in runner"), "b": "VERDICT: READY"}, ["a", "b"])
+    assert calls == ["a"] and r.stopped
+
+
+def test_account_wide_daily_cap_stops(tmp_path):
+    r, calls = _ladder(tmp_path, {"a": ("error", "HTTP 429: Rate limit exceeded: free-models-per-day. Add 10 credits"),
+                                  "b": "VERDICT: READY"}, ["a", "b"])
+    assert calls == ["a"] and r.stopped and r.quota_hits == 0
+
+
+def test_unusable_model_is_skipped_not_counted(tmp_path):
+    r, calls = _ladder(tmp_path, {"a": ("error", "HTTP 400: requires a non-empty 'tools' array"),
+                                  "b": ("error", "Empty content from x (max_tokens=4096)"),
+                                  "c": "VERDICT: READY"}, ["a", "b", "c"])
+    assert calls == ["a", "b", "c"] and r.verdict == "READY" and not r.stopped and r.quota_hits == 0
+
+
+def test_failed_shard_capture_is_reported(tmp_path):
+    def boom(body):
+        raise OSError("vault locked")
+    rep = rt.run_peers(ctx(tmp_path, three_lanes({k: "VERDICT: READY" for k in
+                                                  ("codex", "antigravity", "open:openrouter")}), add=boom),
+                       "review", "p", HEAD)
+    assert rep["shard_captured"] is False and "vault locked" in rep["shard_error"]
