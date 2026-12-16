@@ -1,64 +1,52 @@
-"""Managed Claude Code operator contract and runtime lane inventory."""
+"""Deterministic managed instructions for installed agent hosts."""
 from __future__ import annotations
-
+import hashlib
 import os
 from pathlib import Path
+import platform
+import re
 import shutil
 
-BEGIN = "<!-- BEGIN NOUGEN CONTRACT -->"
+BEGIN = "<!-- BEGIN NOUGEN CONTRACT"
 END = "<!-- END NOUGEN CONTRACT -->"
 CONTRACT = """# NouGen operator contract
 
-- Read the open relay and latest handoff before taking ownership. Recall relevant shards before acting; distinguish recorded facts from inference.
-- Execute scoped work, verify it locally, and capture durable decisions and results in Shards afterward. Create a relay handoff only when ownership transfers.
-- Fan out by default: give whole independent tasks to Codex or Antigravity when installed; route drafts to available free NVIDIA NIM, OpenRouter, Ollama, or Hugging Face lanes through repository tools. Keep the task owner and verify worker results.
-- Ask a lane that did not write the code to review it. Run local tests and gates before a PR. Never merge your own work or bypass review.
-- Claude coaches, coordinates, and answers briefly. Discover tools, credentials, paths, and machines at runtime. Never expose secret values or silently use a paid lane.
+- Read open relay, latest handoff, and relevant recall before taking ownership.
+- Execute scoped work and verify locally. Preserve unrelated work and never expose secrets.
+- Every dispatched lane job runs through `nougen lane run --task <name> -- <command...>` so its dispatcher receives one completion wake.
+- Use `nougen lane done --task <name> --status ok|fail --pr <url> --summary <one-line>` for jobs managed outside the wrapper.
+- Explicit message targets route directly. Untargeted messages use local routing; broadcast requires `--broadcast`.
+- Ask an independent lane to review code. Run the local gate before pushing. Never merge your own work.
+- Claude coaches, coordinates, and answers briefly.
 """
 
+def _home():
+    return Path(os.environ.get("HOME", str(Path.home())))
 
-def contract_path() -> Path:
-    return Path(os.environ.get("NOUGEN_CLAUDE_MD_PATH") or Path.home() / ".claude" / "CLAUDE.md")
+def contract_path():
+    return Path(os.environ.get("NOUGEN_CLAUDE_MD_PATH") or Path(os.environ.get("CLAUDE_CONFIG_DIR", _home() / ".claude")) / "CLAUDE.md")
 
+def host_paths():
+    home = _home()
+    candidates = {
+        "claude": ("claude", contract_path()),
+        "codex": ("codex", Path(os.environ.get("CODEX_HOME", home / ".codex")) / "AGENTS.md"),
+        "gemini": ("gemini", home / ".gemini" / "GEMINI.md"),
+    }
+    return {name: path for name, (binary, path) in candidates.items()
+            if shutil.which(binary) or path.parent.exists() or (name == "gemini" and shutil.which("agy"))}
 
-def block() -> str:
-    return f"{BEGIN}\n{CONTRACT.rstrip()}\n{END}"
+def machine_id():
+    raw = os.environ.get("NOUGEN_NODE_ID") or os.environ.get("NOUGEN_MACHINE_ID")
+    if not raw:
+        for p in (Path("/etc/machine-id"), Path("/var/lib/dbus/machine-id")):
+            if p.exists():
+                raw = p.read_text().strip()
+                break
+    raw = raw or platform.node()
+    return hashlib.sha256(raw.encode()).hexdigest()[:12]
 
-
-def state(path: Path | None = None) -> str:
-    path = path or contract_path()
-    if not path.exists():
-        return "missing"
-    content = path.read_text(encoding="utf-8")
-    if BEGIN not in content or END not in content:
-        return "missing"
-    return "present" if block() in content else "stale"
-
-
-def update(uninstall: bool = False, dry_run: bool = False, path: Path | None = None) -> dict:
-    path = path or contract_path()
-    old = path.read_text(encoding="utf-8") if path.exists() else ""
-    start, end = old.find(BEGIN), old.find(END)
-    if (start < 0) != (end < 0) or (start >= 0 and end < start):
-        raise ValueError(f"Malformed NouGen contract markers in {path}")
-    if start >= 0:
-        after = end + len(END)
-        # Consume only the newline belonging to the managed block.
-        if old[after:after + 1] == "\n":
-            after += 1
-        base = old[:start] + old[after:]
-        new = base if uninstall else old[:start] + block() + old[end + len(END):]
-    else:
-        base = old
-        new = base if uninstall else base + ("" if not base or base.endswith("\n") else "\n") + block() + "\n"
-    changed = new != old
-    if changed and not dry_run:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(new, encoding="utf-8")
-    return {"path": str(path), "changed": changed, "state": "missing" if uninstall else "present"}
-
-
-def available_lanes() -> list[str]:
+def available_lanes():
     from . import keymaker
     keys = set(keymaker.list_providers())
     lanes = []
@@ -72,4 +60,47 @@ def available_lanes() -> list[str]:
                                ("HF_TOKEN", "Hugging Face", "nougen chat '<draft>' --provider huggingface")):
         if key in keys:
             lanes.append(f"{name}: {command}")
-    return lanes
+    return sorted(lanes)
+
+def block(host="claude", portable=False):
+    identity = "discover at runtime" if portable else f"{machine_id()} ({platform.system()}, {platform.machine()}, {Path(os.environ.get('SHELL', '/bin/sh')).name})"
+    content = CONTRACT + f"\nHost: {host}\nMachine: {identity}\n"
+    lanes = ["discover at runtime"] if portable else available_lanes()
+    content += "Available lanes:\n" + "\n".join(f"- {lane}" for lane in lanes) + "\n"
+    digest = hashlib.sha256(content.encode()).hexdigest()[:16]
+    return f"{BEGIN} sha256={digest} -->\n{content}{END}"
+
+def state(path=None, host="claude", portable=False):
+    path = path or contract_path()
+    if not path.exists():
+        return "missing"
+    content = path.read_text(encoding="utf-8")
+    return "present" if block(host, portable) in content else "stale" if BEGIN in content else "missing"
+
+def update(uninstall=False, dry_run=False, path=None, host="claude", portable=False):
+    path = path or contract_path()
+    old = path.read_text(encoding="utf-8") if path.exists() else ""
+    pattern = re.compile(r"<!-- BEGIN NOUGEN CONTRACT[^\n]*-->\n.*?<!-- END NOUGEN CONTRACT -->\n?", re.S)
+    matches = list(pattern.finditer(old))
+    if BEGIN in old and not matches:
+        raise ValueError(f"Malformed NouGen contract markers in {path}")
+    base = pattern.sub("", old)
+    if uninstall:
+        new = base
+    elif matches:
+        match = matches[0]
+        new = old[:match.start()] + block(host, portable) + "\n" + pattern.sub("", old[match.end():])
+    else:
+        new = base + ("" if not base or base.endswith("\n") else "\n") + block(host, portable) + "\n"
+    if new != old and not dry_run:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(new, encoding="utf-8")
+    return {"path": str(path), "changed": new != old, "state": "missing" if uninstall else "present"}
+
+def update_all(uninstall=False, dry_run=False):
+    result = {name: update(uninstall, dry_run, path, name) for name, path in host_paths().items()}
+    for name, filename in (("codex", "AGENTS.md"), ("gemini", "GEMINI.md"), ("claude", "CLAUDE.md")):
+        path = Path.cwd() / filename
+        if path.exists() or not uninstall:
+            result[f"repo-{name}"] = update(uninstall, dry_run, path, name, portable=True)
+    return result

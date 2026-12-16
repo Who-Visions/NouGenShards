@@ -613,7 +613,8 @@ def cmd_setup(args):
     try:
         print("Setting up NouGen on this computer...")
         cmd_init(argparse.Namespace(defaults=True, no_onboarding=False, json=False))
-        claude_contract.update()
+        for host_name, host_path in claude_contract.host_paths().items():
+            claude_contract.update(path=host_path, host=host_name)
         print("Joining your NouGen node...")
         join_url = os.environ.get("NOUGEN_JOIN_URL", "")
         values = tenant_onboard.redeem_invite(code, join_url)
@@ -3201,8 +3202,9 @@ def get_parser():
 
     p_msg = subparsers.add_parser("msg", help="Live fleet IPC messaging & socket broadcast")
     p_msg.add_argument("message", nargs="?", default="", help="Message text to send")
-    p_msg.add_argument("--to", dest="target", default="all",
+    p_msg.add_argument("--to", dest="target", default=None,
                         help="Target node or agent family, e.g. fleet:agents")
+    p_msg.add_argument("--broadcast", action="store_true", help="Explicitly send to all lanes")
     p_msg.add_argument("--peers", action="store_true", help="List reachable fleet peers")
     p_msg.add_argument("--dry-run", action="store_true",
                         help="Resolve the target and print what would be sent, without sending it")
@@ -4473,7 +4475,16 @@ def cmd_msg(args):
 
     bus = nougenmsg.NouGenMsgBus
     msg_text = getattr(args, "message", "")
-    target = getattr(args, "target", "all")
+    from . import lane_completion
+    target = getattr(args, "target", None)
+    chosen = None
+    if getattr(args, "broadcast", False):
+        target = "all"
+    elif target is None:
+        chosen = lane_completion.route(msg_text)["to"]
+        target = chosen[0]
+    elif target == "all":
+        raise ValueError("--to all requires --broadcast")
 
     if not msg_text and not getattr(args, "peers", False):
         print("Usage: nougen msg '<message>' [--to <target>]")
@@ -4509,7 +4520,8 @@ def cmd_msg(args):
 
     # Send to exactly what the live resolver named (never the legacy parse, which read
     # a lane it did not know as "every agent on this node").
-    res = bus.send_resolved(target, msg_text)
+    res = bus.send_resolved(target, msg_text) if not chosen else {
+        lane: bus.send_resolved(lane, msg_text) for lane in chosen}
     def _plain_send(p, style):
         yield f"Message dispatched to {target}: {p}"
     emit(res if isinstance(res, dict) else {"result": res}, plain=_plain_send, args=args)
@@ -5035,6 +5047,29 @@ def main():
         print()
         get_parser().print_help()
         sys.exit(0)
+    if sys.argv[1] == "lane":
+        from . import lane_completion
+        lane_parser = argparse.ArgumentParser(prog="nougen lane")
+        lane_sub = lane_parser.add_subparsers(dest="action", required=True)
+        d = lane_sub.add_parser("done")
+        d.add_argument("--task", required=True)
+        d.add_argument("--status", choices=["ok", "fail"], required=True)
+        d.add_argument("--pr", default="")
+        d.add_argument("--summary", default="")
+        d.add_argument("--to")
+        d.add_argument("--relay", action="store_true")
+        r = lane_sub.add_parser("run")
+        r.add_argument("--task", required=True)
+        r.add_argument("--to")
+        r.add_argument("--relay", action="store_true")
+        r.add_argument("--timeout", type=float)
+        r.add_argument("job", nargs=argparse.REMAINDER)
+        lane_args = lane_parser.parse_args(sys.argv[2:])
+        if lane_args.action == "done":
+            print(lane_completion.done(lane_args.task, lane_args.status, lane_args.pr, lane_args.summary, lane_args.to, lane_args.relay))
+        else:
+            sys.exit(lane_completion.run(lane_args.task, lane_args.job, timeout=lane_args.timeout, to=lane_args.to, relay=lane_args.relay))
+        return
     if sys.argv[1] == "cf":
         cmd_cf(argparse.Namespace(command="cf", cf_args=sys.argv[2:]))
         return

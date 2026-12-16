@@ -49,3 +49,19 @@ These directives tell any agent how to set up or change a tenant's own NouGen no
 ## Rule 0.10: Autonomous Lane Execution Protocol (binding, 2026-10-27)
 
 Every lane that takes a NouGenShards objective runs the closed loop in `docs/lane-execution-protocol.md`: claim + recall, scoped implementation, self-healing build, hardening, branch + PR (never the default branch, never `git add -A`), durable shard + relay handoff, and a terminal receipt with commit SHA, PR URL, test count, shard id and relay leg. A turn may not end on a diagnosis when the toolset can land the fix. A gate that is genuinely outside the toolset (missing credential, branch protection, operator-only action) is reported as `BLOCKED: <exact blocker>` in the receipt, never hidden and never softened into "next steps for you".
+<!-- BEGIN NOUGEN CONTRACT sha256=38e0dcc8d57237b3 -->
+# NouGen operator contract
+
+- Read open relay, latest handoff, and relevant recall before taking ownership.
+- Execute scoped work and verify locally. Preserve unrelated work and never expose secrets.
+- Every dispatched lane job runs through `nougen lane run --task <name> -- <command...>` so its dispatcher receives one completion wake.
+- Use `nougen lane done --task <name> --status ok|fail --pr <url> --summary <one-line>` for jobs managed outside the wrapper.
+- Explicit message targets route directly. Untargeted messages use local routing; broadcast requires `--broadcast`.
+- Ask an independent lane to review code. Run the local gate before pushing. Never merge your own work.
+- Claude coaches, coordinates, and answers briefly.
+
+Host: codex
+Machine: discover at runtime
+Available lanes:
+- discover at runtime
+<!-- END NOUGEN CONTRACT -->
