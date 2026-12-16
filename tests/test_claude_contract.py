@@ -51,7 +51,7 @@ def test_hook_install_manages_contract_on_temp_home(tmp_path, monkeypatch):
     monkeypatch.setattr(cc, "machine_id", lambda: "fixture-machine")
     monkeypatch.setattr(cc, "available_lanes", lambda: [])
     settings = home / ".claude" / "settings.json"
-    settings.parent.mkdir(parents=True)
+    assert not settings.parent.exists()
     agent_hooks.install(settings, python="/x/python")
     target = home / ".claude" / "CLAUDE.md"
     assert target.exists() and cc.state() == "present"
@@ -188,3 +188,22 @@ def test_discovery_failure_preserves_diagnostics_and_handoff(monkeypatch, tmp_pa
         monkeypatch.setattr(hooks, name, lambda: None)
     result = str(hooks.session_start({}))
     assert "fixture handoff" in result and "discovery unavailable" in result
+
+
+def test_hook_contract_tracks_explicit_profile_or_override(tmp_path, monkeypatch):
+    from nougen_shards import agent_hooks
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "unrelated"))
+    monkeypatch.setattr(cc.shutil, "which", lambda _name: None)
+    monkeypatch.setattr(cc, "machine_id", lambda: "fixture-machine")
+    monkeypatch.setattr(cc, "available_lanes", lambda: [])
+    monkeypatch.delenv("NOUGEN_CLAUDE_MD_PATH", raising=False)
+    settings = tmp_path / "custom" / "settings.json"
+    report = agent_hooks.install(settings, python="/x/python", dry_run=True)
+    assert not settings.parent.exists()
+    assert report["contract"]["claude"]["path"] == str(settings.with_name("CLAUDE.md"))
+    override = tmp_path / "alternate" / "operator.md"
+    monkeypatch.setenv("NOUGEN_CLAUDE_MD_PATH", str(override))
+    agent_hooks.install(settings, python="/x/python")
+    assert override.is_file()
+    assert not settings.with_name("CLAUDE.md").exists()
+    assert agent_hooks.status(settings)["contract"] == "present"
