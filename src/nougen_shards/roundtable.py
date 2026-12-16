@@ -19,6 +19,7 @@ lane and is reported: it is never retried.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -804,6 +805,17 @@ def _gh(*args: str, stdin: str = "") -> str:
     return p.stdout
 
 
+def review_key(head: str, dirty: str) -> str:
+    """Cache key for the review stage: HEAD, plus a hash of uncommitted changes.
+
+    Without the hash, editing the working tree and re-running review would match
+    the same HEAD and replay a stale verdict.
+    """
+    if not dirty.strip():
+        return head
+    return f"{head}+dirty-{hashlib.sha256(dirty.encode('utf-8')).hexdigest()[:12]}"
+
+
 def _default_run_dir(slug: str, key: str) -> Path:
     return Path.home() / ".nougen" / "roundtable" / slug.replace("/", "__") / key
 
@@ -875,6 +887,7 @@ def cmd_roundtable(args) -> int:
         dirty = _git(repo, "diff", "HEAD")
         if dirty.strip():
             diff += "\n# --- uncommitted changes ---\n" + dirty
+        head = review_key(head, dirty)
         test_out, rc = "", None
         if args.test_cmd:
             p = subprocess.run(args.test_cmd, shell=True, cwd=repo, capture_output=True, text=True,
