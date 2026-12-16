@@ -226,6 +226,34 @@ def _open_runner(provider: str) -> Runner:
     return run
 
 
+def ladders_file() -> Path:
+    return Path(os.environ.get("NOUGEN_ROUNDTABLE_LADDERS")
+                or Path.home() / ".nougen" / "roundtable" / "ladders.json")
+
+
+def apply_ladder_order(lane_name: str, discovered: List[str], order: Optional[dict] = None) -> List[str]:
+    """Reorder a discovered ladder by the operator's ladder file.
+
+    The file maps a lane name to models, cheapest first. It is data, kept out of
+    code so a rule change ("Gemini coding starts at hydrogen-medium") needs no
+    release. Only models discovery actually found are kept, so a stale entry
+    cannot invent a model. With no file entry, low-effort rungs are dropped
+    (low effort is for classification, not review) unless nothing else is left.
+    """
+    if order is None:
+        try:
+            order = json.loads(ladders_file().read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            order = {}
+    wanted = order.get(lane_name) if isinstance(order, dict) else None
+    if wanted:
+        got = [m for m in wanted if m in discovered]
+        if got:
+            return got
+    no_low = [m for m in discovered if m.rsplit("-", 1)[-1].lower() not in ("low", "minimal", "none")]
+    return no_low or discovered
+
+
 def discover_lanes(*, open_providers: Sequence[str] = ("openrouter",),
                    agy_family: Optional[str] = None) -> Tuple[List[Lane], List[str]]:
     """Find the lanes this machine can call. Returns (lanes, notes)."""
@@ -235,7 +263,7 @@ def discover_lanes(*, open_providers: Sequence[str] = ("openrouter",),
     if shutil.which("codex"):
         ladder = codex_ladder()
         if ladder:
-            lanes.append(Lane("codex", "openai", "openai", ladder, _codex_runner,
+            lanes.append(Lane("codex", "openai", "openai", apply_ladder_order("codex", ladder), _codex_runner,
                               ("codex", "openai", "chatgpt", "gpt")))
         else:
             notes.append("codex: models_cache.json missing or empty")
@@ -247,7 +275,8 @@ def discover_lanes(*, open_providers: Sequence[str] = ("openrouter",),
         ladder = parse_agy_models(res.text, agy_family)
         if ladder:
             fam = ladder[0].split("-", 1)[0].lower()
-            lanes.append(Lane("antigravity", fam, "antigravity", ladder, _agy_runner,
+            lanes.append(Lane("antigravity", fam, "antigravity", apply_ladder_order("antigravity", ladder),
+                              _agy_runner,
                               ("antigravity", "agy", fam)))
         else:
             notes.append(f"antigravity: `agy models` gave no models ({res.error[:120]})")

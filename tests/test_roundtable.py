@@ -292,3 +292,15 @@ def test_failed_shard_capture_is_reported(tmp_path):
                                                   ("codex", "antigravity", "open:openrouter")}), add=boom),
                        "review", "p", HEAD)
     assert rep["shard_captured"] is False and "vault locked" in rep["shard_error"]
+
+
+def test_ladder_file_orders_and_filters_to_discovered():
+    disc = ["g-neon-low", "g-neon-medium", "g-hydrogen-medium", "g-hydrogen-high", "g-carbon-high"]
+    order = {"antigravity": ["g-hydrogen-medium", "g-hydrogen-high", "g-neon-medium", "g-gone-medium"]}
+    assert rt.apply_ladder_order("antigravity", disc, order) == ["g-hydrogen-medium", "g-hydrogen-high",
+                                                                 "g-neon-medium"]
+
+
+def test_no_ladder_entry_drops_low_effort_rungs():
+    assert rt.apply_ladder_order("x", ["a-low", "a-medium", "a-high"], {}) == ["a-medium", "a-high"]
+    assert rt.apply_ladder_order("x", ["a-low"], {}) == ["a-low"]
