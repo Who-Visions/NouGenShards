@@ -179,12 +179,12 @@ def _agy_runner(model: str, prompt: str, cwd: str) -> CallResult:
     if not exe:
         return CallResult(error="agy not on PATH")
     # Prompts carry diffs; pass them by file, not argv (Windows caps argv at 32k).
-    pf = Path(cwd) / ".git" / "roundtable-agy-prompt.md"
-    try:
-        pf.write_text(prompt, encoding="utf-8")
-    except OSError:
-        pf = Path(os.environ.get("TEMP", "/tmp")) / "roundtable-agy-prompt.md"
-        pf.write_text(prompt, encoding="utf-8")
+    # (Not under cwd/.git: in a worktree .git is a file.)
+    import tempfile
+    fd, name = tempfile.mkstemp(prefix="roundtable-agy-", suffix=".md")
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        fh.write(prompt)
+    pf = Path(name)
     return _run([exe, "-p", f"Read the file {pf} and do exactly what it asks. Do not edit any file.",
                  "--model", model, "--mode", "plan", "--add-dir", str(pf.parent)], cwd=cwd)
 
