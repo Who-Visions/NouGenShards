@@ -805,15 +805,18 @@ def _gh(*args: str, stdin: str = "") -> str:
     return p.stdout
 
 
-def review_key(head: str, dirty: str) -> str:
-    """Cache key for the review stage: HEAD, plus a hash of uncommitted changes.
+def review_key(head: str, dirty: str, base: str = "", test_rc: Optional[int] = None) -> str:
+    """Cache key for the review stage: HEAD plus a fingerprint of the other inputs.
 
-    Without the hash, editing the working tree and re-running review would match
-    the same HEAD and replay a stale verdict.
+    The review prompt also carries uncommitted changes, the base it diffs
+    against, and the test result. If any of those change, a re-run must not
+    replay old verdicts, so they go into the key. Test output text is left out
+    on purpose: timings in it differ on every run.
     """
-    if not dirty.strip():
+    extra = "" if not (dirty.strip() or base or test_rc is not None) else f"{base}\0{test_rc}\0{dirty}"
+    if not extra:
         return head
-    return f"{head}+dirty-{hashlib.sha256(dirty.encode('utf-8')).hexdigest()[:12]}"
+    return f"{head}+in-{hashlib.sha256(extra.encode('utf-8')).hexdigest()[:12]}"
 
 
 def _default_run_dir(slug: str, key: str) -> Path:
@@ -887,12 +890,12 @@ def cmd_roundtable(args) -> int:
         dirty = _git(repo, "diff", "HEAD")
         if dirty.strip():
             diff += "\n# --- uncommitted changes ---\n" + dirty
-        head = review_key(head, dirty)
         test_out, rc = "", None
         if args.test_cmd:
             p = subprocess.run(args.test_cmd, shell=True, cwd=repo, capture_output=True, text=True,
                                encoding="utf-8", errors="replace", timeout=3600)
             test_out, rc = (p.stdout or "") + (p.stderr or ""), p.returncode
+        head = review_key(head, dirty, args.base, rc)
         ctx = Context(repo, slug, Path(args.run_dir) if args.run_dir else _default_run_dir(slug, head[:12]), lanes)
         report = run_peers(ctx, "review", review_prompt(diff, args.test_cmd, test_out, rc), head)
     else:

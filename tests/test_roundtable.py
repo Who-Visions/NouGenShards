@@ -320,3 +320,5 @@ def test_review_key_changes_with_uncommitted_edits():
     assert rt.review_key(HEAD, "") == HEAD
     a, b = rt.review_key(HEAD, "diff a"), rt.review_key(HEAD, "diff b")
     assert a != HEAD and a != b and a.startswith(HEAD)
+    assert rt.review_key(HEAD, "", "origin/main", 0) != rt.review_key(HEAD, "", "origin/dev", 0)
+    assert rt.review_key(HEAD, "", "origin/main", 0) != rt.review_key(HEAD, "", "origin/main", 1)
