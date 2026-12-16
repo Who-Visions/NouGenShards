@@ -27,9 +27,12 @@ def block() -> str:
 
 def state(path: Path | None = None) -> str:
     path = path or contract_path()
-    if not path.exists():
+    try:
+        content = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
         return "missing"
-    content = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeError):
+        return "unreadable"
     if BEGIN not in content or END not in content:
         return "missing"
     return "present" if block() in content else "stale"
