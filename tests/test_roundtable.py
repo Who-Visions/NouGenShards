@@ -5,6 +5,7 @@ import json
 import subprocess
 import threading
 import time
+from pathlib import Path
 
 import pytest
 
@@ -322,3 +323,24 @@ def test_review_key_changes_with_uncommitted_edits():
     assert a != HEAD and a != b and a.startswith(HEAD)
     assert rt.review_key(HEAD, "", "origin/main", 0) != rt.review_key(HEAD, "", "origin/dev", 0)
     assert rt.review_key(HEAD, "", "origin/main", 0) != rt.review_key(HEAD, "", "origin/main", 1)
+
+
+def test_attempt_log_failure_prevents_ready_and_retries_missing_lane(tmp_path, monkeypatch):
+    lanes = three_lanes({name: "VERDICT: READY" for name in ("codex", "antigravity", "open:openrouter")})
+    context = ctx(tmp_path, lanes)
+    write_text = Path.write_text
+
+    def fail_one_log(path, *args, **kwargs):
+        if path.name.startswith("antigravity-attempt") and path.suffix == ".log":
+            raise OSError("fixture: cannot write attempt log")
+        return write_text(path, *args, **kwargs)
+
+    with monkeypatch.context() as local:
+        local.setattr(Path, "write_text", fail_one_log)
+        first = rt.run_peers(context, "review", "fixture", HEAD)
+    assert first["overall"] == "UNSURE"
+    assert len(first["lanes"]) == 3
+    failed = next(item for item in first["lanes"] if item["lane"] == "antigravity")
+    assert not failed["conclusive"]
+    assert failed["stopped"] == "review lane failed (OSError)"
+    assert rt.run_peers(context, "review", "fixture", HEAD)["overall"] == "READY"
