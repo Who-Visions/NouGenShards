@@ -1305,9 +1305,9 @@ def estimate_muse_cache(rows, fresh_rate=1.25, cached_rate=0.15, output_rate=4.2
     The Muse runtime table (agent.agent_message_token_usage) records no
     cached_input_tokens split, so the daily headline (sum of input_tokens)
     counts the same context over and over: every turn resends the whole
-    context, and every spawned agent re-reads its parent's context on its
-    first turn. Summing input_tokens therefore measures context re-reads,
-    not fresh tokens, and pricing it flat at the fresh rate overstates cost.
+    context. First observations may or may not reuse prior context.
+    Summing input_tokens measures gross input, not its fresh/cache split.
+    Pricing it flat at the fresh rate is the all-fresh scenario.
 
     Method, verifiable by any agent from the same rows (agent_id,
     created_at, message_id, input_tokens, output_tokens):
@@ -1321,21 +1321,21 @@ def estimate_muse_cache(rows, fresh_rate=1.25, cached_rate=0.15, output_rate=4.2
       not a guarantee.
     - chain_fresh: for every row after an agent's first, max(0, input -
       previous input). New tokens that grew the context in that chain.
-    - first_row_input: sum of every agent's first input. A spawned agent
-      inherits its parent's context, so most of this is context already
-      counted that day in another chain. It is NOT proven per row, so it
-      is reported as the inherited band, not as exact cache.
+    - first_row_input: sum of every agent's first input. Non-root first
+      observations are included in the inherited-context scenario only;
+      no row proves parent context inheritance or cached pricing.
     - root_first_input: the first input of the agent with the most rows
       (the main chat agent). That seed context is counted as fresh in the
-      low-fresh end of the range, so the range stays conservative.
+      non-root inheritance scenario. Neither scenario is a bound on actual hits.
 
     Point estimate, validated live 2026-12-11 (Dave confirmed the math,
     do NOT hardcode a percentage): fresh_point = chain_fresh,
     cached_point = total_input - chain_fresh. That is total input minus
     the fresh growth the rows themselves show. A spawned agent's first
     row and the root agent's first row that day are both counted as
-    re-reads, because that context was built before that day's first
-    turn, not as fresh words that day. Verified Dec 6-10 2026 from
+    hypothetical re-reads, including the first observation even if cold.
+    These assumptions are not verified by the token counts. Historical
+    arithmetic backtest for Dec 6-10 2026 from
     agent.agent_message_token_usage: Dec 6 cached 84.5%, Dec 7 78.5%,
     Dec 8 84.5%, Dec 9 93.8%, Dec 10 95.8%, overall cached 89.6%
     (2,177,770,181 of 2,429,360,160 input), cost $681.37 vs $3,076.91
@@ -1344,18 +1344,21 @@ def estimate_muse_cache(rows, fresh_rate=1.25, cached_rate=0.15, output_rate=4.2
     proven, so the guaranteed floor is zero cached (cached_floor) and
     the guaranteed cost ceiling is cost_no_cache, the flat price.
 
-    Returns a dict with both ends of the range plus the point estimate:
+    Legacy *_low/*_high keys are compatible hypothesis endpoints, not
+    guaranteed bounds. The warm-first point may sit outside that band.
+    Returns their values, the separate point, and the all-fresh scenario:
     - cached_low / fresh_high: only in-chain repeats count as cached.
     - cached_high / fresh_low: inherited first prompts also count as cached.
     - cached_point / fresh_point / cached_share_point / cost_point:
       the total-minus-fresh-growth point estimate above.
     - cost_low_cache / cost_high_cache: priced at the given rates
       (fresh, cached, output per million tokens, Muse Spark standard
-      defaults). The true cost sits inside that range if the inherited
-      assumption holds. Never report either end as an exact cache split.
+      defaults). Both endpoints also assume inferred in-chain overlap was
+      cache-priced. Neither endpoint is an exact cache split.
     - cached_floor / cost_no_cache: the only bound the rows guarantee,
       zero cached tokens and every input token at the fresh rate. The
-      true cost is never above cost_no_cache.
+      all-fresh price is a ceiling for these rates only when cache is
+      priced no higher than fresh input.
     """
     by_agent = defaultdict(list)
     for r in rows:
@@ -1453,24 +1456,28 @@ def print_muse_cache_estimate(rows, **rates):
     print(f"In-chain overlap (inferred repeat, not proven cached): {fmt(est['chain_cached'])}")
     print(f"In-chain fresh (context growth): {fmt(est['chain_fresh'])}")
     print(f"Inherited first-row input (spawned agents): {fmt(est['inherited_first_row_input'])}")
-    print(f"Cached range: {fmt(est['cached_low'])} - {fmt(est['cached_high'])} "
+    print(f"Hypothetical cached band: {fmt(est['cached_low'])} - {fmt(est['cached_high'])} "
           f"({est['cached_share_low']*100:.1f}% - {est['cached_share_high']*100:.1f}%)")
-    print(f"Fresh range: {fmt(est['fresh_low'])} - {fmt(est['fresh_high'])}")
-    print(f"Point estimate (total minus fresh growth): "
+    print(f"Hypothetical fresh band: {fmt(est['fresh_low'])} - {fmt(est['fresh_high'])}")
+    print(f"Point estimate (assumes first observations warm): "
           f"{fmt(est['cached_point'])} cached ({est['cached_share_point']*100:.1f}%), "
           f"{fmt(est['fresh_point'])} fresh")
     print(f"Flat cost (all input fresh): ${est['cost_flat']:,.2f}")
-    print(f"Cached cost: ${est['cost_point']:,.2f} "
+    print(f"Estimated cached cost: ${est['cost_point']:,.2f} "
           f"(fresh ${est['cost_fresh_component']:,.2f} + "
           f"cached ${est['cost_cached_component']:,.2f} + "
           f"output ${est['cost_output_component']:,.2f})")
-    print(f"Saved by cache: ${est['savings']:,.2f} ({est['savings_share']*100:.1f}%)")
-    print(f"Estimated cost range: ${est['cost_high_cache']:,.2f} - ${est['cost_low_cache']:,.2f}")
-    print(f"Guaranteed ceiling (no cache at all): ${est['cost_no_cache']:,.2f}")
+    print(f"Estimated savings: ${est['savings']:,.2f} ({est['savings_share']*100:.1f}%)")
+    print(f"Hypothetical cost band: ${est['cost_high_cache']:,.2f} - ${est['cost_low_cache']:,.2f}")
+    print(f"Conservative cached floor: {fmt(est['cached_floor'])} (no cache telemetry)")
+    if rates.get("cached_rate", 0.15) <= rates.get("fresh_rate", 1.25):
+        print(f"Guaranteed ceiling (no cache at all): ${est['cost_no_cache']:,.2f}")
+    else:
+        print(f"All-fresh cost (not a ceiling at supplied rates): ${est['cost_no_cache']:,.2f}")
     print("Verify: same rows, same grouping, same arithmetic. "
           "Low end counts only in-chain repeats; high end also counts "
           "inherited first prompts as repeats. Both ends assume repeats were "
-          "cache-priced; only the no-cache ceiling is guaranteed.")
+          "cache-priced and can exclude zero. The separate point assumes first observations were warm.")
     print("----------------------------------------------------------------------")
     return est
 

@@ -163,3 +163,15 @@ def test_report_does_not_call_the_overlap_proven(capsys):
     out = capsys.readouterr().out
     assert "proven repeat" not in out
     assert "Guaranteed ceiling (no cache at all)" in out
+    assert "Hypothetical cached band:" in out
+    assert "Hypothetical fresh band:" in out
+    assert "Conservative cached floor: 0" in out
+    assert "Point estimate (assumes first observations warm)" in out
+
+
+def test_report_does_not_promise_all_fresh_ceiling_for_inverted_rates(capsys):
+    from token_tracker import print_muse_cache_estimate
+    print_muse_cache_estimate([_row("a", "1", 100_000)], fresh_rate=1, cached_rate=2)
+    out = capsys.readouterr().out
+    assert "not a ceiling at supplied rates" in out
+    assert "Guaranteed ceiling" not in out
