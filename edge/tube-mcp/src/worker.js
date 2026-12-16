@@ -2005,7 +2005,10 @@ async function lookupTubeReceipts(videoId, env, fetchFn) {
   const data = await callFleetShardMcp(
     "shards_search", { query: `tube ${videoId}`, limit: 20 }, env, fetchFn, { strict: true }
   );
-  const rows = Array.isArray(data) ? data : data?.hits ?? data?.results ?? data?.result;
+  // One content block per row with a single hit unwraps to the bare row.
+  const single = data && typeof data === "object" && !Array.isArray(data) && data.id != null &&
+    data.hits === undefined && data.results === undefined && data.result === undefined;
+  const rows = Array.isArray(data) ? data : single ? [data] : data?.hits ?? data?.results ?? data?.result;
   if (data?.error || data?.isError || !Array.isArray(rows) ||
       rows.some((row) => !row || typeof row !== "object" || Array.isArray(row) || row.id == null || row.error || row.isError)) {
     throw new Error("Shard grid receipt lookup returned an invalid reply; no ingest writes made.");

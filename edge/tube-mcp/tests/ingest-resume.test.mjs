@@ -59,6 +59,11 @@ function fixture() {
         if (faults.search === "malformed") return ok({ hits: "not an array" });
         if (faults.search === "partial") return ok({ hits: records, complete: false });
         if (faults.search === "trailer") return ok([{ id: "federation_meta", event_type: "FEDERATION_STATUS" }]);
+        if (faults.search === "blocks") return Response.json({
+          jsonrpc: "2.0", id: 1, result: {
+            content: records.map((row) => ({ type: "text", text: JSON.stringify(row) })), isError: false,
+          },
+        });
         if (faults.search === "rpc") return Response.json({
           jsonrpc: "2.0", id: 1, result: { content: [{ type: "text", text: "unavailable" }], isError: true },
         });
@@ -202,4 +207,16 @@ test("dry run distills parts without receipt lookup or capture", async () => {
   assert.equal(result.structuredContent.parts_count, 2);
   assert.equal(f.lookups(), 0);
   assert.equal(f.writes.length, 0);
+});
+
+test("a single receipt returned as one content block still resumes", async () => {
+  const f = fixture();
+  f.faults.failAt = 2;
+  await f.rpc();
+  assert.equal(f.records.length, 1);
+  f.faults.search = "blocks";
+  f.faults.failAt = undefined;
+  const resumed = await f.rpc();
+  assert.equal(resumed.isError, false, JSON.stringify(resumed));
+  assert.equal(f.records.length, 2);
 });
