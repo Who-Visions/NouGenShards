@@ -36,6 +36,15 @@ def host_paths():
     return {name: path for name, (binary, path) in candidates.items()
             if shutil.which(binary) or path.parent.exists() or (name == "gemini" and shutil.which("agy"))}
 
+def hook_contract_paths(settings_path: Path) -> dict[str, Path]:
+    paths = host_paths()
+    if os.environ.get("NOUGEN_CLAUDE_MD_PATH"):
+        paths["claude"] = contract_path()
+    else:
+        paths["claude"] = settings_path.with_name("CLAUDE.md")
+    return paths
+
+
 def machine_id():
     raw = os.environ.get("NOUGEN_NODE_ID") or os.environ.get("NOUGEN_MACHINE_ID")
     if not raw:
@@ -72,9 +81,12 @@ def block(host="claude", portable=False):
 
 def state(path=None, host="claude", portable=False):
     path = path or contract_path()
-    if not path.exists():
+    try:
+        content = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
         return "missing"
-    content = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeError):
+        return "unreadable"
     return "present" if block(host, portable) in content else "stale" if BEGIN in content else "missing"
 
 def update(uninstall=False, dry_run=False, path=None, host="claude", portable=False):
