@@ -25,6 +25,7 @@ import hmac
 import io
 import json
 import os
+import shutil
 import re
 import shutil
 import subprocess
