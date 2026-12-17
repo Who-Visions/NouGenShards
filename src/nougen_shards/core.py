@@ -366,7 +366,20 @@ def _resolve_vault_dir() -> Path:
     explicit = os.environ.get("NOUGEN_VAULT_DIR")
     if explicit:
         VAULT_SOURCE = "NOUGEN_VAULT_DIR"
-        return Path(explicit).expanduser().resolve()
+        chosen = Path(explicit).expanduser().resolve()
+        # A node folder may point at the vault a local install already filled,
+        # so the node and the local tools use one vault (vault_unify.py).
+        from . import vault_unify as _vault_unify  # pylint: disable=import-outside-toplevel
+        # One hop only, for the whole process. When the package init has
+        # already followed a pointer, the variable names the target; following
+        # a pointer found there too would send core to a third folder while
+        # every reader of the variable stays on the second.
+        already_followed = bool(os.environ.get(_vault_unify.ENV_CONFIGURED, "").strip())
+        pointed = None if already_followed else _vault_unify.read_pointer(chosen)
+        if pointed is not None:
+            VAULT_SOURCE = "NOUGEN_VAULT_DIR -> VAULT_POINTER"
+            return pointed
+        return chosen
 
     # Opt-in only, and anchored to the package rather than to CWD, so the
     # answer does not change with the directory a process happens to start in.
@@ -600,6 +613,35 @@ def sqlite_timeout_s(default: float | None = None) -> float:
 
 # Persistent read-only connection pool keyed by thread ID and DB index/path
 _RO_POOL_LOCK = _threading.Lock()
+_SQLITE_HEAP_LIMIT_LOCK = _threading.Lock()
+_SQLITE_HEAP_LIMIT_SET = False
+
+
+def _apply_sqlite_heap_limit(conn: sqlite3.Connection) -> None:
+    """Cap SQLite's process-wide heap once (NOUGEN_SQLITE_SOFT_HEAP_MB, default 512).
+
+    SQLite page caches, sorters and FTS buffers are native memory that Python's
+    allocator and tracemalloc never see. On the WhoArt node (2026-11-18) 240
+    recalls took commit from 2.2 to 7.4 GB (peak 8.7 GB) with flat Python object
+    counts; with this limit the same run held flat near 2.8 GB. soft_heap_limit
+    is process-wide: at the limit SQLite recycles cache pages instead of
+    allocating more. 0 disables it.
+    """
+    global _SQLITE_HEAP_LIMIT_SET  # pylint: disable=global-statement
+    if _SQLITE_HEAP_LIMIT_SET:
+        return
+    with _SQLITE_HEAP_LIMIT_LOCK:
+        if _SQLITE_HEAP_LIMIT_SET:
+            return
+        try:
+            mb = int(os.environ.get("NOUGEN_SQLITE_SOFT_HEAP_MB", "512"))
+        except ValueError:
+            mb = 512
+        try:
+            conn.execute(f"PRAGMA soft_heap_limit={max(0, mb) * 1024 * 1024};")
+        except sqlite3.DatabaseError:
+            pass
+        _SQLITE_HEAP_LIMIT_SET = True
 _RO_CONN_POOL: dict[tuple[int, str], sqlite3.Connection] = {}
 
 
@@ -637,6 +679,7 @@ def get_readonly_connection(index: int) -> sqlite3.Connection:
     conn.execute(f"PRAGMA cache_size={cache_kb};")  # dynamically scaled (4MB-64MB)
     conn.execute("PRAGMA query_only=ON;")
     conn.row_factory = sqlite3.Row
+    _apply_sqlite_heap_limit(conn)
 
     with _RO_POOL_LOCK:
         # Connections are keyed by thread id, but a thread-per-request server
@@ -731,6 +774,7 @@ def get_connection(index: int):
     cache_kb = get_scaled_sqlite_cache_size(64000)
     conn.execute(f"PRAGMA cache_size={cache_kb};")
     conn.row_factory = sqlite3.Row
+    _apply_sqlite_heap_limit(conn)
     return conn
 
 
@@ -1581,6 +1625,15 @@ class CaptureResult(dict):
         return self.get("error")
 
 
+def _capture_machine() -> str:
+    """Machine stamped on a shard: the resolved node alias, not a raw hostname."""
+    try:
+        from .machine import sender_identity
+        return sender_identity()["node"]
+    except Exception:  # identity must never block a capture
+        return socket.gethostname()
+
+
 def capture(event_type: str, title: str, content: str,
             tags: Optional[List[str]] = None, embedding: Optional[List[float]] = None,
             domain_key: Optional[str] = None, density_score: Optional[float] = None,
@@ -1744,7 +1797,13 @@ def capture(event_type: str, title: str, content: str,
         target_idx = get_write_index(fhash)
 
         # Born recallable: if the caller did not supply a vector, make one now.
-        if embedding is None and _embed_at_capture_enabled():
+        # Never for private/secret bodies: the embedder sees plaintext (and may be a
+        # remote endpoint), and the vector is stored unencrypted and leaks what the
+        # encrypted body says. Such shards are recallable by title/tags only. A
+        # caller-supplied vector is dropped too, so no importer can bypass this.
+        if _pv.should_encrypt(sensitivity):
+            embedding = None
+        elif embedding is None and _embed_at_capture_enabled():
             embedding = _embed_for_capture(title, content)
 
         emb_blob = None
@@ -1800,7 +1859,8 @@ def capture(event_type: str, title: str, content: str,
             target_idx = _next_healthy_write_index(target_idx)
             init_db(target_idx)
         inserted = False
-        for _reroute in range(MAX_DB_COUNT):
+        _schema_healed = False
+        for _reroute in range(MAX_DB_COUNT + 1):
             conn = None
             try:
                 # init_db and get_connection both open the DB file, so they
@@ -1812,7 +1872,7 @@ def capture(event_type: str, title: str, content: str,
                     INSERT INTO shards (timestamp, event_type, title, content, tags, file_hash, embedding, domain_key, density_score, sensitivity, enc, source_uri, utility_score, learned_utc, valid_until, last_verified, machine)
                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """, (timestamp, event_type, title, stored_content, tags_str, fhash, emb_blob, domain_key, density_score, sensitivity, enc_flag, source_uri_value, utility_score,
-                      datetime.now(timezone.utc).isoformat(timespec="seconds"), valid_until_value, verified_now, socket.gethostname()))
+                      datetime.now(timezone.utc).isoformat(timespec="seconds"), valid_until_value, verified_now, _capture_machine()))
                 conn.commit()
 
                 # Log CREATED event
@@ -1830,7 +1890,18 @@ def capture(event_type: str, title: str, content: str,
                 return CaptureResult(captured=False, reason="duplicate",
                                      db_index=target_idx,
                                      error="duplicate: row already present in the routed DB")
-            except sqlite3.OperationalError:
+            except sqlite3.OperationalError as op_err:
+                # A DB file replaced or emptied mid-process (rotation, restore,
+                # a fresh vault dir) still sits in _INITIALIZED_DBS, so
+                # init_db() skips it and the INSERT hits "no such table".
+                # Self-heal deterministically: forget the cached init, rebuild
+                # the schema (idempotent CREATE IF NOT EXISTS), retry once.
+                if "no such table" in str(op_err) and not _schema_healed:
+                    _schema_healed = True
+                    _INITIALIZED_DBS.discard((str(_ensure_active_vault_dir()), target_idx))
+                    logger.warning("grid DB %s lost its schema (%s); re-initializing",
+                                   target_idx, op_err)
+                    continue
                 # Locked/busy is NOT corruption: quarantining a merely-locked
                 # DB would permanently divert its hash range. Preserve the
                 # pre-quarantine contract and let the caller see it.
@@ -2512,6 +2583,73 @@ def elevated_lane_timeout(
     return max(min_deadline, min(max_deadline, max_deadline * blended))
 
 
+# Logged fallbacks only: env NOUGEN_RECALL_DEADLINE_S / NOUGEN_SCAN_DEADLINE_MARGIN_S win.
+_RECALL_DEADLINE_FALLBACK_S = 20.0
+_SCAN_DEADLINE_MARGIN_FALLBACK_S = 2.0
+_SCAN_MIN_DEADLINE_FALLBACK_S = 1.5
+
+
+def recall_deadline_s() -> float:
+    """Wall-clock budget for one recall: env NOUGEN_RECALL_DEADLINE_S, logged fallback.
+
+    One resolver for the federation lane deadline and the grid scan ceiling,
+    so the two budgets cannot drift apart.
+    """
+    raw = os.environ.get("NOUGEN_RECALL_DEADLINE_S", "").strip()
+    if raw:
+        try:
+            value = float(raw)
+            if value > 0:
+                return value
+        except ValueError:
+            pass
+        logger.warning("NOUGEN_RECALL_DEADLINE_S=%r invalid; falling back to %.1f",
+                       raw, _RECALL_DEADLINE_FALLBACK_S)
+    else:
+        logger.debug("NOUGEN_RECALL_DEADLINE_S unset; fallback %.1fs",
+                     _RECALL_DEADLINE_FALLBACK_S)
+    return _RECALL_DEADLINE_FALLBACK_S
+
+
+def scan_deadline_ceiling_s() -> float:
+    """Upper bound for the shared grid scan deadline, always below the recall deadline.
+
+    The scan deadline and the recall (lane) deadline used to be the same
+    number. A scan that ran to its limit then lost the race with the lane
+    collector, and the whole lane was skipped instead of one slow DB being
+    dropped. The ceiling is the recall deadline minus a margin (env
+    NOUGEN_SCAN_DEADLINE_MARGIN_S, logged fallback). The margin is clamped to
+    half the recall deadline so a short recall budget still leaves the scans
+    a positive window.
+    """
+    recall = recall_deadline_s()
+    margin = _SCAN_DEADLINE_MARGIN_FALLBACK_S
+    raw = os.environ.get("NOUGEN_SCAN_DEADLINE_MARGIN_S", "").strip()
+    if raw:
+        try:
+            value = float(raw)
+            if value > 0:
+                margin = value
+            else:
+                logger.warning("NOUGEN_SCAN_DEADLINE_MARGIN_S=%r must be > 0; using fallback %.1f",
+                               raw, _SCAN_DEADLINE_MARGIN_FALLBACK_S)
+        except ValueError:
+            logger.warning("NOUGEN_SCAN_DEADLINE_MARGIN_S=%r is not a number; using fallback %.1f",
+                           raw, _SCAN_DEADLINE_MARGIN_FALLBACK_S)
+    else:
+        logger.debug("NOUGEN_SCAN_DEADLINE_MARGIN_S unset; fallback %.1fs",
+                     _SCAN_DEADLINE_MARGIN_FALLBACK_S)
+    return recall - min(margin, recall / 2.0)
+
+
+def _scan_deadline_s() -> float:
+    """Shared scan deadline for one fan-out: adaptive, capped by the ceiling."""
+    ceiling = scan_deadline_ceiling_s()
+    return elevated_lane_timeout(
+        alpha=10.0, beta_param=1.0, max_deadline=ceiling,
+        min_deadline=min(_SCAN_MIN_DEADLINE_FALLBACK_S, ceiling))
+
+
 _SCAN_POOL = None
 _SCAN_POOL_LOCK = _threading.Lock()
 # Deadline-miss tracking for warm-up. The holder is a LIST placed in a
@@ -2637,7 +2775,7 @@ def _run_db_scans(scan_fn, lane: str = VECTOR_SCAN_LANE):
     executor = _scan_pool(workers, lane)
     futures = {i: executor.submit(copy_context().run, scan_fn, i)
                for i in range(1, MAX_DB_COUNT + 1)}
-    deadline = time.monotonic() + elevated_lane_timeout(alpha=10.0, beta_param=1.0, max_deadline=20.0, min_deadline=1.5)
+    deadline = time.monotonic() + _scan_deadline_s()
     # Collect in COMPLETION order against one shared deadline, then yield in
     # DB order. Waiting on futures[1] first let a single slow DB spend the
     # whole budget, after which DBs 2..9 were declared timed out with 0.10s
@@ -2666,6 +2804,143 @@ def _run_db_scans(scan_fn, lane: str = VECTOR_SCAN_LANE):
             logger.warning("grid DB %d missed the shared scan deadline", i)
             # Fallback must match expected scan_fn return signature
             yield i, ([], True)
+
+
+_FTS_ROW_COLUMNS = ("s.id, s.timestamp, s.title, s.content, s.event_type, s.utility_score, "
+                    "s.embedding, s.tags, s.domain_key, s.density_score")
+# Logged fallback only: env NOUGEN_FTS_RANK_OVERFETCH wins.
+_FTS_RANK_OVERFETCH_FALLBACK = 200
+# Ids per IN (...) batch, under SQLite's historic 999 bound-variable limit
+# with room for the domain and ingest filter parameters.
+_FTS_ID_BATCH = 500
+
+
+def _fts_rank_overfetch() -> int:
+    """Overfetch multiplier for the rank-first FTS fetch. 0 disables rank-first.
+
+    The ranked fetch asks shards_fts for ``limit * multiplier`` ids so the
+    domain and ingest filters, applied afterwards, still leave ``limit`` rows.
+    """
+    raw = os.environ.get("NOUGEN_FTS_RANK_OVERFETCH", "").strip()
+    if raw:
+        try:
+            return max(0, int(raw))
+        except ValueError:
+            logger.warning("NOUGEN_FTS_RANK_OVERFETCH=%r is not an int; using fallback %d",
+                           raw, _FTS_RANK_OVERFETCH_FALLBACK)
+    else:
+        logger.debug("NOUGEN_FTS_RANK_OVERFETCH unset; fallback multiplier %d",
+                     _FTS_RANK_OVERFETCH_FALLBACK)
+    return _FTS_RANK_OVERFETCH_FALLBACK
+
+
+def _fts_filters(domain_key, include_research: bool) -> tuple:
+    """-> (sql_fragment, params) for the domain and ingest filters on alias ``s``."""
+    # domain_key None/"*" => search ALL domains (whole brain), not one bucket.
+    dom_clause = "" if domain_key in (None, "*") else "s.domain_key = ? AND "
+    dom_params = () if domain_key in (None, "*") else (domain_key,)
+    ing_clause, ing_params = _ingest_filter_sql("s", include_research)
+    return dom_clause + ing_clause, (*dom_params, *ing_params)
+
+
+def _fts_joined_fetch(conn, match_expr: str, limit: int, domain_key,
+                      include_research: bool, weights: tuple) -> list:
+    """Reference form: join shards to shards_fts, filter, then rank.
+
+    Every matching row is joined and filtered before the sort, so a broad
+    any-term match pays for the whole match set. Kept as the fallback for
+    _fts_rank_first_fetch and as the oracle its results are tested against.
+    """
+    title_w, body_w = weights
+    where, params = _fts_filters(domain_key, include_research)
+    return conn.execute(f"""
+        SELECT {_FTS_ROW_COLUMNS},
+               bm25(shards_fts, {title_w:.6g}, {body_w:.6g}) as bm25_score  -- a title hit outweighs a body hit
+        FROM shards s JOIN shards_fts ON s.id = shards_fts.rowid
+        WHERE {where}shards_fts MATCH ?
+        ORDER BY bm25_score ASC, s.id ASC LIMIT ?
+    """, (*params, match_expr, limit)).fetchall()
+
+
+def _fts_rank_first_fetch(conn, match_expr: str, limit: int, domain_key,
+                          include_research: bool, weights: tuple) -> list:
+    """_fts_rank_first_steps inside one read transaction.
+
+    The joined form is a single statement and so reads one snapshot. The
+    rank-first form is three statements; without a transaction a concurrent
+    write between them could change a row after it was ranked or filtered.
+    """
+    own_txn = not conn.in_transaction
+    if own_txn:
+        conn.execute("BEGIN")
+    try:
+        return _fts_rank_first_steps(conn, match_expr, limit, domain_key,
+                                     include_research, weights)
+    finally:
+        if own_txn and conn.in_transaction:
+            conn.rollback()
+
+
+def _fts_rank_first_steps(conn, match_expr: str, limit: int, domain_key,
+                          include_research: bool, weights: tuple) -> list:
+    """Rank inside shards_fts first, then fetch only the top rows from shards.
+
+    Same rows in the same order as _fts_joined_fetch. The ranked fetch reads
+    ``rowid, bm25`` from the FTS index alone with an overfetch cap; the domain
+    and ingest filters then run over that short id list instead of the whole
+    match set. Filtering a prefix of the global ranking yields a prefix of the
+    filtered ranking, so the result is exact whenever the filtered prefix
+    holds ``limit`` rows or the ranked fetch saw every match. If neither is
+    true (underfilled AND capped) it falls back to the joined statement, so
+    results never get thinner.
+    """
+    overfetch = _fts_rank_overfetch()
+    if overfetch <= 0 or limit <= 0:
+        return _fts_joined_fetch(conn, match_expr, limit, domain_key, include_research, weights)
+    title_w, body_w = weights
+    cap = limit * overfetch
+    ranked = conn.execute(f"""
+        SELECT rowid, bm25(shards_fts, {title_w:.6g}, {body_w:.6g}) as bm25_score
+        FROM shards_fts WHERE shards_fts MATCH ?
+        ORDER BY bm25_score ASC, rowid ASC LIMIT ?
+    """, (match_expr, cap)).fetchall()
+    if not ranked:
+        return []
+    where, params = _fts_filters(domain_key, include_research)
+    # Filter pass reads ids only, so the wide columns (content, embedding) are
+    # fetched for the surviving ``limit`` rows and never for the overfetch.
+    kept: list = []
+    for start in range(0, len(ranked), _FTS_ID_BATCH):
+        batch = ranked[start:start + _FTS_ID_BATCH]
+        marks = ",".join("?" for _ in batch)
+        passing = {r[0] for r in conn.execute(
+            f"SELECT s.id FROM shards s WHERE {where}s.id IN ({marks})",
+            (*params, *(r[0] for r in batch))).fetchall()}
+        kept.extend(r for r in batch if r[0] in passing)
+        if len(kept) >= limit:
+            break
+    kept = kept[:limit]
+    out: list = []
+    if kept:
+        marks = ",".join("?" for _ in kept)
+        by_id = {r["id"]: r for r in conn.execute(
+            f"SELECT {_FTS_ROW_COLUMNS} FROM shards s WHERE s.id IN ({marks})",
+            tuple(r[0] for r in kept)).fetchall()}
+        for rowid, score in kept:
+            row = by_id.get(rowid)
+            if row is not None:
+                item = dict(row)
+                item["bm25_score"] = score
+                out.append(item)
+    if len(out) >= limit:
+        return out
+    if len(ranked) >= cap:
+        # Underfilled and the ranked fetch was truncated: matches past the
+        # cap may still pass the filters. Only the joined form can tell.
+        logger.debug("fts rank-first underfilled (%d/%d) at cap %d; joined fallback",
+                     len(out), limit, cap)
+        return _fts_joined_fetch(conn, match_expr, limit, domain_key, include_research, weights)
+    return out
 
 
 def _keyword_retrieve(query: str, limit: int = 20, query_embedding: Optional[List[float]] = None,
@@ -2729,19 +3004,9 @@ def _keyword_retrieve(query: str, limit: int = 20, query_embedding: Optional[Lis
                 via_or_retry = False
                 for match_expr in attempts:
                     try:
-                        # domain_key None/"*" => search ALL domains (whole brain), not one bucket.
-                        dom_clause = "" if domain_key in (None, "*") else "s.domain_key = ? AND "
-                        dom_params = () if domain_key in (None, "*") else (domain_key,)
-                        ing_clause, ing_params = _ingest_filter_sql("s", include_research)
-                        cursor = conn.execute(f"""
-                            SELECT s.id, s.timestamp, s.title, s.content, s.event_type, s.utility_score,
-                                   s.embedding, s.tags, s.domain_key, s.density_score,
-                                   bm25(shards_fts, {_fts_title_w:.6g}, {_fts_body_w:.6g}) as bm25_score  -- a title hit outweighs a body hit
-                            FROM shards s JOIN shards_fts ON s.id = shards_fts.rowid
-                            WHERE {dom_clause}{ing_clause}shards_fts MATCH ?
-                            ORDER BY bm25_score ASC, s.id ASC LIMIT ?
-                        """, (*dom_params, *ing_params, match_expr, limit))
-                        res = cursor.fetchall()
+                        res = _fts_rank_first_fetch(
+                            conn, match_expr, limit, domain_key, include_research,
+                            (_fts_title_w, _fts_body_w))
                         fts_ran_clean = True
                     except sqlite3.OperationalError:
                         res = None
@@ -3298,7 +3563,7 @@ def _save_vector_sidecar(i: int, entry: dict) -> None:
     if emptied:
         # Nothing embedded any more: drop the old copy (under the lock) rather
         # than reload and prune it to empty on every restart.
-        for stale in (meta, npy, lock_path):
+        for stale in (meta, npy, npy + ".verified", lock_path):
             try:
                 os.remove(stale)
             except OSError:
@@ -3401,6 +3666,44 @@ def _vector_sidecar_mmap() -> bool:
     return os.name != "nt"
 
 
+def _sidecar_stamp_key(npy_path: str, sha: Optional[str]) -> Optional[dict]:
+    try:
+        st = os.stat(npy_path)
+    except OSError:
+        return None
+    return {"sha256": sha, "size": st.st_size, "mtime_ns": st.st_mtime_ns, "ino": st.st_ino}
+
+
+def _sidecar_stamp_ok(npy_path: str, sha: Optional[str], key: Optional[dict] = None) -> bool:
+    """True when this exact matrix file already passed its sha256 check.
+
+    The full check reads every byte and costs seconds per DB on a large vault,
+    paid again by every short-lived process (each prompt's recall hook). A save
+    replaces the file (new inode and mtime), so a stamp naming the same size,
+    mtime, inode and recorded sha256 means nothing has been written since it
+    was verified. NOUGEN_VECTOR_SIDECAR_VERIFY=full always re-hashes.
+    """
+    if not sha or os.environ.get("NOUGEN_VECTOR_SIDECAR_VERIFY", "").strip().lower() == "full":
+        return False
+    try:
+        with open(npy_path + ".verified", encoding="utf-8") as fh:
+            return key is not None and json.load(fh) == key
+    except (OSError, ValueError):
+        return False
+
+
+def _write_sidecar_stamp(npy_path: str, key: Optional[dict]) -> None:
+    if key is None:
+        return
+    tmp = npy_path + ".verified.tmp"
+    try:
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump(key, fh)
+        os.replace(tmp, npy_path + ".verified")
+    except OSError:
+        pass  # best effort: the next load just verifies in full again
+
+
 def _load_vector_sidecar(i: int, path: str, conn=None) -> Optional[dict]:
     """Return DB i's saved matrix as a stale entry (sig=None), or None to rebuild.
 
@@ -3416,15 +3719,23 @@ def _load_vector_sidecar(i: int, path: str, conn=None) -> Optional[dict]:
     try:
         with open(paths[1], encoding="utf-8") as fh:
             meta = json.load(fh)
+        # Bracket the load with two stats: a stamp may only be trusted or written for the file
+        # that was actually loaded, never for one another process swapped in meanwhile.
+        before = _sidecar_stamp_key(paths[0], meta.get("sha256"))
         matrix = np.load(paths[0], mmap_mode="r" if _vector_sidecar_mmap() else None)
+        after = _sidecar_stamp_key(paths[0], meta.get("sha256"))
+        loaded_key = before if before == after else None
         n = len(meta["ids"])
         if meta.get("v") != 2 or os.path.normcase(meta["path"]) != os.path.normcase(path) or matrix.shape != (n, meta["dim"]) \
                 or not (len(meta["ts"]) == len(meta["util"]) == len(meta["dom"]) == len(meta["etype"]) == n):
             logger.info("grid DB %s: vector cache on disk does not match this build; rebuilding", i)
             return None
-        if _matrix_sha256(matrix) != meta.get("sha256"):
-            logger.warning("grid DB %s: vector cache on disk failed its checksum; rebuilding", i)
-            return None
+        if not _sidecar_stamp_ok(paths[0], meta.get("sha256"), loaded_key):
+            if _matrix_sha256(matrix) != meta.get("sha256"):
+                logger.warning("grid DB %s: vector cache on disk failed its checksum; rebuilding", i)
+                return None
+            if loaded_key is not None and _sidecar_stamp_key(paths[0], meta.get("sha256")) == loaded_key:
+                _write_sidecar_stamp(paths[0], loaded_key)
         legacy = [(r[0], r[1], r[2], r[3], r[4],
                    bytes.fromhex(r[5]["hex"]) if isinstance(r[5], dict) else r[5])
                   for r in meta.get("legacy", [])]
@@ -3558,6 +3869,15 @@ def _vector_cache_entry(i: int, conn) -> Optional[dict]:
         # the append path can never see - detected here and answered with a
         # full reload instead of serving a silently incomplete matrix.
         # [codex finding, 2026-08-30]
+        if since_id and (len(fresh["ids"]) + len(fresh["legacy"])) > n_embedded:
+            # More cached than embedded means rows were deleted while others
+            # were appended (the e2e canary writes+deletes every cycle), so the
+            # net count never dipped and the prune above never ran. An id-only
+            # scan drops the dead rows; a full blob reload (minutes, and a
+            # second resident matrix) is only for a count that still disagrees.
+            pruned = _prune_deleted(conn, fresh)
+            if pruned["n_embedded"] == n_embedded:
+                fresh = pruned
         if since_id and (len(fresh["ids"]) + len(fresh["legacy"])) != n_embedded:
             logger.info(
                 "vector cache for DB %s inconsistent after incremental refresh "
@@ -3640,7 +3960,11 @@ def _go_vector_rows(q_vec, limit: int, domain_key, excluded_types):
         answered = set(out.get("dbs") or ()) | set(out.get("skipped_dim_mismatch") or ())
         rows: dict = {}
         for r in out.get("rows") or ():
-            rows.setdefault(int(r["db"]), []).append((float(r["final_score"]), int(r["id"])))
+            # "sem" (raw cosine) is sent by fronts built after the recall
+            # evidence floor; an older front omits it and the row stays unjudged.
+            sem = r.get("sem")
+            rows.setdefault(int(r["db"]), []).append(
+                (float(r["final_score"]), int(r["id"]), None if sem is None else float(sem)))
         return {i: paths[i] for i in answered if i in paths}, rows
     except Exception as exc:  # pylint: disable=broad-except
         global _GO_LANE_WARNED  # pylint: disable=global-statement
@@ -3700,7 +4024,7 @@ def _vector_retrieve(query_embedding: Optional[List[float]], limit: int = 20,
             # file under the same index); anything else is scored here.
             delegated = go_lane is not None and go_lane[0].get(i) == str(get_db_path(i))
             cache = None if delegated else _vector_cache_entry(i, conn)
-            scored = list(go_lane[1].get(i, ())) if delegated else []  # (final_score, id)
+            scored = list(go_lane[1].get(i, ())) if delegated else []  # (final_score, id, sem|None)
             if cache and cache["dim"] and cache["dim"] != qdim and len(cache["ids"]):
                 # A 384-d query against a 768-d DB (or the reverse) is a provider
                 # switch without a backfill. Say so once per DB rather than
@@ -3741,7 +4065,8 @@ def _vector_retrieve(query_embedding: Optional[List[float]], limit: int = 20,
                         continue
                     decayed_utility = float(cache["util"][idx]) * _temporal_decay(cache["ts"][idx], query_now)
                     scored.append((float(sem_scores[idx]) * WEIGHT_LIKELIHOOD
-                                   + decayed_utility * WEIGHT_PRIOR, int(cache["ids"][idx])))
+                                   + decayed_utility * WEIGHT_PRIOR, int(cache["ids"][idx]),
+                                   float(sem_scores[idx])))
                 for sid, utility, ts, dom, etype, emb in cache["legacy"]:
                     if domain_key not in (None, "*") and dom != domain_key:
                         continue
@@ -3754,7 +4079,7 @@ def _vector_retrieve(query_embedding: Optional[List[float]], limit: int = 20,
                     except Exception:  # pylint: disable=broad-except
                         sem = 0.0
                     decayed_utility = utility * _temporal_decay(ts, query_now)
-                    scored.append((sem * WEIGHT_LIKELIHOOD + decayed_utility * WEIGHT_PRIOR, sid))
+                    scored.append((sem * WEIGHT_LIKELIHOOD + decayed_utility * WEIGHT_PRIOR, sid, sem))
             elif cache and cache["dim"] not in (None, qdim):
                 logger.warning(
                     "vector lane skipped on DB %s: cached embedding dim %s != query dim %s "
@@ -3764,15 +4089,20 @@ def _vector_retrieve(query_embedding: Optional[List[float]], limit: int = 20,
             scored.sort(key=lambda t: (-t[0], t[1]))
             top = scored[:limit]
             placeholders = ",".join("?" for _ in top)
-            by_id = {sid: score for score, sid in top}
+            by_id = {t[1]: t[0] for t in top}
+            # Go-lane tuples are (final_score, id) with no cosine: None = unknown.
+            sim_by_id = {t[1]: (t[2] if len(t) > 2 else None) for t in top}
             cursor = conn.execute(f"""
                 SELECT id, timestamp, title, content, utility_score, embedding, tags, domain_key
                 FROM shards WHERE id IN ({placeholders})
-            """, [sid for _, sid in top])
+            """, [t[1] for t in top])
             for row in cursor:
                 item = hydrate(dict(row))
                 item["_db_index"] = i
                 item["final_score"] = by_id.get(item["id"], 0.0)
+                # Raw cosine, kept so recall can apply an ABSOLUTE floor after
+                # fusion (RRF and min-max normalisation are both relative).
+                item["_vec_sim"] = sim_by_id.get(item["id"])
                 db_rows.append(item)
         except (sqlite3.DatabaseError, OSError) as exc:
             _note_retrieval_db_failure(i, exc)
@@ -3816,7 +4146,7 @@ def _parse_weight_map(raw: str) -> dict:
     for part in (raw or "").split(","):
         if ":" not in part:
             continue
-        key, _, val = part.partition(":")
+        key, _, val = part.rpartition(":")  # keys may hold a colon (subconscious:insight)
         try:
             out[key.strip().lower()] = float(val)
         except ValueError:
@@ -3830,7 +4160,7 @@ def _parse_weight_map(raw: str) -> dict:
 #: #4 in the keyword lane and a doc dump that is #3 in a vault lane tie; these
 #: priors are the only place the KIND of shard is allowed to speak.
 _RECALL_EVENT_TYPE_WEIGHTS_FALLBACK = "DECISION:1.3,CANON:1.3,CORRECTION:1.25,DOCTRINE:1.2,LOCAL_VAULT:0.8,IMPORT:0.7,INGEST:0.7"
-_RECALL_TAG_WEIGHTS_FALLBACK = "bash-error:0.6,docs:0.8,indexer:0.8"
+_RECALL_TAG_WEIGHTS_FALLBACK = "bash-error:0.6,docs:0.8,indexer:0.8,subconscious:insight:0.5"
 _RECALL_TITLE_PREFIX_WEIGHTS_FALLBACK = "Bash error [:0.6"
 
 
@@ -3844,12 +4174,29 @@ def recall_prior_multiplier(item: dict) -> float:
     """
     if os.environ.get("NOUGEN_RECALL_PRIORS", "1").strip().lower() in ("0", "false", "no", "off"):
         return 1.0
+    # Subconscious layer: an own insight whose falsifier was judged false scores 0.
+    try:
+        from . import subconscious
+        if subconscious.is_falsified(item):
+            return 0.0
+    except Exception:
+        pass
     mult = 1.0
     et_weights = _parse_weight_map(os.environ.get("NOUGEN_RECALL_EVENT_TYPE_WEIGHTS", _RECALL_EVENT_TYPE_WEIGHTS_FALLBACK))
     et = str(item.get("event_type") or "").strip().lower()
     if et and et in et_weights:
         mult *= et_weights[et]
-    tag_weights = _parse_weight_map(os.environ.get("NOUGEN_RECALL_TAG_WEIGHTS", _RECALL_TAG_WEIGHTS_FALLBACK))
+    explicit_tag_weights = os.environ.get("NOUGEN_RECALL_TAG_WEIGHTS")
+    tag_weights = _parse_weight_map(explicit_tag_weights if explicit_tag_weights is not None
+                                    else _RECALL_TAG_WEIGHTS_FALLBACK)
+    if explicit_tag_weights is None:
+        # One knob for the own-insight down-rank: NOUGEN_SUBCONSCIOUS_WEIGHT moves this prior
+        # and subconscious.rerank together; an explicit tag-weight map still wins.
+        try:
+            from . import subconscious
+            tag_weights[subconscious.INSIGHT_TAG] = subconscious.own_insight_weight()
+        except Exception:
+            pass
     if tag_weights:
         raw_tags = item.get("tags")
         tags: List[str] = []
@@ -4040,6 +4387,93 @@ def _title_hit(qnorm: str, title) -> bool:
 
 def _title_lane_enabled() -> bool:
     return os.environ.get("NOUGEN_TITLE_LANE", "1").strip().lower() not in ("0", "false", "no", "off")
+
+
+#: Default per-lane RRF weights. Uniform weights are what weighted-RRF work
+#: (arXiv 2610.24341, 2610.30612) shows losing to tuned ones; values here
+#: must come from tools/recall_eval.py on a held-out split, never a guess.
+RRF_LANES = ("keyword", "vector", "exact", "title", "atoms", "graph")
+_RRF_DEFAULT_WEIGHTS = {lane: 1.0 for lane in RRF_LANES}
+_RRF_DEFAULT_K = 60
+
+
+def _rrf_lane_weights() -> dict:
+    """Per-lane fusion weights; NOUGEN_RRF_WEIGHTS="vector=1.5,title=2" overrides.
+
+    Malformed or unknown entries are ignored, so a bad env value falls back to
+    the defaults instead of breaking recall."""
+    weights = dict(_RRF_DEFAULT_WEIGHTS)
+    for part in os.environ.get("NOUGEN_RRF_WEIGHTS", "").split(","):
+        name, sep, raw = part.partition("=")
+        name = name.strip().lower()
+        if not sep or name not in weights:
+            continue
+        try:
+            val = float(raw)
+        except ValueError:
+            continue
+        if math.isfinite(val) and val >= 0:
+            weights[name] = val
+    return weights
+
+
+# Measured on a production vault (2026-11-21): real vector-only matches 0.58-0.84,
+# unrelated-topic neighbours 0.44-0.50, pure nonsense still reaches 0.55-0.59
+# on a couple of noise-attractor shards. So vector-only hits need 0.55 when the
+# query has lexical support elsewhere, and 0.65 when it has none at all.
+_RECALL_MIN_SIM_DEFAULT = 0.55
+_RECALL_MIN_SIM_ALONE_DEFAULT = 0.65
+
+
+def _env_floor(name: str, default: float) -> Optional[float]:
+    """Float floor from env; "off"/"none"/"" disables it (returns None)."""
+    raw = os.environ.get(name)
+    if raw is None:
+        return default
+    if raw.strip().lower() in ("", "off", "none", "disabled"):
+        return None
+    try:
+        return float(raw)
+    except ValueError:
+        logger.warning("%s=%r is not a number; using %s", name, raw, default)
+        return default
+
+
+def _recall_min_sim() -> Optional[float]:
+    """Absolute vector-similarity floor for recall hits (NOUGEN_RECALL_MIN_SIM).
+
+    "off"/"none"/"" disables the floor (legacy: always return the top hit)."""
+    return _env_floor("NOUGEN_RECALL_MIN_SIM", _RECALL_MIN_SIM_DEFAULT)
+
+
+def _recall_min_sim_alone(base: float) -> float:
+    """Stricter floor when no candidate has lexical support (NOUGEN_RECALL_MIN_SIM_ALONE)."""
+    v = _env_floor("NOUGEN_RECALL_MIN_SIM_ALONE", _RECALL_MIN_SIM_ALONE_DEFAULT)
+    return base if v is None else max(v, base)
+
+
+def _has_match_evidence(item: dict, min_sim: float, query_has_lexical: bool) -> bool:
+    """True when a recall hit has an absolute signal, not just a relative rank."""
+    if item.get("_lex_hit") or item.get("_lex_partial") or item.get("_title_exact") or item.get("_token_exact"):
+        return True
+    if "_vec_sim" not in item:
+        # Never matched by the vector lane and no lexical hit: no evidence.
+        return False
+    sim = item["_vec_sim"]
+    if sim is None:
+        # Vector row with no cosine (a Go front older than the "sem" field):
+        # unjudgeable. Keep it only when the query has an all-terms lexical
+        # match, so pure nonsense cannot ride in on an unscored row.
+        return query_has_lexical
+    return sim >= min_sim
+
+
+def _rrf_k() -> int:
+    try:
+        k = int(os.environ.get("NOUGEN_RRF_K", _RRF_DEFAULT_K))
+    except ValueError:
+        return _RRF_DEFAULT_K
+    return k if k > 0 else _RRF_DEFAULT_K
 
 
 def _title_retrieve(query: str, limit: int, domain_key: Optional[str], include_research: bool) -> list:
@@ -4269,33 +4703,53 @@ def retrieve(query: str, limit: int = 3, query_embedding: Optional[List[float]] 
             
             keyword_results = future_keyword.result()
             vector_results = future_vector.result()
-            
+        # Absolute-match evidence survives fusion (RRF fills missing keys):
+        # a lexical lane hit is a real match; vector rows carry _vec_sim.
+        # An all-terms match is full evidence (_lex_hit). A ranked-OR retry hit
+        # really contains a query token, and a fuzzy hit shares character
+        # trigrams with it, so both keep themselves (_lex_partial), but neither
+        # vouches for vector-only neighbours: those then need the stricter
+        # NOUGEN_RECALL_MIN_SIM_ALONE floor.
+        for it in keyword_results:
+            partial = it.get("_or_retry") or it.get("_fuzzy")
+            it["_lex_partial" if partial else "_lex_hit"] = True
+
         lanes = [keyword_results, vector_results]
         exact_token_results = [item for item in keyword_results
                                if _has_exact_query_tokens(query, item)]
-        lane_weights = [1.0, 1.0]
+        w = _rrf_lane_weights()
+        lane_weights = [w["keyword"], w["vector"]]
         if exact_token_results:
             # Literal all-token hits get an independent RRF vote. This prevents
             # semantic neighbours from displacing exact IDs while preserving
             # positional fusion within the keyword and vector lanes.
             lanes.append(exact_token_results)
-            lane_weights.append(1.0)
+            lane_weights.append(w["exact"])
         if _title_lane_enabled():
-            lanes.append(_title_retrieve(query, candidate_limit, active_domain, include_research))
-            lane_weights.append(1.0)
+            title_results = _title_retrieve(query, candidate_limit, active_domain, include_research)
+            for it in title_results:
+                it["_lex_hit"] = True
+            lanes.append(title_results)
+            lane_weights.append(w["title"])
         if use_distill:
             # Sidecar lanes (atoms FTS + entity graph) join the fusion only once a
             # distillation sidecar exists; before that this is a cheap stat().
             try:
                 from . import distill  # pylint: disable=import-outside-toplevel
                 if distill.available():
-                    lanes.append(distill.atoms_lane(query, candidate_limit, include_research, active_domain))
-                    lane_weights.append(1.0)
+                    # The atoms lane is FTS over distilled facts: a real token
+                    # match, so partial evidence. The entity-graph lane matches
+                    # loosely and is not evidence; its rows must clear the floor.
+                    atoms = distill.atoms_lane(query, candidate_limit, include_research, active_domain)
+                    for it in atoms or []:
+                        it["_lex_partial"] = True
+                    lanes.append(atoms)
+                    lane_weights.append(w["atoms"])
                     lanes.append(distill.graph_lane(query, candidate_limit, include_research, active_domain))
-                    lane_weights.append(1.0)
+                    lane_weights.append(w["graph"])
             except Exception as exc:  # a derived index must never break recall
                 logger.warning("distill lanes skipped: %s: %s", type(exc).__name__, exc)
-        return reciprocal_rank_fusion(lanes, k=60, weights=lane_weights)
+        return reciprocal_rank_fusion(lanes, k=_rrf_k(), weights=lane_weights)
 
     if domain_key != "*" and not explicit_domain:
         # Implicit CWD-domain: scoped-plus-global fusion, not scoped-else-
@@ -4361,7 +4815,12 @@ def retrieve(query: str, limit: int = 3, query_embedding: Optional[List[float]] 
     _mark_expired(all_results, score_now)
     for item in all_results:
         raw_rel = item.get("rerank_score", item.get("final_score", 0.5))
-        if rel_span > 0:
+        if min_rel >= 0 and max_rel > 0:
+            # Ratio-to-max preserves relative proximity for non-negative RRF/rerank scores
+            # so a small rank gap cannot stretch into a 10x cliff and evict older shards
+            # (relevance=0.1 * decay=0.1 * density<1.0 < 0.01).
+            relevance = 0.1 + 0.9 * (raw_rel / max_rel)
+        elif rel_span > 0:
             relevance = 0.1 + 0.9 * ((raw_rel - min_rel) / rel_span)
         else:
             relevance = 1.0 if raw_rel > 0 else 0.5
@@ -4403,14 +4862,30 @@ def retrieve(query: str, limit: int = 3, query_embedding: Optional[List[float]] 
     
     # Dynamic Thresholding / Drop bottom 50% if we have many candidates
     if scored_results:
-        if len(scored_results) > limit:
-            cutoff = len(scored_results) // 2
-            surviving = scored_results[:max(limit, cutoff)]
+        # Absolute relevance floor. Relevance above is min-max normalised inside
+        # the candidate set, so the best of an all-noise set always scored 1.0 and
+        # a gibberish query still returned the newest dense shards. Keep a hit only
+        # with real evidence: a lexical lane match, an exact title/token, or a
+        # vector cosine >= NOUGEN_RECALL_MIN_SIM. No evidence -> empty result.
+        # Applied BEFORE the bottom-half truncation: rejected noise must not use up
+        # the slots a genuine match needs (limit=1 with four dense weak rows ahead
+        # of a 0.90 cosine match returned [] otherwise).
+        min_sim = _recall_min_sim()
+        candidates = scored_results
+        if min_sim is not None:
+            lexical = any(it.get("_lex_hit") or it.get("_title_exact") or it.get("_token_exact")
+                          for it in scored_results)
+            floor = min_sim if lexical else _recall_min_sim_alone(min_sim)
+            candidates = [it for it in scored_results if _has_match_evidence(it, floor, lexical)]
+        if len(candidates) > limit:
+            cutoff = len(candidates) // 2
+            surviving = candidates[:max(limit, cutoff)]
         else:
-            surviving = scored_results
+            surviving = candidates
         # Filter anything below dynamic threshold (e.g. 0.01)
         surviving = [it for it in surviving if it["utility_score_tripartite"] >= 0.01 or it["_title_exact"] or it.get("_token_exact")]
-        if not surviving and scored_results:
+        if min_sim is None and not surviving:
+            # Floor disabled: legacy behaviour, never return empty.
             surviving = [scored_results[0]]
     else:
         surviving = []
@@ -5073,9 +5548,15 @@ class SearchAdmission:
             self._local.stack = []
         self._local.stack.append(token)
 
-    def leave(self) -> None:
+    def pop_token(self) -> Optional[int]:
+        """Pop the current thread's admission token so another thread may release it."""
         stack = getattr(self._local, "stack", None)
-        token = stack.pop() if stack else None
+        return stack.pop() if stack else None
+
+    def leave(self, token: Optional[int] = None) -> None:
+        if token is None:
+            stack = getattr(self._local, "stack", None)
+            token = stack.pop() if stack else None
         with self._cond:
             if token is None or token not in self._start_times:
                 logger.warning("SearchAdmission.leave() called without matching enter()")
@@ -5195,11 +5676,42 @@ def process_rss_bytes() -> Optional[int]:
         return None
 
 
+def process_private_bytes() -> Optional[int]:
+    """Anonymous (non file-backed) memory this process holds, or None. Never raises.
+
+    ``rss_bytes`` counts memory-mapped SQLite file pages, which are reclaimable
+    and grow toward the on-disk size as the vault is read (measured on blade
+    2026-12-01: rss swung 2.8 to 4.0 GB inside four minutes while private bytes
+    moved 25 MB). A watchdog that restarts on rss restarts a healthy node.
+
+    Windows: private bytes (psutil ``private``). Linux: ``RssAnon`` from
+    /proc/self/status; USS is not used there because it counts a file mapped by
+    one process as private. Elsewhere (macOS) there is no counter that leaves out
+    mapped files, so this returns None rather than a misleading number.
+    """
+    try:
+        import psutil
+        private = getattr(psutil.Process().memory_info(), "private", None)  # Windows
+        if private is not None:
+            return int(private)
+    except Exception:
+        pass
+    try:
+        with open("/proc/self/status", encoding="ascii", errors="replace") as fh:
+            for line in fh:
+                if line.startswith("RssAnon:"):
+                    return int(line.split()[1]) * 1024
+    except Exception:
+        pass
+    return None
+
+
 def recall_memory_stats() -> dict:
     """What recall holds in memory, for the health payload and a watchdog. Never raises."""
     stats = {
         "guard": recall_memory_guard_enabled(),
         "rss_bytes": process_rss_bytes(),
+        "private_bytes": process_private_bytes(),
         "ro_pool_connections": len(_RO_CONN_POOL),
         "ro_cache_kb": ro_cache_kb(),
         "vector_matrix_bytes": 0,

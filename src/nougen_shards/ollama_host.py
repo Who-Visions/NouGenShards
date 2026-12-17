@@ -27,6 +27,7 @@ import logging
 import os
 import shutil
 import subprocess
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -47,6 +48,70 @@ DEFAULT_CANDIDATE_PORTS = (11434, 11436)
 _IMPLICIT_PORT_SCHEMES = frozenset({"https"})
 
 _ENV_KEYS = ("NOUGEN_OLLAMA_URL", "NOUGEN_OLLAMA_HOST", "OLLAMA_HOST")
+
+#: Default window (seconds) during which a URL that failed a probe is not
+#: re-dialed. Blade, Dec 5 2026: the recall path re-dialed a dead port on every
+#: call (2.0s per dial, 498 warnings in the node log) because nothing
+#: remembered the failure. Tens of seconds: long enough to stop the repeat
+#: dials, short enough that a daemon that comes back is found promptly -- and
+#: below the 45s default ``NOUGEN_OLLAMA_START_WAIT`` so a just-ignited daemon
+#: is still detected inside the wait loop (see :func:`ensure_ollama_url`).
+DEFAULT_FAILED_PROBE_TTL_S = 30.0
+
+#: Monotonic timestamps of the last failed probe per URL. A failure is never
+#: cached forever -- entries only suppress a re-dial while inside the TTL.
+_FAILED_PROBES: dict[str, float] = {}
+_FAILED_PROBES_LOCK = threading.Lock()
+
+
+def failed_probe_ttl() -> float:
+    """Seconds a failed probe suppresses re-dialing: env -> logged default."""
+    raw = os.environ.get("NOUGEN_OLLAMA_FAILED_PROBE_TTL")
+    if raw is None or not str(raw).strip():
+        return DEFAULT_FAILED_PROBE_TTL_S
+    try:
+        ttl = float(str(raw).strip())
+    except ValueError:
+        logger.warning("ignoring non-numeric NOUGEN_OLLAMA_FAILED_PROBE_TTL %r; "
+                       "using default %ss", raw, DEFAULT_FAILED_PROBE_TTL_S)
+        return DEFAULT_FAILED_PROBE_TTL_S
+    if ttl < 0:
+        logger.warning("ignoring negative NOUGEN_OLLAMA_FAILED_PROBE_TTL %r; "
+                       "using default %ss", raw, DEFAULT_FAILED_PROBE_TTL_S)
+        return DEFAULT_FAILED_PROBE_TTL_S
+    return ttl
+
+
+def _recently_failed(url: str) -> bool:
+    """True if ``url`` failed a probe inside the current failure window."""
+    ttl = failed_probe_ttl()
+    if ttl <= 0:
+        return False
+    with _FAILED_PROBES_LOCK:
+        failed_at = _FAILED_PROBES.get(url)
+    if failed_at is None:
+        return False
+    if time.monotonic() - failed_at < ttl:
+        return True
+    with _FAILED_PROBES_LOCK:
+        _FAILED_PROBES.pop(url, None)
+    return False
+
+
+def _remember_failed_probe(url: str) -> None:
+    with _FAILED_PROBES_LOCK:
+        _FAILED_PROBES[url] = time.monotonic()
+
+
+def _forget_failed_probe(url: str) -> None:
+    with _FAILED_PROBES_LOCK:
+        _FAILED_PROBES.pop(url, None)
+
+
+def forget_failed_probes() -> None:
+    """Clear all remembered probe failures (e.g. after igniting a cold daemon)."""
+    with _FAILED_PROBES_LOCK:
+        _FAILED_PROBES.clear()
 
 
 def default_port() -> int:
@@ -169,12 +234,67 @@ def probe_url(url: str, *, timeout: float | None = None) -> bool:
     """
     timeout = timeout if timeout is not None else float(
         os.environ.get("NOUGEN_OLLAMA_PROBE_TIMEOUT", "4"))
+    if _recently_failed(url):
+        # Blade Dec 5 2026: a dead URL was re-dialed on every recall (2.0s per
+        # dial). A failure inside the window is still a failure -- skip the dial.
+        logger.debug("ollama probe skipped at %s: failed recently", url)
+        return False
     try:
         with urllib.request.urlopen(f"{url.rstrip('/')}/api/tags", timeout=timeout) as r:
-            return 200 <= getattr(r, "status", 200) < 300
+            ok = 200 <= getattr(r, "status", 200) < 300
     except (urllib.error.URLError, OSError, ValueError) as exc:
         logger.debug("ollama probe failed at %s: %s", url, exc)
+        _remember_failed_probe(url)
         return False
+    if ok:
+        # A live answer clears the failure memory so the next failure is a
+        # fresh observation, not a stale entry.
+        _forget_failed_probe(url)
+    else:
+        _remember_failed_probe(url)
+    return ok
+
+
+def _published_url_path() -> str:
+    """Where the launcher publishes the live URL: ``NOUGEN_OLLAMA_URL_FILE``, else ``~/.nougen/state/ollama_url``.
+
+    The default matters: only the node launcher exports the variable, so every
+    other process (CLI, hooks, scripts) otherwise never looks at the file and
+    dials a stale port when Windows moves the daemon.
+    """
+    path = os.environ.get("NOUGEN_OLLAMA_URL_FILE", "").strip()
+    return path or os.path.join(os.path.expanduser("~"), ".nougen", "state", "ollama_url")
+
+
+def _published_url() -> str | None:
+    """URL a launcher published to :func:`_published_url_path`, if any."""
+    path = _published_url_path()
+    if not path:
+        return None
+    try:
+        with open(path, encoding="utf-8") as fh:
+            raw = fh.read().strip()
+    except OSError:
+        return None
+    return sanitize_ollama_url(raw) if raw else None
+
+
+def live_url(url: str, *, timeout: float | None = None) -> str:
+    """``url`` if a daemon answers there, else the discovered live URL, else ``url``.
+
+    An explicit port in ``OLLAMA_HOST`` is a claim, not proof: the Windows
+    excluded-port ranges move on reboot and the daemon moves with them. Callers
+    that trust the port keep dialing a dead socket, so verify first and fall back
+    to discovery. When nothing answers, return ``url`` unchanged so the caller
+    still produces its own honest connection error.
+    """
+    if probe_url(url, timeout=timeout):
+        return url
+    found = discover_ollama_url(timeout=timeout)
+    if found:
+        logger.warning("ollama did not answer at %s; using live daemon at %s", url, found)
+        return found
+    return url
 
 
 def discover_ollama_url(*, timeout: float | None = None) -> str | None:
@@ -186,7 +306,9 @@ def discover_ollama_url(*, timeout: float | None = None) -> str | None:
     """
     seen: list[str] = []
     resolved = resolve_ollama_url(log=False)
-    for url in [resolved] + [f"http://{DEFAULT_CLIENT_HOST}:{p}" for p in candidate_ports()]:
+    published = _published_url()
+    for url in [resolved] + ([published] if published else []) + [
+            f"http://{DEFAULT_CLIENT_HOST}:{p}" for p in candidate_ports()]:
         if url in seen:
             continue
         seen.append(url)
@@ -254,6 +376,10 @@ def ensure_ollama_url(*, autostart: bool | None = None,
         os.environ.get("NOUGEN_OLLAMA_START_WAIT", "45")))
     while time.monotonic() < deadline:
         time.sleep(1.5)
+        # Every poll in this loop is a deliberate re-dial of a daemon we just
+        # spawned: a miss on one poll (still booting) must not mask it for a
+        # whole TTL on the next, so drop the failure memory before each poll.
+        forget_failed_probes()
         url = discover_ollama_url()
         if url:
             logger.info("ignited cold ollama daemon; live at %s", url)
@@ -274,6 +400,8 @@ __all__ = [
     "default_port",
     "discover_ollama_url",
     "ensure_ollama_url",
+    "failed_probe_ttl",
+    "forget_failed_probes",
     "probe_url",
     "resolve_ollama_url",
     "sanitize_ollama_url",

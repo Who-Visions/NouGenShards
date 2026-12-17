@@ -291,8 +291,10 @@ def get_apple_silicon_vram_headroom_gb() -> float:
 
 def _ollama_residents() -> list[dict]:
     """Queries local Ollama /api/ps for currently resident models."""
+    from .ollama_host import live_url
     try:
-        req = urllib.request.Request(f"{OLLAMA_HOST}/api/ps")
+        # OLLAMA_HOST's explicit port is a claim, not proof (the daemon moves).
+        req = urllib.request.Request(f"{live_url(OLLAMA_HOST, timeout=1.5)}/api/ps")
         with urllib.request.urlopen(req, timeout=1.5) as r:
             return json.loads(r.read().decode("utf-8")).get("models", [])
     except Exception:

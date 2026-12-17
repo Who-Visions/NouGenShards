@@ -21,6 +21,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'node_lane_repo.ps1')
 
 $Root      = Split-Path -Parent $PSScriptRoot          # ...\Outpost\NouGen
 $VenvPython = Join-Path $Root '.venv\Scripts\python.exe'
@@ -158,7 +159,28 @@ switch ($Action) {
     'start' {
         $running = Get-NodePid
         $listener = Get-ListenerPid
-        if ($listener) { "node already running (listener pid $listener) on $BaseUrl"; break }
+        if ($listener) {
+            # Only OUR node counts as running. A listener started from another
+            # checkout serves that checkout's code (2026-11-19: a dev tree on a
+            # PR branch, missing the leak fix, held 4444 while this lane said OK).
+            # NGS_NODE_ENFORCE_REPO=0 restores the old accept-anything behavior.
+            $owner = Get-ProcessRepo -ProcessId $listener
+            $enforce = $env:NGS_NODE_ENFORCE_REPO -ne '0'
+            if (-not $owner -or (Test-SameRepo $owner $Root) -or -not $enforce) {
+                "node already running (listener pid $listener, repo $(if ($owner) { $owner } else { 'unknown' })) on $BaseUrl"
+                break
+            }
+            if (-not (Test-Path $RunDir)) { New-Item -ItemType Directory -Path $RunDir | Out-Null }
+            "$((Get-Date).ToString('o')) drift: listener pid $listener served from $owner, replacing with $Root" |
+                Add-Content -Path (Join-Path $RunDir 'drift.log')
+            "node DRIFT: listener pid $listener serves from $owner, not $Root; replacing it"
+            # Judge the stop by the port, not $LASTEXITCODE: a successful stop never
+            # sets it, so a stale value from an earlier native call would lie.
+            & $PSCommandPath stop
+            $still = Get-ListenerPid
+            if ($still) { "node DRIFT: listener pid $still still holds :$Port after stop; not starting a second node"; exit 1 }
+            $running = Get-NodePid
+        }
         if ($running) {
             # A launcher with no listener yet is usually still importing/warming
             # (~120s on blade). Killing it restarted the warm-up every time this
@@ -218,6 +240,15 @@ switch ($Action) {
         # python -> this process -> child env, same as Get-NodeToken, and only
         # fingerprints/counts are ever printed.
         Set-RheaLaneEnv
+        # Ollama moves ports on reboot; the launcher publishes the live URL to a state file.
+        # A node started without it dials the bind address (OLLAMA_HOST=0.0.0.0) and every
+        # shard is written without an embedding. Env wins; the file is the discovered value.
+        $ollamaUrlFile = if ($env:NOUGEN_OLLAMA_URL_FILE) { $env:NOUGEN_OLLAMA_URL_FILE } else { Join-Path $env:USERPROFILE '.nougen\state\ollama_url' }
+        $env:NOUGEN_OLLAMA_URL_FILE = $ollamaUrlFile
+        if (-not $env:NOUGEN_OLLAMA_URL -and -not $env:NOUGEN_OLLAMA_HOST -and (Test-Path $ollamaUrlFile)) {
+            $u = (Get-Content -Path $ollamaUrlFile -Raw).Trim()
+            if ($u) { $env:NOUGEN_OLLAMA_URL = $u; "ollama url from $ollamaUrlFile -> $u" }
+        }
         $env:PYTHONPATH       = Join-Path $Root 'src'
 
         $proc = Start-Process -FilePath $Python -ArgumentList 'tools\ngs_node_serve.py' `
@@ -299,9 +330,12 @@ switch ($Action) {
     'status' {
         $running = Get-NodePid
         $listener = Get-ListenerPid
+        $owner = if ($listener) { Get-ProcessRepo -ProcessId $listener } else { $null }
+        $repoNote = if (-not $listener) { '' } elseif (-not $owner) { '  repo=unknown' } `
+            elseif (Test-SameRepo $owner $Root) { "  repo=$owner" } else { "  repo=$owner  DRIFT(expected $Root)" }
         try {
             $h = Invoke-RestMethod -Uri "$BaseUrl/health" -TimeoutSec 3
-            "UP    launcher=$running listener=$listener  $BaseUrl  shards=$($h.total_shards)  token=$($h.node_token_configured)  public_ready=$($h.public_ready)"
+            "UP    launcher=$running listener=$listener  $BaseUrl  shards=$($h.total_shards)  token=$($h.node_token_configured)  public_ready=$($h.public_ready)$repoNote"
         } catch {
             "DOWN  launcher=$running listener=$listener  $BaseUrl unreachable"
         }

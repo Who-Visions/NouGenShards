@@ -40,6 +40,29 @@ def test_msg_requires_owner_token(monkeypatch):
     assert c.post("/msg", json={"text": "hi"}).status_code == 401
 
 
+def test_forward_logs_a_keymaker_failure_instead_of_hiding_it(monkeypatch, caplog):
+    import sys
+    import types
+    srv, got = _fake_msg_node(status=401)
+    boom = types.ModuleType("nougen_shards.keymaker")
+
+    def _get_secret(_name):
+        raise OSError("DPAPI 0x8009000B")
+
+    boom.get_secret = _get_secret
+    try:
+        monkeypatch.setenv("NOUGEN_MSG_LOCAL_URL", f"http://127.0.0.1:{srv.server_port}/msg")
+        monkeypatch.delenv("NOUGEN_AGY_MSG_TOKEN", raising=False)
+        monkeypatch.setitem(sys.modules, "nougen_shards.keymaker", boom)
+        c = _client(monkeypatch)
+        with caplog.at_level("WARNING", logger="nougen_shards.agy_msg"):
+            r = c.post("/msg", json={"text": "x"}, headers={"X-NGS-Token": "owner-tok"})
+        assert r.status_code == 401 and got["token"] is None
+        assert "no /msg token from keymaker (OSError)" in caplog.text
+    finally:
+        srv.shutdown()
+
+
 def test_msg_is_forwarded_with_local_token_and_status_passed_through(monkeypatch):
     srv, got = _fake_msg_node()
     try:

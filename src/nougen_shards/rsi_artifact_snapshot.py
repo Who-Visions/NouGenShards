@@ -9,7 +9,9 @@ Symlinks, hardlinked files and special files (FIFO, device, socket) are refused,
 followed (CWE-59). Read-only permissions only stop accidents: code running as the same uid
 can chmod and write. The post-evaluation re-hash detects an unrestored mutation; a
 mutate-and-restore by same-uid code is NOT detected (needs a separate uid or a read-only
-mount), and a directory swapped for a symlink between scan and descent is a residual race.
+mount), and on POSIX descent holds directory fds (O_NOFOLLOW), so a swap to a symlink after the scan is
+refused; the non-POSIX fallback keeps the path-based descent race (Windows needs held-handle
+CreateFileW, not done here).
 """
 
 from __future__ import annotations
@@ -36,7 +38,67 @@ class SnapshotMutated(RuntimeError):
 _OPEN_FLAGS = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
 
 
+_DIR_FLAGS = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
+_HAS_DIR_FD = os.open in os.supports_dir_fd and os.scandir in os.supports_fd and hasattr(os, "O_NOFOLLOW")
+
+
+def _write_regular(fd: int, label: str, target: Path, scanned: os.stat_result) -> None:
+    try:
+        fst = os.fstat(fd)
+        if (fst.st_dev, fst.st_ino) != (scanned.st_dev, scanned.st_ino):
+            raise SnapshotRefused(f"{label}: file replaced after scan")
+        if not stat.S_ISREG(fst.st_mode) or fst.st_nlink > 1:
+            raise SnapshotRefused(f"{label}: not a plain single-link file")
+        with os.fdopen(fd, "rb", closefd=False) as fh:
+            data = fh.read()
+    finally:
+        os.close(fd)
+    target.write_bytes(data)
+    target.chmod(stat.S_IMODE(fst.st_mode))
+
+
+def _copy_dir_fd(dir_fd: int, label: str, dst: Path) -> None:
+    """Descend by held directory fd: a name swapped for a symlink after the scan fails O_NOFOLLOW."""
+    dst.mkdir(mode=0o700)
+    with os.scandir(dir_fd) as it:
+        entries = sorted(it, key=lambda e: e.name)
+    for entry in entries:
+        st = entry.stat(follow_symlinks=False)
+        target = dst / entry.name
+        child = f"{label}/{entry.name}"
+        if stat.S_ISDIR(st.st_mode):
+            try:
+                sub = os.open(entry.name, _DIR_FLAGS, dir_fd=dir_fd)
+            except OSError as exc:  # ELOOP/ENOTDIR: swapped after the scan
+                raise SnapshotRefused(f"{child}: {exc.strerror}") from exc
+            try:
+                sst = os.fstat(sub)
+                if (sst.st_dev, sst.st_ino) != (st.st_dev, st.st_ino):
+                    raise SnapshotRefused(f"{child}: directory replaced during copy")
+                _copy_dir_fd(sub, child, target)
+            finally:
+                os.close(sub)
+        elif stat.S_ISREG(st.st_mode):
+            try:
+                fd = os.open(entry.name, _OPEN_FLAGS, dir_fd=dir_fd)
+            except OSError as exc:
+                raise SnapshotRefused(f"{child}: {exc.strerror}") from exc
+            _write_regular(fd, child, target, st)
+        else:
+            raise SnapshotRefused(f"{child}: symlink or special file")
+
+
 def _copy_tree_strict(src: Path, dst: Path) -> None:
+    if _HAS_DIR_FD:
+        try:
+            root_fd = os.open(src, _DIR_FLAGS)
+        except OSError as exc:
+            raise SnapshotRefused(f"{src}: {exc.strerror}") from exc
+        try:
+            _copy_dir_fd(root_fd, str(src), dst)
+        finally:
+            os.close(root_fd)
+        return
     dst.mkdir(mode=0o700)
     for entry in sorted(os.scandir(src), key=lambda e: e.name):
         st = entry.stat(follow_symlinks=False)
@@ -48,16 +110,7 @@ def _copy_tree_strict(src: Path, dst: Path) -> None:
                 fd = os.open(entry.path, _OPEN_FLAGS)
             except OSError as exc:  # ELOOP: swapped for a symlink after the scan
                 raise SnapshotRefused(f"{entry.path}: {exc.strerror}") from exc
-            try:
-                fst = os.fstat(fd)
-                if not stat.S_ISREG(fst.st_mode) or fst.st_nlink > 1:
-                    raise SnapshotRefused(f"{entry.path}: not a plain single-link file")
-                with os.fdopen(fd, "rb", closefd=False) as fh:
-                    data = fh.read()
-            finally:
-                os.close(fd)
-            target.write_bytes(data)
-            target.chmod(stat.S_IMODE(fst.st_mode))
+            _write_regular(fd, entry.path, target, st)
         else:
             raise SnapshotRefused(f"{entry.path}: symlink or special file")
 

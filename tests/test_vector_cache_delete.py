@@ -73,3 +73,20 @@ def test_delete_plus_new_write_appends_after_prune(db):
     assert got["matrix"].shape == (5, DIM)
     assert got["matrix"][-1, 0] == 6.0
     assert got["max_id"] == 6
+
+
+def test_delete_plus_new_write_never_reloads_blobs(db):
+    """Net count unchanged (one gone, one new): prune by id, no full reload."""
+    conn, sig = db
+    core._vector_cache_entry(1, conn)
+    conn.execute("DELETE FROM shards WHERE id = 2")
+    conn.execute("INSERT INTO shards VALUES (6, 't', 1.0, 'd', 'system', ?)", (_vec(6),))
+    sig["n"] += 1
+    blob_reads = []
+    conn.set_trace_callback(
+        lambda sql: blob_reads.append(sql) if "embedding" in sql and "SELECT id," in sql else None)
+    got = core._vector_cache_entry(1, conn)
+    conn.set_trace_callback(None)
+    assert got["ids"] == [1, 3, 4, 5, 6]
+    assert got["matrix"][-1, 0] == 6.0 and got["matrix"][1, 0] == 3.0
+    assert blob_reads and all("id > 5" in sql for sql in blob_reads), blob_reads

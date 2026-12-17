@@ -73,12 +73,18 @@ OWNER_ONLY: frozenset[str] = frozenset({
     "mrsb_recall", "mrsb_recurse",
     # shared stores not yet bound to active_home() (see wargames/ledger.md)
     "arxiv_research", "arxiv_capabilities", "arxiv_radar", "arxiv_lab_watch", "arxiv_paper",
+    # Context7 docs lookup runs on the owner's Keymaker key (CONTEXT7_API_KEY)
+    "context7_search", "context7_resolve", "context7_docs", "context7_usage",
+    # Email templates are owner IP (house copy/voice) and render the
+    # owner's invite; tenants never render owner-branded mail.
+    "email_template_list", "email_template_render",
     "semantic_context_assemble", "context_task_checkpoint", "context_task_current",
     "context_feedback", "context_correct", "context_session_assemble",
     # host toolchains (lean, z3, benchmarks, RSI, control plane)
     "formal_verify_lean", "formal_solve_smt", "formal_verification_suite",
     "information_gain_evaluate", "information_dynamics_benchmark",
     "rsi_graze_shards", "rsi_cycle", "rsi_diagnostics",
+    "faithfulness_run", "faithfulness_status", "faithfulness_score",
     "control_plane_context_select", "control_plane_pareto_route", "control_plane_adherence_evaluate",
 })
 

@@ -2,11 +2,11 @@
  * Open-World Evolution Engine (OpenSkill Implementation). (TS mimic of evolution.py)
  * Bootstraps skills and verification signals from open-world resources.
  *
- * EXPERIMENTAL / PREVIEW: the knowledge-acquisition and virtual-verification stages
- * below are currently simulated stubs, not a live open-world research + verification
- * loop. The scaffolding mirrors the OpenSkill design so it can be wired to real
- * retrieval (Exa / deep research) and real test generation later. Do not present
- * this as production self-evolution.
+ * SEED DRAFTS ONLY in TS: grounding here is a local stand-in and nothing in this file
+ * promotes a skill. Promotion authority is the Python evolve loop
+ * (src/nougen_shards/evolve_loop.py, `nougen evolve loop`): deterministic checks on real
+ * tasks, keyed sealed holdout, exact sign test at alpha/budget, behavioral contracts,
+ * canary rollback, and write-back to Shards, Dream and Destiny.
  */
 import { mkdirSync, writeFileSync } from "node:fs";
 import * as path from "node:path";

@@ -72,7 +72,8 @@ Inspection & Discovery:
   agy msg --peers                             List discovered local pipes and reachable nodes
   agy msg --capacity                          Inspect lane capacity, usage & status before pushing tasks
   agy msg --inbox [--target <antigravity|codex>] Read recent unread messages in inbox
-  agy msg --clear-inbox                       Archive and clear read inbox messages
+  agy msg --ack-message <id> [--target <antigravity|codex>] Archive one exact message
+  agy msg --clear-inbox --confirm-clear [--target <antigravity|codex>] Archive the full inbox
   agy msg --wake [--timeout <seconds>]        Run autonomous wake sentry (monitors inbox & relay legs)
   agy msg --help                              Show this help menu
 """)
@@ -575,11 +576,34 @@ def main():
                 dom = f" [{m.get('domain')}]" if m.get('domain') else ""
                 print(f"  • [{ts_str}] From: @{src}{dom}")
                 print(f"    └─ {m.get('text')}")
+                # --ack-message needs this id; rows written before ids existed have none.
+                if m.get('message_id'):
+                    print(f"       id: {m.get('message_id')}")
         print(f"{border}\n")
         return
 
-    # Clear inbox
+    # Acknowledge one exact inbox message without disturbing other files.
+    if "--ack-message" in sys.argv:
+        idx = sys.argv.index("--ack-message")
+        if idx + 1 >= len(sys.argv) or sys.argv[idx + 1].startswith("--"):
+            raise SystemExit("--ack-message requires a message id")
+        message_id = sys.argv[idx + 1]
+        target = "antigravity"
+        if "--target" in sys.argv:
+            target_idx = sys.argv.index("--target")
+            if target_idx + 1 < len(sys.argv):
+                target = sys.argv[target_idx + 1]
+        archived = NouGenMsgBus.ack_message(message_id=message_id, target=target)
+        if archived:
+            print(f"[OK] Archived {archived} file(s) for message {message_id} from {target} inbox.")
+        else:
+            print(f"[i] No inbox file found for message {message_id} in {target}.")
+        return
+
+    # Clear inbox (the explicit confirmation is required because this archives every file).
     if "--clear-inbox" in sys.argv:
+        if "--confirm-clear" not in sys.argv:
+            raise SystemExit("Refusing bulk archive: pass --confirm-clear, or use --ack-message <id>.")
         target = "antigravity"
         if "--target" in sys.argv:
             idx = sys.argv.index("--target")
@@ -716,6 +740,8 @@ def main():
             origin[field] = args[idx + 1]
             args = [value for pos, value in enumerate(args)
                     if pos not in (idx, idx + 1)]
+    # True only when an upstream node shipped this envelope to us over a hop.
+    from_hop = False
     if "--origin-b64" in args:
         idx = args.index("--origin-b64")
         if idx + 1 >= len(args):
@@ -727,6 +753,7 @@ def main():
             decoded = json.loads(base64.urlsafe_b64decode(encoded + padding))
             if isinstance(decoded, dict):
                 origin.update(decoded)
+                from_hop = True
         except (ValueError, json.JSONDecodeError):
             print("[!] Error: invalid origin envelope.")
             return
@@ -806,7 +833,10 @@ def main():
         return
 
     curr = get_current_node()
-    if not raw_text:
+    # A hop receiver must not re-style: the origin already finalized the text,
+    # and re-styling stamped it with THIS box's name and time ("BLADE /
+    # CLAUDE-CLI" on WhoArt's message), which also defeated delivery dedupe.
+    if not raw_text and not from_hop:
         text = house_style(text, curr, resolve_agent_label())
     if multi_target:
         res = NouGenMsgBus.send_resolved(multi_target, text, origin=origin)
@@ -816,7 +846,8 @@ def main():
         res = NouGenMsgBus.emit_fleet(text=text, target=target_agent, origin=origin)
         print_inline_banner(f"FLEET BROADCAST: {curr.upper()} -> {target_agent.upper()}", res, text)
     elif node in ["local", curr]:
-        res = NouGenMsgBus.live_ping(target=target_agent, text=text, origin=origin)
+        res = NouGenMsgBus.live_ping(target=target_agent, text=text, origin=origin,
+                                     forwarded=from_hop)
         print_inline_banner(f"LOCAL LIVE-PING: {curr.upper()} -> {target_agent.upper()}", res, text)
     else:
         res, used = dispatch_node(node=node, target=target_agent, text=text, origin=origin, route=route)

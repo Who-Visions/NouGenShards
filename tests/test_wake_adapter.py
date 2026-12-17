@@ -153,6 +153,15 @@ def test_denied_message_never_wakes(node, monkeypatch):
     assert out["wake"] == "not approved"
 
 
+def test_triaged_out_message_never_wakes(node, monkeypatch):
+    """Triage keeps a status-only message out of live sessions; it must not start an agent either."""
+    called = []
+    monkeypatch.setattr(node, "_wake_enabled", lambda: True)
+    monkeypatch.setattr(node, "_wake_dispatch", lambda *a, **k: called.append(1) or {"attempted": True})
+    out = node._maybe_wake({"text": "receipt", "wake_target": "agy"}, {**APPROVED, "triage": "drop"})
+    assert out == {"attempted": False, "wake": "triaged out"} and called == []
+
+
 def test_approved_but_no_target_does_not_wake(node, monkeypatch):
     """An ordinary approved status ping must never start an agent."""
     monkeypatch.setattr(node, "_wake_enabled", lambda: True)

@@ -1,0 +1,99 @@
+{
+  "doc": "xda-bonsai-studio-local-image-model.md",
+  "question": "In the 'OPEN LATE' neon sign test, how did Firefly, ChatGPT, Niji Journey, and Bonsai Studio each handle the text and its reflection in the puddle?",
+  "model": "claude-haiku-5-5",
+  "prices": {
+    "in": 1.0,
+    "out": 5.0,
+    "read": 0.1,
+    "write": 2.0
+  },
+  "rounds": 2,
+  "arms": {
+    "ngs": [
+      {
+        "input": 4,
+        "cache_write": 650,
+        "cache_read": 0,
+        "output": 263,
+        "stop": "end_turn",
+        "text": "Firefly was the only one to flip the reflected words upside down, as a real puddle would. ChatGPT kept the reflection right-side up, which looked nice but isn't how water works. Niji Journey mangled the reflected text in all four of its versions.\n\nBonsai Studio struggled at the first setting: with Steps at 4 it produced \"OPDPEIN LATE.\" Raising Steps to 6 got the primary text right, but neither 4 nor 6 steps produced a correct water reflection. The author tried 20 steps, but the phone returned a \"taking too long\" error, and successful generations sometimes took over a minute. At a higher Steps setting, Bonsai rendered the text correctly without the reflection, and its lighting and color were strong, with neon bleeding onto wet asphalt convincingly.",
+        "round": 1,
+        "cost": 0.002619
+      },
+      {
+        "input": 4,
+        "cache_write": 0,
+        "cache_read": 650,
+        "output": 249,
+        "stop": "end_turn",
+        "text": "Firefly was the only one to flip the reflected words upside down, as a real puddle would. ChatGPT got the primary text right but left the reflection the right way up, which looks nice but isn't how water works. Niji Journey mangled the reflected text in all four of its versions.\n\nBonsai Studio gave \"OPDPEIN LATE\" at 4 Steps, and 6 Steps fixed the sign text. Neither setting produced a correct water reflection with the sign. The author tried 20 Steps, but the phone returned a \"taking too long\" error, so that test didn't complete. Bonsai did render text correctly without the reflection at a higher Steps setting, and its neon lighting, color, and wet asphalt grain looked photographic enough to use as a visual reference.",
+        "round": 2,
+        "cost": 0.001314
+      }
+    ],
+    "raw": [
+      {
+        "input": 4,
+        "cache_write": 2081,
+        "cache_read": 0,
+        "output": 477,
+        "stop": "end_turn",
+        "text": "In the \"OPEN LATE\" test, all four handled the main sign text well, but they differed on the reflection:\n\n- **Firefly** was the only one to flip the reflected words upside down, as a real puddle would.\n- **ChatGPT** kept the reflection right side up, which looks nice but isn't how water works.\n- **Niji Journey** mangled the reflection in all four of its versions.\n- **Bonsai Studio** initially produced \"OPDPEIN LATE\" at 4 Steps. At 6 Steps it got the text right, but neither 4 nor 6 Steps produced a correct reflection. The author tried 20 Steps, but the phone returned a \"taking too long\" error. Bonsai did nail the lighting and color, and the neon bleeding onto the wet asphalt made the image pass for a photo at a glance.",
+        "round": 1,
+        "cost": 0.006551
+      },
+      {
+        "input": 4,
+        "cache_write": 0,
+        "cache_read": 2081,
+        "output": 197,
+        "stop": "end_turn",
+        "text": "Firefly was the only one to flip the reflected words upside down, as a puddle would in real life. ChatGPT kept its reflection the right way up, which looks nice but isn't how water works. Niji mangled the reflection in all four of its versions.\n\nBonsai Studio struggled with the primary text at first: at 4 steps it produced \"OPDPEIN LATE,\" and at 6 steps it got the text right. However, neither 4 nor 6 steps produced a correct water reflection with the sign. The author tried 20 steps but got a \"taking too long\" error, so they presume the phone couldn't handle it.",
+        "round": 2,
+        "cost": 0.0011971
+      }
+    ]
+  },
+  "order": "shards-first",
+  "ngs_ingest": {
+    "ingested": 4,
+    "sections": [
+      "XDA Bonsai Studio (bench) \u2014 Int",
+      "XDA Bonsai Studio (bench) \u2014 Meet Bonsai Stud",
+      "XDA Bonsai Studio (bench) \u2014 How Bonsai Studio holds up against the flagshi",
+      "XDA Bonsai Studio (bench) \u2014 Unlimited generation changes how they use "
+    ]
+  },
+  "recalled_chars": 1652,
+  "recall": {
+    "source": "ngs",
+    "k": 5,
+    "token_budget": 4000,
+    "token_budget_unit": "engine tokens (chars/4 estimate); 4000 tokens is the same NUMBER as the fleet's 4000-char budget but ~4x the chars. R4: the budget binds, not k -- hits are returned in rank order until it is spent, past k when it allows; a fact that does not fit full is skipped for a smaller one that does, and a title-only stub is returned only for the highest-ranked deferred facts needed to reach k.",
+    "query": "In the 'OPEN LATE' neon sign test, how did Firefly, ChatGPT, Niji Journey, and Bonsai Studio each handle the text and its reflection in the puddle?",
+    "abstained": 0,
+    "arms_complete": 14,
+    "timed_out": 0,
+    "tokens_used": 432,
+    "tokens_budget": 4000,
+    "best_confidence": 0.7,
+    "min_confidence": 0.35,
+    "confidence_calibrated": 0,
+    "hits": [
+      {
+        "title": "XDA Bonsai Studio (bench) \u2014 How Bonsai Studio holds up against the flagshi",
+        "score": 1.70817,
+        "confidence": 0.7,
+        "tokens": 432,
+        "stub": 0
+      }
+    ]
+  },
+  "totals": {
+    "ngs": 0.003933,
+    "raw": 0.007748100000000001,
+    "ratio": 1.9700228832951947,
+    "saved_pct": 49.2391683122314
+  }
+}

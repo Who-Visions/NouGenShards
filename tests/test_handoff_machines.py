@@ -14,6 +14,7 @@ from nougen_shards import handoff, handoff_triggers, machine, nougen_context
 def setup_handoff_env(monkeypatch):
     with tempfile.TemporaryDirectory() as temp_dir:
         temp_path = Path(temp_dir)
+        monkeypatch.setenv("NOUGEN_ROOT", str(temp_path))  # device_id() writes machine_id here, not ~
         monkeypatch.setattr(handoff, "HANDOFF_DIR", temp_path)
         monkeypatch.setattr(
             nougen_context, "SESSION_DB_PATH", str(temp_path / "context_session.db")
@@ -302,3 +303,34 @@ def test_add_trigger_rejects_unknown_events(monkeypatch):
     _as_machine(monkeypatch, "who-pc", "bbbb2222")
     with pytest.raises(ValueError):
         handoff_triggers.add_trigger("bad", run="true", events=["exploded"])
+
+
+def test_identity_carries_the_persisted_device_id(monkeypatch, tmp_path):
+    monkeypatch.delenv("NOUGEN_MACHINE_PRIVATE", raising=False)
+    monkeypatch.setenv("NOUGEN_ROOT", str(tmp_path))
+    (tmp_path / "machine_id").write_text("device-abc12345\n", encoding="utf-8")
+    ident = machine.machine_identity()
+    assert ident["device_id"] == "device-abc12345"
+    assert ident["machine_id"] == machine.machine_id()  # the hash stamp is unchanged
+
+
+def test_identity_survives_a_failing_device_id(monkeypatch):
+    from nougen_shards import fleet_nodes
+    monkeypatch.delenv("NOUGEN_MACHINE_PRIVATE", raising=False)
+    calls = []
+    def boom():
+        calls.append(1)
+        raise RuntimeError("no id")
+    monkeypatch.setattr(fleet_nodes, "device_id", boom)
+    ident = machine.machine_identity()
+    assert calls and "device_id" not in ident and ident["machine_id"]
+
+
+def test_private_mode_omits_device_id(monkeypatch):
+    from nougen_shards import fleet_nodes
+    calls = []
+    monkeypatch.setattr(fleet_nodes, "device_id", lambda: calls.append(1) or "device-x")
+    monkeypatch.setenv("NOUGEN_MACHINE_PRIVATE", "1")
+    assert "device_id" not in machine.machine_identity() and not calls
+    monkeypatch.delenv("NOUGEN_MACHINE_PRIVATE")
+    assert machine.machine_identity()["device_id"] == "device-x" and calls  # control

@@ -1,0 +1,106 @@
+{
+  "doc": "xda-bonsai-studio-local-image-model.md",
+  "question": "How does the ternary compression work, and what size does it bring the model down to?",
+  "model": "claude-haiku-5-5",
+  "prices": {
+    "in": 1.0,
+    "out": 5.0,
+    "read": 0.1,
+    "write": 2.0
+  },
+  "rounds": 2,
+  "arms": {
+    "ngs": [
+      {
+        "input": 4,
+        "cache_write": 1154,
+        "cache_read": 0,
+        "output": 252,
+        "stop": "end_turn",
+        "text": "Bonsai Image 4B, the app's default model, is a compressed version of Black Forest Labs' FLUX.2 Klein 4B. Its main weights are stored as just -1, 0, or +1 instead of full-precision numbers, which is why it's called \"ternary.\" This compression brings the transformer down from 7.75GB to 1.21GB.\n\nThe context doesn't explain the exact mechanics of how the weights are encoded or how the model runs with them. It also mentions a smaller 1-bit version for phones with tighter memory, but gives no size for it.",
+        "round": 1,
+        "cost": 0.003572
+      },
+      {
+        "input": 4,
+        "cache_write": 0,
+        "cache_read": 1154,
+        "output": 249,
+        "stop": "end_turn",
+        "text": "Bonsai Image 4B is a compressed version of Black Forest Labs' FLUX.2 Klein 4B. Its main weights are stored as just one of three values: -1, 0, or +1, instead of full-precision numbers. That's why the default model is called \"ternary.\"\n\nThis brings the transformer down from 7.75GB to 1.21GB.\n\nThe recalled context doesn't explain how the weights are converted to these three values or how the model computes with them, so I can't go into those details.",
+        "round": 2,
+        "cost": 0.0013644
+      }
+    ],
+    "raw": [
+      {
+        "input": 4,
+        "cache_write": 2039,
+        "cache_read": 0,
+        "output": 206,
+        "stop": "end_turn",
+        "text": "The document says Bonsai Image 4B is a compressed version of Black Forest Labs' FLUX.2 Klein 4B, with its main weights stored as just -1, 0, or +1 instead of full-precision numbers. Those three values are why the default model is called \"ternary.\" This compression brings a 7.75GB transformer down to 1.21GB.\n\nThe document doesn't explain the mechanics beyond this. It doesn't describe how the weights are mapped to those three values or how the model is retrained or quantized to preserve quality. It also mentions a smaller 1-bit version for phones with tighter memory, but gives no size for that version.",
+        "round": 1,
+        "cost": 0.005112
+      },
+      {
+        "input": 4,
+        "cache_write": 0,
+        "cache_read": 2039,
+        "output": 171,
+        "stop": "end_turn",
+        "text": "According to the document, Bonsai Image 4B is a compressed version of Black Forest Labs' FLUX.2 Klein 4B. Its main weights are stored as just -1, 0, or +1 instead of full-precision numbers. These three values are why the default model is called \"ternary.\" This compression brings a 7.75GB transformer down to 1.21GB.\n\nThe document does not explain the compression process in further technical detail. It also mentions a smaller 1-bit version for phones with tighter memory, but it does not give a size for that version.",
+        "round": 2,
+        "cost": 0.0010629
+      }
+    ]
+  },
+  "order": "shards-first",
+  "ngs_ingest": {
+    "ingested": 4,
+    "sections": [
+      "XDA Bonsai Studio (bench) \u2014 Int",
+      "XDA Bonsai Studio (bench) \u2014 Meet Bonsai Stud",
+      "XDA Bonsai Studio (bench) \u2014 How Bonsai Studio holds up against the flagshi",
+      "XDA Bonsai Studio (bench) \u2014 Unlimited generation changes how they use "
+    ]
+  },
+  "recalled_chars": 3320,
+  "recall": {
+    "source": "ngs",
+    "k": 5,
+    "token_budget": 4000,
+    "token_budget_unit": "engine tokens (chars/4 estimate); 4000 tokens is the same NUMBER as the fleet's 4000-char budget but ~4x the chars. R4: the budget binds, not k -- hits are returned in rank order until it is spent, past k when it allows; a fact that does not fit full is skipped for a smaller one that does, and a title-only stub is returned only for the highest-ranked deferred facts needed to reach k.",
+    "query": "How does the ternary compression work, and what size does it bring the model down to?",
+    "abstained": 0,
+    "arms_complete": 14,
+    "timed_out": 0,
+    "tokens_used": 860,
+    "tokens_budget": 4000,
+    "best_confidence": 0.5,
+    "min_confidence": 0.35,
+    "confidence_calibrated": 0,
+    "hits": [
+      {
+        "title": "XDA Bonsai Studio (bench) \u2014 Meet Bonsai Stud",
+        "score": 1.23184,
+        "confidence": 0.5,
+        "tokens": 428,
+        "stub": 0
+      },
+      {
+        "title": "XDA Bonsai Studio (bench) \u2014 How Bonsai Studio holds up against the flagshi",
+        "score": 0.685539,
+        "confidence": 0.5,
+        "tokens": 432,
+        "stub": 0
+      }
+    ]
+  },
+  "totals": {
+    "ngs": 0.0049364000000000005,
+    "raw": 0.0061749000000000005,
+    "ratio": 1.2508913378170325,
+    "saved_pct": 20.057004971740433
+  }
+}

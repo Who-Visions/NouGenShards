@@ -4,6 +4,7 @@ Routes IPC and notification pings to Claude Code, Antigravity, OpenAI Codex, and
 """
 import os
 import base64
+import ipaddress
 import glob
 import json
 import time
@@ -23,14 +24,19 @@ from . import target_resolver
 # parent (MCP server, hook, pythonw) otherwise opens a terminal window.
 _NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
-_SESSION_VARS = ("NOUGEN_SESSION", "CLAUDE_CODE_SESSION_ID")
+# First match wins. Each coding agent sets its own id in its own process;
+# NOUGEN_SESSION / NOUGEN_SESSION_ID override for any other harness.
+_SESSION_VARS = ("NOUGEN_SESSION", "NOUGEN_SESSION_ID", "CLAUDE_CODE_SESSION_ID",
+                 "CODEX_SESSION_ID", "CODEX_THREAD_ID", "GEMINI_SESSION_ID",
+                 "ANTIGRAVITY_SESSION_ID")
 
 
 def resolve_session() -> str:
     """Which SESSION on this lane is speaking, or "" when nothing knows.
 
-    A NouGenMsg payload names a BOX at best (get_current_node's three-way
-    hardcoded branch) and a connector's own label at worst. Several sessions
+    A NouGenMsg payload names a BOX at best (whatever get_current_node
+    resolves from the local fleet_hosts.json and the hostname) and a
+    connector's own label at worst. Several sessions
     run on one box under one lane name, so a message can be delivered and
     credited to the wrong writer with nothing in the record to catch it.
     Measured on blade 2026-09-08: 124 relay legs under a single byline in one
@@ -48,12 +54,60 @@ def resolve_session() -> str:
     return ""
 
 
+def resolve_session_title(session_id: str = "") -> str:
+    """The human title of this session, or "" when nothing knows it.
+
+    Order: NOUGEN_SESSION_TITLE, then the Claude Code session registry entry
+    for `session_id` (~/.claude/sessions/*.json, field "name"), then the
+    NouGen cc_sessions registry entry (field "title" or "name"). Never invents
+    a title: an unknown session stays "" so the label falls back to sid8.
+    """
+    if _tenant_scope():
+        # A tenant request must never read the owner's session-title env, the
+        # owner's ~/.claude/sessions, or the owner's cc_sessions registry.
+        return ""
+    env = os.environ.get("NOUGEN_SESSION_TITLE", "").strip()
+    if env:
+        return env
+    sid = (session_id or resolve_session()).strip()
+    if not sid:
+        return ""
+    base = os.environ.get("NOUGEN_CLAUDE_SESSIONS_DIR") or os.path.join(
+        os.path.expanduser("~"), ".claude", "sessions")
+    for path in sorted(glob.glob(os.path.join(base, "*.json"))):
+        try:
+            with open(path, encoding="utf-8") as fh:
+                data = json.load(fh)
+        except (OSError, ValueError):
+            continue
+        if isinstance(data, dict) and str(data.get("sessionId") or "") == sid:
+            name = str(data.get("name") or data.get("title") or "").strip()
+            if name:
+                return name
+    try:
+        reg_path = os.environ.get("NOUGEN_CC_SESSIONS") or os.path.join(_home(), "cc_sessions.json")
+        with open(reg_path, encoding="utf-8") as fh:
+            reg = json.load(fh)
+        sessions = reg.get("sessions") if isinstance(reg.get("sessions"), dict) else reg
+        for key, entry in (sessions or {}).items():
+            if not isinstance(entry, dict):
+                continue
+            if sid in (key, str(entry.get("session_id") or ""), str(entry.get("sessionId") or "")):
+                name = str(entry.get("title") or entry.get("name") or "").strip()
+                if name:
+                    return name
+    except (OSError, ValueError, AttributeError):
+        pass
+    return ""
+
+
 def resolve_origin_host() -> str:
     """The physical box this message was written on, regardless of its label.
 
-    Deliberately NOT get_current_node(): that returns one of three hardcoded
-    names, and a connector-written message inherits whichever branch happens
-    to fire rather than saying where it actually ran. This asks the OS.
+    Deliberately NOT get_current_node(): that resolves a fleet label from
+    the local fleet_hosts.json / hostname match, and a connector-written
+    message inherits that label rather than saying where it actually ran.
+    This asks the OS.
     Named `origin_host` because `origin` already means the original-sender
     routing block in this payload shape, and overloading it would silently
     change meaning for every existing consumer.
@@ -179,6 +233,35 @@ def _known_fleet_hosts() -> Dict[str, Tuple[str, ...]]:
     return out
 
 
+# Set by a receiver (tools/nougenmsg_node.py) for the request it is handling: the
+# TCP peer address, which only the server can see. Never read from a message body.
+PEER = threading.local()
+
+
+def node_for_peer(addr: str) -> Optional[str]:
+    """The fleet node whose configured LAN address is ``addr``, else None.
+
+    Addresses come from fleet_hosts.json ("ip") or NOUGEN_NODE_<NODE>_IP, so
+    nothing is hardcoded. Loopback is never a node: a tunnel hands every
+    connector-relayed message to the receiver from 127.0.0.1, and labelling
+    those with the receiving box is the bug #1155 removed.
+    """
+    try:
+        ip = ipaddress.ip_address(str(addr or "").strip())
+    except ValueError:
+        return None
+    if ip.is_loopback or ip.is_unspecified:
+        return None
+    nodes = _load_fleet_hosts().get("nodes") or {}
+    for node, cfg in nodes.items() if isinstance(nodes, dict) else ():
+        name = str(node).strip().lower()
+        known = {str((cfg or {}).get("ip") or "").strip() if isinstance(cfg, dict) else "",
+                 os.environ.get(f"NOUGEN_NODE_{name.upper()}_IP", "").strip()}
+        if name and str(ip) in known:
+            return name
+    return None
+
+
 def _default_coach_routes() -> Dict[str, str]:
     routes = _load_fleet_hosts().get("coach_routes") or {}
     if not isinstance(routes, dict):
@@ -224,6 +307,180 @@ def coach_for_machine(value: str) -> str:
     """Return the coach assigned to a physical transport node."""
     normalized = normalize_fleet_node(value)
     return fleet_identity_maps()[1].get(normalized, normalized)
+
+
+def _ping_dedupe_ttl_s() -> float:
+    """Window in which an identical Claude ping is delivered only once.
+
+    NOUGEN_PING_DEDUPE_S overrides; 0 disables. The default is a logged
+    fallback, sized to cover the minutes-long gap seen between the direct
+    route and the ssh hop route delivering the same message.
+    """
+    raw = os.environ.get("NOUGEN_PING_DEDUPE_S", "").strip()
+    try:
+        return max(0.0, float(raw)) if raw else 600.0
+    except ValueError:
+        print(f"[nougenmsg] bad NOUGEN_PING_DEDUPE_S={raw!r}; using 600", file=sys.stderr)
+        return 600.0
+
+
+_MSG_ID_RE = re.compile(r"\[msg (m-[0-9a-f]{8,})\]")
+
+
+def _ping_key(prompt: str, target_session: Optional[str],
+              origin: Optional[Dict[str, Any]] = None) -> str:
+    """Identity of one delivery: the bus msg_id when the message carries one
+    (footer "[msg m-...]" or origin.message_id), else a hash of the text.
+
+    Keying on the id means two deliberate identical messages (two "ping"s,
+    two roll calls) are two messages; only the same message arriving over two
+    routes collapses. The target session is part of the key, so a targeted
+    copy and a broadcast copy are separate audiences.
+    """
+    mid = str((origin or {}).get("message_id") or "").strip()
+    if not mid:
+        m = _MSG_ID_RE.search(prompt or "")
+        mid = m.group(1) if m else ""
+    import hashlib
+    basis = f"id:{mid}" if mid else f"text:{prompt}"
+    return hashlib.sha256(f"{target_session or '*'}|{basis}".encode("utf-8", "replace")).hexdigest()[:32]
+
+
+class _PingLedger:
+    """Seen-message ledger beside the Claude inbox, serialized by a lock file.
+
+    Concurrent senders (direct route and hop route land within the same
+    second) would otherwise each read an empty ledger and both deliver. The
+    lock is held only for one read-modify-write, waits a bounded time, breaks
+    a stale lock, and on any failure the caller delivers (fail open).
+    """
+
+    def __init__(self) -> None:
+        state_dir = os.path.join(os.path.dirname(AgentPinger._claude_inbox_dir()), "state")
+        os.makedirs(state_dir, exist_ok=True)
+        self.path = os.path.join(state_dir, "claude_ping_seen.json")
+        self.lock = self.path + ".lock"
+
+    def _acquire(self) -> bool:
+        deadline = time.time() + 2.0
+        while time.time() < deadline:
+            try:
+                fd = os.open(self.lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+                os.close(fd)
+                return True
+            except FileExistsError:
+                try:
+                    if time.time() - os.path.getmtime(self.lock) > 10:
+                        os.remove(self.lock)  # holder died mid-write
+                        continue
+                except OSError:
+                    pass
+                time.sleep(0.02)
+            except OSError:
+                return False
+        return False
+
+    def _release(self) -> None:
+        try:
+            os.remove(self.lock)
+        except OSError:
+            pass
+
+    def _load(self, ttl: float) -> Dict[str, float]:
+        try:
+            with open(self.path, "r", encoding="utf-8") as f:
+                seen = json.load(f)
+        except (OSError, ValueError):
+            return {}
+        now = time.time()
+        if not isinstance(seen, dict):
+            return {}
+        return {k: v for k, v in seen.items() if isinstance(v, (int, float)) and now - v < ttl}
+
+    def update(self, key: str, ttl: float, mark: bool) -> bool:
+        """Return True if key is already recorded; when mark, record it."""
+        if not self._acquire():
+            return False
+        try:
+            seen = self._load(ttl)
+            if key in seen:
+                return True
+            if mark:
+                seen[key] = time.time()
+                tmp = self.path + f".{os.getpid()}.tmp"
+                with open(tmp, "w", encoding="utf-8") as f:
+                    json.dump(seen, f)
+                os.replace(tmp, self.path)
+            return False
+        finally:
+            self._release()
+
+
+def _ping_seen_before(prompt: str, target_session: Optional[str],
+                      origin: Optional[Dict[str, Any]] = None) -> bool:
+    """True when this message already reached this box's Claude sessions.
+
+    A message can reach a box twice: over the direct route and over the ssh
+    hop (tools/nougenmsg.py --local --origin-b64). Read-only check; the key is
+    recorded by _ping_mark_delivered only after a delivery succeeds, so a
+    failed first attempt never suppresses the retry. Fails open.
+    """
+    ttl = _ping_dedupe_ttl_s()
+    if ttl <= 0:
+        return False
+    try:
+        return _PingLedger().update(_ping_key(prompt, target_session, origin), ttl, mark=False)
+    except OSError:
+        return False
+
+
+def _ping_mark_delivered(prompt: str, target_session: Optional[str],
+                         origin: Optional[Dict[str, Any]] = None) -> None:
+    ttl = _ping_dedupe_ttl_s()
+    if ttl <= 0:
+        return
+    try:
+        _PingLedger().update(_ping_key(prompt, target_session, origin), ttl, mark=True)
+    except OSError:
+        pass
+
+
+def display_sender(origin: Optional[Dict[str, Any]] = None) -> str:
+    """The label a receiving session shows for a message.
+
+    It names the machine and lane that WROTE the message (stamped at the
+    origin), not the bridge that delivered it. Before this, every message a
+    Blade session received read "NouGenMsg-blade" even when WhoArt sent it.
+    Falls back to the local bridge only when the envelope carries no origin.
+    """
+    origin = origin or {}
+    sender = str(origin.get("original_sender") or "").strip()
+    machine = str(origin.get("machine") or "").strip()
+    if machine.lower() == "unknown":
+        # An unstamped machine is absence, not a name: never print it as a
+        # prefix ("unknown/claude-app/..."). The tag below says so instead.
+        machine = ""
+    if sender and machine and machine not in sender:
+        sender = f"{machine}/{sender}"
+    label = sender or machine
+    if label:
+        if not machine:
+            label = f"{label} (machine unstamped)"
+        sid = str(origin.get("session_id") or "").strip()
+        who = str(origin.get("session_title") or "").strip() or (sid[:8] if sid else "")
+        if who:
+            label = f"{label} · {who}"
+        mid = str(origin.get("machine_id") or "").strip()
+        if mid and mid != "unknown":
+            label = f"{label} [{mid[:8]}]"
+        # Envelopes are unsigned: only a sender this process stamped itself is
+        # shown as fact. Everything else is a claim and says so, until a
+        # signature check can mark it verified.
+        trust = origin.get("origin_trust")
+        if trust not in ("stamped", "verified"):
+            label = f"{label} (asserted)"
+        return label
+    return f"NouGenMsg-{current_machine_id()} (origin unstamped)"
 
 
 def get_current_node() -> str:
@@ -438,12 +695,9 @@ class AgentPinger:
         name to recognise, and a live flag. Newest registration first."""
         if _tenant_scope():
             return []
-        try:
-            with open(AgentPinger._cc_registry_path(), "r", encoding="utf-8") as f:
-                registry = json.load(f)
-        except (OSError, ValueError):
-            return []
-        if not isinstance(registry, dict):
+        from . import cc_registry
+        registry, _corrupt = cc_registry.read(AgentPinger._cc_registry_path())
+        if not registry:
             return []
         entries: Dict[str, Dict[str, Any]] = {}
         nested = registry.get("sessions")
@@ -471,7 +725,7 @@ class AgentPinger:
             out.append({
                 "session_id": sid,
                 "project": project or cwd,
-                "machine": str(entry.get("machine") or get_current_node()),
+                "machine": str(entry.get("machine") or current_machine_id()),
                 "agent": str(entry.get("agent") or "claude"),
                 "registered_utc": str(entry.get("registered_utc") or ""),
                 "live": _base(sock) in live,
@@ -501,14 +755,16 @@ class AgentPinger:
                 json.dump({"prompt": prompt, "origin": origin or {}, "tenant_scope": "file-inbox-only"}, f, indent=2)
             return {"status": "saved", "file": fp, "pipe_delivered": False,
                     "tenant_scope": "file-inbox-only"}
-        source = f"NouGenMsg-{get_current_node()}"
+        if _ping_seen_before(prompt, target_session, origin):
+            return {"delivered": [], "pruned": [], "registered": 0, "inbox_file": None,
+                    "delivery_verified": False, "errors": [], "target_session": target_session,
+                    "duplicate": True,
+                    "note": "identical message already delivered to this box within NOUGEN_PING_DEDUPE_S; skipped"}
+        source = display_sender(origin)
         text = f"NouGenMsg from {source}: {prompt}"
+        from . import cc_registry
         reg_path = AgentPinger._cc_registry_path()
-        try:
-            with open(reg_path, "r", encoding="utf-8") as f:
-                registry = json.load(f)
-        except (OSError, ValueError):
-            registry = {}
+        registry, registry_corrupt = cc_registry.read(reg_path)  # salvages a corrupt file
         # Both registry shapes can coexist in one file: blade nests {"sessions":
         # {socket: entry}}, phoebus keeps {session_id: {socket, token, ...}} at the
         # top level. An EMPTY nested "sessions" key used to mask every top-level
@@ -587,13 +843,19 @@ class AgentPinger:
                     print(f"[nougenmsg] pruned unreachable Claude endpoint {sock}: {last_exc}", file=sys.stderr, flush=True)
                 else:
                     print(f"[nougenmsg] delivery error on Claude endpoint {sock} (retained): {last_exc}", file=sys.stderr, flush=True)
-        if pruned:
+        if pruned or registry_corrupt:
+            gone = set(pruned)
+
+            def _prune(reg: Dict[str, Any]) -> None:
+                nested = reg.get("sessions")
+                if isinstance(nested, dict):
+                    for sock in gone:
+                        nested.pop(sock, None)
+                for sid in [k for k, v in reg.items()
+                            if k != "sessions" and isinstance(v, dict) and str(v.get("socket")) in gone]:
+                    reg.pop(sid, None)
             try:
-                registry["sessions"] = sessions
-                tmp = reg_path + ".tmp"
-                with open(tmp, "w", encoding="utf-8") as f:
-                    json.dump(registry, f, indent=1)
-                os.replace(tmp, reg_path)
+                cc_registry.update(reg_path, _prune)  # locked; also rewrites a corrupt file clean
             except OSError:
                 pass
         # A targeted delivery must never leave a second copy in the shared
@@ -615,6 +877,8 @@ class AgentPinger:
                                **({"origin_host": _msg_host} if _msg_host else {})}, f, indent=2)
             except OSError:
                 inbox_file = None
+        if delivered or inbox_file:
+            _ping_mark_delivered(prompt, target_session, origin)
         if not sessions and not delivered:
             note = ("no registered live Claude Code session (SessionStart hook (nougenmsg_register.py on blade, nougenmsg_wake.py on phoebus) has not run, "
                     "or every registered session is gone); inbox file dropped for the drain hook")
@@ -622,7 +886,8 @@ class AgentPinger:
             note = (f"socket write accepted by {len(delivered)} live session(s); the harness writes no ack, "
                     "the receiver's context is the proof")
         return {"delivered": delivered, "pruned": pruned, "registered": registered_count, "inbox_file": inbox_file,
-                "delivery_verified": False, "errors": errors, "target_session": target_session, "note": note}
+                "delivery_verified": False, "errors": errors, "target_session": target_session, "note": note,
+                "registry_corrupt": registry_corrupt}
 
     @staticmethod
     def ping_antigravity(
@@ -645,8 +910,8 @@ class AgentPinger:
             # re-dropped by the pipe server, so without an id a reader cannot
             # tell four copies from four messages (2026-09-08: 1 send, 4 rows).
             "message_id": uuid.uuid4().hex,
-            "source": f"nougen-{get_current_node()}",
-            "sender": (origin or {}).get("original_sender") or f"nougen-{get_current_node()}",
+            "source": f"nougen-{current_machine_id()}",
+            "sender": (origin or {}).get("original_sender") or f"nougen-{current_machine_id()}",
             "origin": origin,
             **({"session": _msg_session} if _msg_session else {}),
             **({"origin_host": _msg_host} if _msg_host else {}),
@@ -741,8 +1006,8 @@ class AgentPinger:
             # re-dropped by the pipe server, so without an id a reader cannot
             # tell four copies from four messages (2026-09-08: 1 send, 4 rows).
             "message_id": uuid.uuid4().hex,
-            "source": f"nougen-{get_current_node()}",
-            "sender": (origin or {}).get("original_sender") or f"nougen-{get_current_node()}",
+            "source": f"nougen-{current_machine_id()}",
+            "sender": (origin or {}).get("original_sender") or f"nougen-{current_machine_id()}",
             "origin": origin,
             **({"session": _msg_session} if _msg_session else {}),
             **({"origin_host": _msg_host} if _msg_host else {}),
@@ -764,9 +1029,79 @@ class AgentPinger:
     # whoart's card is 6141 MiB. The qat build fits at 4.34 GB and is why
     # CLAUDE.md Rule 0.5.1 pins it as the resident local lane; plain e2b is
     # 7.16 GB and does NOT fit, so a fleet-wide "gemma4:e2b" default points
-    # whoart at a model a gigabyte larger than its VRAM.
-    _OLLAMA_DEFAULTS = {"whoart": "gemma4:e2b-qat"}
+    # whoart at a model a gigabyte larger than its VRAM. A hard-coded
+    # per-machine map rots exactly as fast as the tags do, so the default is
+    # DISCOVERED from the serving node's own /api/tags at call time (below):
+    # no machine names, only the node's live inventory.
     _OLLAMA_FALLBACK = "gemma4:e2b"
+    # e2b-class = the model's tag carries an e2b segment (gemma4:e2b,
+    # gemma4:e2b-qat, solai:e2b, ...). A name pattern, never a machine name.
+    _E2B_CLASS = re.compile(r"(?:^|:)e2b(?:[-:.]|$)")
+
+    @staticmethod
+    def _ollama_installed(node: str, is_local: bool) -> List[Dict[str, Any]]:
+        """The serving node's /api/tags model entries, or [] when it cannot
+        be asked. Local: the discovered client URL (ollama_host), the same
+        resolution ping_ollama dials. Remote: ssh + curl against the node's
+        own loopback, the same transport ping_ollama uses for its remote
+        /api/generate. Any failure reads as "no tags" and the caller falls
+        back -- discovery must never break the ping path.
+        """
+        try:
+            if is_local:
+                base = "http://127.0.0.1:11434"
+                try:
+                    from .ollama_host import discover_ollama_url  # pylint: disable=import-outside-toplevel
+                    base = discover_ollama_url() or base
+                except Exception:  # pylint: disable=broad-except
+                    pass
+                req = urllib.request.Request(base.rstrip("/") + "/api/tags")
+                with urllib.request.urlopen(req, timeout=5) as r:
+                    data = json.loads(r.read().decode())
+            else:
+                res = subprocess.run(
+                    ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5",
+                     "--", node, "curl -sS -m 5 http://127.0.0.1:11434/api/tags"],
+                    creationflags=_NO_WINDOW,
+                    capture_output=True, text=True,
+                    encoding="utf-8", errors="replace", timeout=10,
+                )
+                data = json.loads(res.stdout)
+            models = data.get("models")
+            return models if isinstance(models, list) else []
+        except Exception:  # pylint: disable=broad-except
+            return []
+
+    @staticmethod
+    def _discover_ollama_model(node: str, is_local: bool) -> Optional[str]:
+        """The serving node's own e2b-class chat model, from its live tags.
+
+        The stock family (the fallback's family) wins first; within a tier a
+        quantized (qat) build wins, then the smallest build -- the
+        constrained card is the whole reason the tags diverged, and the qat
+        build is the one that fits it. Returns None when the node holds no
+        e2b-class tag, leaving the fallback to speak for it.
+        """
+        stock_family = AgentPinger._OLLAMA_FALLBACK.split(":", 1)[0]
+        candidates: List[Tuple[int, int, float, str]] = []
+        for entry in AgentPinger._ollama_installed(node, is_local):
+            if not isinstance(entry, dict):
+                continue
+            name = str(entry.get("name") or "").strip()
+            if not name or not AgentPinger._E2B_CLASS.search(name):
+                continue
+            try:
+                size = float(entry.get("size") or 0) or float("inf")
+            except (TypeError, ValueError):
+                size = float("inf")
+            family, _, tag = name.partition(":")
+            tier = 0 if family == stock_family else 1
+            qat_rank = 0 if "qat" in tag else 1
+            candidates.append((tier, qat_rank, size, name))
+        if not candidates:
+            return None
+        candidates.sort()
+        return candidates[0][3]
 
     @staticmethod
     def _default_ollama_model(node: str) -> str:
@@ -774,15 +1109,73 @@ class AgentPinger:
         that will actually serve this request.
 
         A single fleet-wide default cannot be correct: the nodes hold
-        different tags, and whoart's 6141 MiB card only fits the quantized
-        build. Key off the serving machine instead.
+        different tags, and a constrained card only fits the quantized
+        build. Resolution: NOUGEN_LOCAL_E2B_MODEL (this box's own slot
+        build, local targets only) -> the serving node's live /api/tags
+        (see _discover_ollama_model) -> _OLLAMA_FALLBACK when the node
+        cannot be asked. Keyed off the serving machine's inventory, never
+        off a machine name.
         """
         current = get_current_node()
         is_local = node in ("local", "", None, current)
+        if is_local:
+            # The slot names a tag on THIS box; a remote node may not hold it.
+            slot = os.environ.get("NOUGEN_LOCAL_E2B_MODEL")
+            if slot:
+                return slot
         machine = current if is_local else node
-        # The slot names a tag on THIS box; a remote node may not hold it.
-        slot = os.environ.get("NOUGEN_LOCAL_E2B_MODEL") if is_local else None
-        return AgentPinger._OLLAMA_DEFAULTS.get(machine, slot or AgentPinger._OLLAMA_FALLBACK)
+        key = str(machine or "local")
+        hit = AgentPinger._PICK_CACHE.get(key)
+        if hit and time.monotonic() - hit[1] < AgentPinger._PICK_TTL_S:
+            return hit[0]
+        picked = AgentPinger._discover_ollama_model(machine, is_local)
+        if picked:
+            AgentPinger._PICK_CACHE[key] = (picked, time.monotonic())
+            AgentPinger._remember_pick(key, picked)
+            return picked
+        # Discovery failed (ssh down, node asleep) or found no e2b tag. The
+        # last model this node actually served is still the right size for
+        # its card; the generic fallback is only for a node never reached.
+        return AgentPinger._last_good_pick(key) or AgentPinger._OLLAMA_FALLBACK
+
+    # A remote pick costs an ssh round trip; tags change rarely.
+    _PICK_TTL_S = 300.0
+    _PICK_CACHE: Dict[str, Tuple[str, float]] = {}
+
+    @staticmethod
+    def _pick_file() -> Path:
+        # Always the user's ~/.nougen, never NOUGEN_HOME: on some nodes that
+        # points at a repo checkout, and this file must not land in a tree.
+        override = os.environ.get("NOUGEN_OLLAMA_PICKS_FILE")
+        return Path(override) if override else Path.home() / ".nougen" / "ollama_default_picks.json"
+
+    @staticmethod
+    def _last_good_pick(key: str) -> Optional[str]:
+        try:
+            v = json.loads(AgentPinger._pick_file().read_text(encoding="utf-8")).get(key)
+            return v if isinstance(v, str) and v else None
+        except Exception:  # pylint: disable=broad-except
+            return None
+
+    @staticmethod
+    def _remember_pick(key: str, model: str) -> None:
+        try:
+            f = AgentPinger._pick_file()
+            try:
+                data = json.loads(f.read_text(encoding="utf-8"))
+                if not isinstance(data, dict):
+                    data = {}
+            except Exception:  # pylint: disable=broad-except
+                data = {}
+            if data.get(key) == model:
+                return
+            data[key] = model
+            f.parent.mkdir(parents=True, exist_ok=True)
+            tmp = f.with_name(f"{f.name}.{os.getpid()}.tmp")
+            tmp.write_text(json.dumps(data, sort_keys=True), encoding="utf-8")
+            os.replace(tmp, f)
+        except Exception:  # pylint: disable=broad-except
+            pass
 
     @staticmethod
     def _drop_model_reply(lane: str, model: str, reply: str,
@@ -924,6 +1317,59 @@ class AgentPinger:
 
 
 
+def delivery_status(res: Dict[str, Any]) -> str:
+    """One honest word for a send_resolved() result.
+
+    "delivered" only when every route answered without an error and none said
+    its delivery was unverified; "unverified" when a route took the message but
+    reported delivery_verified:false (Claude pipes, by design); "queued" when a
+    route was handed to a background send or only an inbox file was dropped;
+    "partial" when some routes failed; "failed" when all did; the refusal
+    status when the target did not resolve. A tool must never say delivered
+    for a queued or unverified send.
+    """
+    if not isinstance(res, dict):
+        return "failed"
+    if res.get("delivered") is False:
+        return str(res.get("status") or "failed")
+    results = res.get("results")
+    values = list(results.values()) if isinstance(results, dict) else []
+    if not values:
+        return "failed"
+
+    def _reached_nobody(v: Dict[str, Any]) -> bool:
+        # Claude pipes report delivered as the list of sessions written to;
+        # an empty list (registered:0) reached no one. A dedupe skip
+        # (duplicate:True) is the same shape, but its key is only recorded
+        # after a delivery succeeded, so the message already reached the box.
+        return (isinstance(v.get("delivered"), list) and not v["delivered"]
+                and v.get("duplicate") is not True)
+
+    def _bad(v: Any) -> bool:
+        if isinstance(v, str):
+            return v.startswith(("Error:", "Error "))
+        if isinstance(v, dict):
+            if v.get("delivered") is False or str(v.get("status", "")).lower() in {"failed", "error"}:
+                return True
+            return _reached_nobody(v) and not v.get("inbox_file")
+        return False
+
+    bad = sum(1 for v in values if _bad(v))
+    if bad == len(values):
+        return "failed"
+    if bad:
+        return "partial"
+    dicts = [v for v in values if isinstance(v, dict)]
+    # pipe_delivered:false means the live pipe missed and only an inbox file
+    # was written (Codex/Antigravity "dropped", Codex/tenant Claude "saved").
+    if any(v.get("queued") or _reached_nobody(v) or v.get("pipe_delivered") is False
+           for v in dicts):
+        return "queued"
+    if any(v.get("delivery_verified") is False for v in dicts):
+        return "unverified"
+    return "delivered"
+
+
 class NouGenMsgBus:
     """Unified Multi-Agent & Multi-Node Broadcast Bus."""
 
@@ -987,7 +1433,10 @@ class NouGenMsgBus:
         return path
 
     # Short lane names for sender labels ("blade-agy", not "blade-antigravity").
-    _LANE_ALIASES = {"antigravity": "agy", "claude-code": "claude", "claude-cli": "claude"}
+    _LANE_ALIASES = {"antigravity": "agy", "claude-code": "claude"}
+    # Claude Code reports which surface it runs on; the lane keeps the split so a
+    # desktop-app session and a terminal session on one box stay distinguishable.
+    _ENTRYPOINT_LANES = (("desktop", "claude-app"), ("cli", "claude-cli"), ("sdk", "claude-sdk"))
 
     @classmethod
     def _sender_lane(cls, supplied: Dict[str, Any]) -> Optional[str]:
@@ -998,7 +1447,8 @@ class NouGenMsgBus:
         Claude session as agy. No API-key guessing -- an unknown lane stays None."""
         lane = (supplied.get("lane") or os.environ.get("NOUGEN_LANE") or "").strip().lower()
         if not lane and (os.environ.get("CLAUDECODE") or os.environ.get("CLAUDE_CODE_ENTRYPOINT")):
-            lane = "claude"
+            entry = os.environ.get("CLAUDE_CODE_ENTRYPOINT", "").strip().lower()
+            lane = next((name for key, name in cls._ENTRYPOINT_LANES if key in entry), "claude")
         lane = lane or (os.environ.get("NOUGEN_AGENT") or "").strip().lower()
         if lane.startswith("nougen-"):
             lane = lane[len("nougen-"):]
@@ -1009,29 +1459,91 @@ class NouGenMsgBus:
         """'<node>-<lane>' when the lane is known, else the legacy 'nougen-<node>'."""
         return f"{machine}-{lane}" if lane else f"nougen-{machine}"
 
+    @staticmethod
+    def _is_genuine_forward(supplied: Dict[str, Any], local_node: str, current: str) -> bool:
+        """True only when the envelope plausibly arrived from another machine.
+
+        A bare non-empty relay_path is not enough: any local caller can type
+        one and claim to be any machine. A real hop shows the claimed origin as
+        the first entry and a previous hop that is not this machine as the
+        last. Anything else is re-stamped here and the claim kept as a
+        conflict. Envelopes are unsigned, so this blocks casual and accidental
+        spoofing, not a deliberate forger.
+        """
+        path = [str(p).strip().lower() for p in (supplied.get("relay_path") or []) if str(p).strip()]
+        claimed = str(supplied.get("machine") or supplied.get("node") or "").strip().lower()
+        if not path or not claimed or path[0] != claimed:
+            return False
+        local = {local_node.lower(), str(current or "").lower()}
+        return path[-1] not in local
+
     @classmethod
-    def _origin_envelope(cls, supplied: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    def _origin_envelope(cls, supplied: Optional[Dict[str, Any]] = None,
+                         forwarded: bool = False) -> Dict[str, Any]:
         """Build a provenance envelope without inventing missing session identity."""
         supplied = dict(supplied or {})
-        current = get_current_node()
+        current = current_machine_id()
         lane = cls._sender_lane(supplied)
         if lane:
             # Bookkeeping only: record that this lane spoke, for reply routing.
             # Nothing here changes where a message is delivered.
             from .lane_presence import default_presence
             default_presence().heartbeat(lane, time.time())
-        claimed_machine = supplied.get("machine")
+        from .machine import check_asserted_node, sender_identity
+        ident = sender_identity()
+        claimed_machine = supplied.get("machine") or supplied.get("node")
         conflicts = list(supplied.get("conflicts") or [])
-        if claimed_machine and claimed_machine != current:
-            conflicts.append({"field": "machine", "claimed": claimed_machine,
-                              "transport_observed": current})
+        # A forwarded envelope already carries a relay_path stamped by the
+        # origin box; only then is its machine/original_sender the truth.
+        # Otherwise this process IS the origin, and a caller-typed node is a
+        # claim: logged as a conflict, never used as the sender.
+        # Only the receiving end of a NouGenMsg hop (tools/nougenmsg.py decoding
+        # --origin-b64) passes forwarded=True. MCP tools, kaedra and other local
+        # callers hand in origin dicts directly and are always re-stamped,
+        # whatever relay_path they carry.
+        # forwarded=True only comes from a receiver that got this envelope from
+        # another box (the ssh hop CLI, or the node's authenticated HTTP
+        # receiver). Such a message is never this box's own: keep the sender's
+        # claim, marked unverified, and never stamp the receiver onto it.
+        # Before this, a peer message reaching blade via HTTP was labelled
+        # "blade-claude", hiding every sender behind the receiving box.
+        forwarded = bool(forwarded)
+        if forwarded:
+            path = [str(x).strip().lower() for x in (supplied.get("relay_path") or []) if str(x).strip()]
+            inferred = "" if (claimed_machine or path) else (node_for_peer(getattr(PEER, "addr", "")) or "")
+            sender_machine = claimed_machine or (path[0] if path else "") or inferred or "unknown"
+            sender_id = supplied.get("machine_id") or "unknown"
+            if path and claimed_machine and not cls._is_genuine_forward(supplied, ident["node"], current):
+                conflicts.append({"field": "relay_path", "claimed": claimed_machine,
+                                  "relay_path": path})
+        else:
+            sender_machine = ident["node"]
+            sender_id = ident["machine_id"]
+            if check_asserted_node(claimed_machine):
+                # Same record shape consumers already read; the resolved
+                # sender is what goes in "machine", never the claim.
+                conflicts.append({"field": "machine", "claimed": claimed_machine,
+                                  "transport_observed": sender_machine})
         session_id = supplied.get("session_id")
+        session_title = supplied.get("session_title")
+        if not forwarded and not _tenant_scope():
+            # This process is the origin: discover who is speaking instead of
+            # waiting to be told. A forwarded envelope keeps its upstream
+            # session fields untouched; the receiver never stamps its own.
+            session_id = session_id or resolve_session() or None
+            session_title = session_title or (resolve_session_title(session_id or "") or None)
         return {
             "id": supplied.get("id"),
             "session_id": session_id,
-            "session_title": supplied.get("session_title"),
-            "machine": claimed_machine or current,
-            "coach": supplied.get("coach") or coach_for_machine(claimed_machine or current),
+            "session_title": session_title,
+            "machine": sender_machine,
+            "machine_id": sender_id,
+            "node_source": None if forwarded else ident["node_source"],
+            # "stamped": this process resolved the sender itself.
+            # "forwarded-unverified": kept from an upstream hop; envelopes are
+            # not signed, so a forward is plausible, never proven.
+            "origin_trust": "forwarded-unverified" if forwarded else "stamped",
+            "coach": supplied.get("coach") or coach_for_machine(sender_machine),
             "transport_machine": current,
             "lane": lane,
             "transport": supplied.get("transport") or "nougenmsg",
@@ -1042,7 +1554,10 @@ class NouGenMsgBus:
             # traffic reaching phoebus read as nougen-phoebus, origin.machine
             # phoebus. The content carried the origin; the envelope did not,
             # so cross-machine provenance was unrecoverable after one hop.
-            "original_sender": supplied.get("original_sender") or cls.sender_label(current, lane),
+            # A caller-chosen label (e.g. "codex-mac-mini") is kept as a label,
+            # but "machine"/"machine_id" above are always the stamp, and
+            # display_sender() shows both when they disagree.
+            "original_sender": supplied.get("original_sender") or cls.sender_label(sender_machine, lane),
             "relay_path": cls._extend_relay_path(supplied.get("relay_path"), current),
             "trigger_source": supplied.get("trigger_source") or os.environ.get("NOUGEN_TRIGGER_SOURCE", "direct_dispatch"),
             "correlation_id": supplied.get("correlation_id"),
@@ -1058,10 +1573,11 @@ class NouGenMsgBus:
     @classmethod
     def live_ping(cls, target: str, text: str, node: Optional[str] = None,
                   origin: Optional[Dict[str, Any]] = None,
-                  models_async: bool = False) -> Dict[str, Any]:
+                  models_async: bool = False,
+                  forwarded: bool = False) -> Dict[str, Any]:
         target = target.lower()
         results = {}
-        envelope = cls._origin_envelope(origin)
+        envelope = cls._origin_envelope(origin, forwarded=forwarded)
         # 'ollama:gemma4:31b-cloud' -> family 'ollama', model 'gemma4:31b-cloud'
         family, _, model = target.partition(":")
         family = normalize_fleet_node(family)
@@ -1151,7 +1667,7 @@ class NouGenMsgBus:
                     """, (
                         msg_id,
                         envelope.get("timestamp") or time.time(),
-                        envelope.get("machine") or get_current_node(),
+                        envelope.get("machine") or current_machine_id(),
                         envelope.get("original_sender") or envelope.get("lane") or "agent",
                         node or get_current_node(),
                         target,
@@ -1221,7 +1737,7 @@ class NouGenMsgBus:
 
     _REMOTE_SCRIPTS = {
         "blade": "python %USERPROFILE%/Watchtower/NouGen/NouGenShards-push-main/tools/nougenmsg.py",
-        "whoart": "python %USERPROFILE%/Outpost/NouGen/tools/nougenmsg.py",
+        "whoart": "python %USERPROFILE%/.nougen/src/nougenshards/tools/nougenmsg.py",
     }
     # A bare `python3` is a coin flip on a box with more than one interpreter.
     # phoebus has /usr/bin/python3 (3.9, numpy present) and
@@ -1312,8 +1828,10 @@ class NouGenMsgBus:
     @classmethod
     def emit_node(cls, node: str, target: str, text: str,
                   origin: Optional[Dict[str, Any]] = None,
-                  audience: Optional[str] = None) -> Dict[str, Any]:
+                  audience: Optional[str] = None,
+                  forwarded: bool = False) -> Dict[str, Any]:
         """Dispatches message specifically to a target node.
+        forwarded: True only when this box received the message from another box.
         audience: persona scope; when resolvable, a one-line contract header prefixes the body."""
         header = cls.persona_header(audience)
         if header and not text.startswith("[persona "):
@@ -1326,9 +1844,10 @@ class NouGenMsgBus:
         if node in ["local", curr]:
             # No shell is involved locally, so the body needs no encoding or
             # shipping — deliver it verbatim.
-            return {curr: cls.live_ping(target=target, text=text, origin=origin)}
+            return {curr: cls.live_ping(target=target, text=text, origin=origin,
+                                        forwarded=forwarded)}
 
-        envelope = cls._origin_envelope(origin)
+        envelope = cls._origin_envelope(origin, forwarded=forwarded)
         origin_b64 = base64.urlsafe_b64encode(
             json.dumps(envelope, separators=(",", ":")).encode("utf-8")
         ).decode("ascii").rstrip("=")
@@ -1374,7 +1893,8 @@ class NouGenMsgBus:
                    origin: Optional[Dict[str, Any]] = None,
                    audience: Optional[str] = None,
                    background: bool = False,
-                   nodes: Optional[List[str]] = None) -> Dict[str, Any]:
+                   nodes: Optional[List[str]] = None,
+                   forwarded: bool = False) -> Dict[str, Any]:
         """Dispatches message across all nodes in the fleet (persona header applied once, here).
 
         nodes: the peers to reach, when the caller resolved the group from the live
@@ -1391,7 +1911,7 @@ class NouGenMsgBus:
             text = header + "\n" + text
         curr = get_current_node()
         results = {curr: cls.live_ping(target=target, text=text, origin=origin,
-                                       models_async=background)}
+                                       models_async=background, forwarded=forwarded)}
         fleet_nodes = {local_node(), *configured_fleet_nodes()}
         # A standalone/external clone has no private fleet to broadcast into;
         # only fan out to the other two boxes when this IS one of them.
@@ -1403,7 +1923,7 @@ class NouGenMsgBus:
             def _fan_out(peers=tuple(nodes)):
                 for n in peers:
                     try:
-                        res = cls.emit_node(n, target, text, origin=origin)
+                        res = cls.emit_node(n, target, text, origin=origin, forwarded=forwarded)
                         bad = {k: v for k, v in (res or {}).items() if isinstance(v, str) and v.startswith("Error")}
                         if bad:
                             print(f"[nougenmsg] background fan-out to {n} failed: {bad}", file=sys.stderr, flush=True)
@@ -1418,7 +1938,7 @@ class NouGenMsgBus:
         if len(nodes) > 1:
             from concurrent.futures import ThreadPoolExecutor, as_completed
             with ThreadPoolExecutor(max_workers=len(nodes)) as pool:
-                futures = {pool.submit(cls.emit_node, n, target, text, origin=origin): n for n in nodes}
+                futures = {pool.submit(cls.emit_node, n, target, text, origin=origin, forwarded=forwarded): n for n in nodes}
                 for fut in as_completed(futures):
                     n = futures[fut]
                     try:
@@ -1429,7 +1949,7 @@ class NouGenMsgBus:
         else:
             for n in nodes:
                 try:
-                    res = cls.emit_node(n, target, text, origin=origin)
+                    res = cls.emit_node(n, target, text, origin=origin, forwarded=forwarded)
                     results.update(res)
                 except Exception as e:
                     results[n] = f"Error: {e}"
@@ -1440,7 +1960,8 @@ class NouGenMsgBus:
     def send_resolved(cls, target: str, text: str,
                       origin: Optional[Dict[str, Any]] = None,
                       audience: Optional[str] = None,
-                      background: bool = False) -> Dict[str, Any]:
+                      background: bool = False,
+                      forwarded: bool = False) -> Dict[str, Any]:
         """Resolve ``target`` against the live table and send to exactly what it names.
 
         The one dispatch for the CLI, the MCP tools and app.py. An unknown or
@@ -1448,6 +1969,8 @@ class NouGenMsgBus:
         only fan-out; every other delivery goes to its own (node, lane) once, so a
         lane resolved to another node is never re-read as "everyone here".
         """
+        # Only pass the flag when set, so callers/fakes predating it keep working.
+        fwd = {"forwarded": True} if forwarded else {}
         res = resolve_target(target)
         if not res.ok:
             return {"delivered": False, "status": "not_resolvable", "reason": res.reason,
@@ -1458,7 +1981,7 @@ class NouGenMsgBus:
         if res.kind == "group":
             peers = sorted({d.node for d in res.deliveries} - here)
             results = cls.emit_fleet(text=text, target="all", origin=origin, audience=audience,
-                                     background=background, nodes=peers)
+                                     background=background, nodes=peers, **fwd)
             return {"resolution": res.as_dict(), "results": results}
         routes, seen = [], set()
         for d in res.deliveries:
@@ -1473,14 +1996,14 @@ class NouGenMsgBus:
         remote = [r for r in routes if r[0] != curr]
         for node, agent in routes:
             if node == curr:
-                results.update(cls.emit_node(node, agent, text, origin=origin, audience=audience))
+                results.update(cls.emit_node(node, agent, text, origin=origin, audience=audience, **fwd))
         if background and remote:
             def _fan_out(todo=tuple(remote)):
                 # Same contract as emit_fleet's background fan-out: a failed or raising
                 # send is reported on stderr (the node's err log), never swallowed.
                 for node, agent in todo:
                     try:
-                        res = cls.emit_node(node, agent, text, origin=origin, audience=audience)
+                        res = cls.emit_node(node, agent, text, origin=origin, audience=audience, **fwd)
                         bad = {k: v for k, v in (res or {}).items()
                                if isinstance(v, str) and v.startswith("Error")}
                         if bad:
@@ -1497,7 +2020,7 @@ class NouGenMsgBus:
                                  "failure_report": "stderr of the sending process"}
         else:
             for node, agent in remote:
-                results.update(cls.emit_node(node, agent, text, origin=origin, audience=audience))
+                results.update(cls.emit_node(node, agent, text, origin=origin, audience=audience, **fwd))
         return {"resolution": res.as_dict(), "results": results}
 
     @classmethod
@@ -1675,6 +2198,39 @@ class NouGenMsgBus:
         return count
 
     @classmethod
+    def ack_message(cls, message_id: str, target: str = "antigravity") -> int:
+        """Archive only the inbox file(s) with this exact message_id."""
+        if not message_id or target not in ("antigravity", "codex"):
+            raise ValueError("message_id is required and target must be antigravity or codex")
+
+        # Same identity-scoped resolution read_inbox uses, so an id shown by the
+        # reader is acked in the inbox it was read from (tenant root, or an
+        # owner override such as NOUGEN_CODEX_INBOX), never a hardcoded path.
+        inbox_dirs = _agy_inbox_dirs() if target == "antigravity" else _codex_inbox_dirs()
+
+        archived = 0
+        for inbox_dir in inbox_dirs:
+            if not os.path.isdir(inbox_dir):
+                continue
+            archive_dir = os.path.join(inbox_dir, "archive")
+            for path in glob.glob(os.path.join(inbox_dir, "*.json")):
+                try:
+                    with open(path, "r", encoding="utf-8") as fp:
+                        data = json.load(fp)
+                except (OSError, json.JSONDecodeError):
+                    continue
+                if not isinstance(data, dict) or data.get("message_id") != message_id:
+                    continue
+
+                os.makedirs(archive_dir, exist_ok=True)
+                destination = os.path.join(archive_dir, os.path.basename(path))
+                if os.path.exists(destination):
+                    raise FileExistsError(f"archive already contains {os.path.basename(path)}")
+                shutil.move(path, destination)
+                archived += 1
+        return archived
+
+    @classmethod
     def _get_msg_index_db(cls) -> str:
         base = _home()
         cache_dir = os.path.join(base, "cache")
@@ -1780,8 +2336,22 @@ class NouGenMsgBus:
             conn = sqlite3.connect(cls._get_msg_index_db(), timeout=1.0)
             conn.execute("PRAGMA busy_timeout=1000")
             cls._init_msg_fts5(conn)
+            # Take the write lock BEFORE snapshotting what is indexed. Without it two overlapping
+            # cold builds both see a file as new and both INSERT its FTS row (messages_fts has no
+            # unique key), so duplicates crowd the LIMIT and searches return fewer than asked for.
+            # If another builder holds the lock, search what is already indexed and report the
+            # index as incomplete; the next query resumes.
+            have_lock = True
+            try:
+                if conn.in_transaction:
+                    conn.commit()
+                conn.execute("BEGIN IMMEDIATE")
+            except sqlite3.OperationalError:
+                have_lock = False
+                index_complete = False
+                timed_out_sources.update(checked_sources)
             indexed = {str(path): float(mtime) for path, mtime in conn.execute("SELECT file_path, mtime FROM messages_meta")}
-            pending = [(path, mtime) for path, mtime in all_files if indexed.get(path) != mtime]
+            pending = [(path, mtime) for path, mtime in all_files if indexed.get(path) != mtime] if have_lock else []
             for offset, (fpath, mtime) in enumerate(pending):
                 if time.monotonic() - t_start >= max(0.05, timeout_s):
                     index_complete = False
@@ -1797,7 +2367,11 @@ class NouGenMsgBus:
                     source = str(data.get("source") or data.get("origin") or "")
                     sender = str(data.get("sender") or data.get("agent") or "")
                     body = raw.decode("utf-8", errors="replace")
-                    conn.execute("DELETE FROM messages_fts WHERE file_path = ?", (fpath,))
+                    # file_path is UNINDEXED in the FTS table, so this DELETE is a full scan.
+                    # Only pay it when the file was indexed before (a changed mtime);
+                    # a cold build over ~100k files would otherwise be O(n^2).
+                    if fpath in indexed:
+                        conn.execute("DELETE FROM messages_fts WHERE file_path = ?", (fpath,))
                     conn.execute("INSERT OR REPLACE INTO messages_meta (file_path, mtime, message_id, source, sender, timestamp) VALUES (?, ?, ?, ?, ?, ?)",
                                  (fpath, mtime, message_id, source, sender, data.get("timestamp")))
                     conn.execute("INSERT INTO messages_fts (file_path, message_id, source, sender, text) VALUES (?, ?, ?, ?, ?)",
@@ -2160,9 +2734,89 @@ def _registry_node_names() -> set:
     return _full_registry_node_names()
 
 
-def _self_node_name() -> str:
+def _nodes_registry_path() -> Path:
+    override = os.environ.get("NOUGEN_NODES_CONFIG", "").strip()
+    if override:
+        return Path(override).expanduser()
+    if os.environ.get("NOUGEN_FLEET_HOSTS_FILE", "").strip():
+        return fleet_hosts_path().parent / "nodes.json"
+    return Path.home() / ".nougen" / "nodes.json"
+
+
+def _name_key(value: Any) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", str(value or "").lower()).strip("-")
+
+
+def registry_node_for(*names: str) -> str:
+    """The transport node nodes.json files a hostname or alias under, or "".
+
+    A box whose hostname is only an alias of a fleet node (a Mac Mini reporting
+    "kushboygroups-mac-mini" that the registry files under "phoebus") must stamp
+    the registry's name, not the raw hostname. Names compare case-insensitively
+    and ignoring punctuation.
+
+    Two passes, so one entry can never steal another's identity:
+    1. the name IS a transport node (hostname "phoebus" is phoebus, even if some
+       earlier entry lists "phoebus" as an alias);
+    2. the name is an entry's machine, one of its aliases, or the first label of
+       its hostname-style ``ip`` or ``host``.
+    Coach names (``name``, ``coach``, the registry key) are deliberately not
+    machine identities: "Apollo" is a coach, and a box called apollo is not blade.
+    Malformed entries are skipped, never raised.
+    """
+    wanted = {_name_key(n) for n in names if n}
+    wanted.discard("")
+    if not wanted:
+        return ""
+    try:
+        configured = json.loads(_nodes_registry_path().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return ""
+    entries = []
+    for cfg in (configured.values() if isinstance(configured, dict) else ()):
+        if not isinstance(cfg, dict):
+            continue
+        transport = _name_key(cfg.get("transport_node"))
+        if transport:
+            entries.append((transport, cfg))
+    for transport, _cfg in entries:
+        if transport in wanted:
+            return transport
+    for transport, cfg in entries:
+        candidates = {_name_key(cfg.get("machine"))}
+        aliases = cfg.get("aliases")
+        if isinstance(aliases, (list, tuple)):
+            candidates.update(_name_key(a) for a in aliases if isinstance(a, str))
+        for field in ("ip", "host"):
+            value = cfg.get(field)
+            if isinstance(value, str) and value and not re.fullmatch(r"[0-9.:]+", value):
+                candidates.add(_name_key(value.split(".")[0]))
+        candidates.discard("")
+        if wanted & candidates:
+            return transport
+    return ""
+
+
+def current_machine_id() -> str:
+    """The name this box stamps on what it sends, on any computer or device.
+
+    A box listed in fleet_hosts.json keeps its fleet node name. Otherwise the
+    node registry (nodes.json) is asked whether this hostname is an alias of a
+    fleet node, so an aliased box keeps the fleet's name. Every other box (a new
+    laptop, a phone, a tenant's PC) is named at runtime from its own hostname or
+    a persisted device id, never the literal "standalone", so a reply always says
+    which machine it came from. Routing decisions still use get_current_node(),
+    whose "standalone" means "no fleet configured here".
+    """
     n = get_current_node()
-    return local_node() if not n or n == "standalone" else n
+    if n and n != "standalone":
+        return n
+    runtime = local_node()
+    return registry_node_for(runtime, resolve_origin_host()) or runtime
+
+
+def _self_node_name() -> str:
+    return current_machine_id()
 
 
 def note_lane_seen(lane: str, node: str, now: Optional[float] = None) -> bool:

@@ -109,7 +109,13 @@ def test_weights_change_bm25_scores(vault, monkeypatch):
     flat = core._keyword_retrieve("relay leg claim", limit=5,
                                   domain_key="global")
     assert flat, "seed shard must be found with flat weights"
-    assert default[0]["bm25_score"] != flat[0]["bm25_score"]
+    # Compare the SAME shard under both weightings. Position [0] is not stable: retrieval
+    # re-ranks after bm25, and on Windows a different seed shard can land first, one whose
+    # title does not match the query and so cannot react to the title weight.
+    title = "relay leg claim protocol"
+    default_hit = next(r for r in default if r["title"] == title)
+    flat_hit = next(r for r in flat if r["title"] == title)
+    assert default_hit["bm25_score"] != flat_hit["bm25_score"]
 
 
 def test_recall_metrics_math():
@@ -145,12 +151,34 @@ def test_seed_corpus_is_fixed():
     assert tiers.count("negative") == 4
 
 
+def _sqlite_has_dbstat():
+    """True when this interpreter's SQLite was built with the dbstat virtual table.
+
+    python.org Windows builds (seen: Python 3.11.0, SQLite 3.38.4) ship without it.
+    """
+    conn = sqlite3.connect(":memory:")
+    try:
+        conn.execute("SELECT count(*) FROM dbstat")
+        return True
+    except sqlite3.OperationalError:
+        return False
+    finally:
+        conn.close()
+
+
 def test_measure_sizes(vault):
     """Index-size tracking sees the vault and its FTS tables."""
     sizes = measure_sizes(vault)
     assert sizes["shards"] == 6
     assert sizes["total_bytes"] > 0
     assert sizes["bytes_per_shard"] > 0
+    if not _sqlite_has_dbstat():
+        # No dbstat in this SQLite build: the per-table figures cannot be measured.
+        # measure_sizes must say so and report nothing, never a made-up size.
+        assert sizes["dbstat_available"] is False
+        assert sizes["fts_tables"] == {}
+        assert sizes["shards_table_bytes"] == 0
+        return
     assert sizes["dbstat_available"] is True
     assert any(key.split(":", 1)[1].startswith("shards_fts")
                for key in sizes["fts_tables"])

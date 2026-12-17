@@ -1,0 +1,189 @@
+{
+  "doc": "arxiv-2607.26637-filesystem-memory.md",
+  "question": "In the RQ3 builder ladder on PersonaMem 128k, how do the three management-agent backbones' stores differ in shape, and what happens to answer correctness? What does the search-agent grid add?",
+  "model": "claude-haiku-5-5",
+  "prices": {
+    "in": 1.0,
+    "out": 5.0,
+    "read": 0.1,
+    "write": 2.0
+  },
+  "rounds": 2,
+  "arms": {
+    "ngs": [
+      {
+        "input": 4,
+        "cache_write": 5188,
+        "cache_read": 0,
+        "output": 551,
+        "stop": "end_turn",
+        "text": "In the PersonaMem 128k builder ladder (Table 6), the three management agents produce very different store shapes. Nano fragments into 122 files across 12 directories, with 57 cross-references. Mini consolidates into just 2 files holding 210 heading sections, with 7 cross-references. gpt-5.4 shards into 105 files nested up to seven levels deep, with 233 cross-references, about thirty times mini's linking. Yet correctness stays in a narrow band: 73.8% for nano, 66.7% for mini, and 71.4% for gpt-5.4. That spread is about three questions out of 42, which is not monotone in model strength. Build effort also rises with strength (gpt-5.4 used 3,921 tool calls versus mini's 1,986) without improving answers. The management agent's capability thus buys a more elaborate store, not a more accurate one.\n\nThe search-agent grid (Table 7) adds the contrast. Holding the three stores fixed and varying the search agent, mean correctness rises monotonically, from about 62% under nano through 71% under mini to 79% under gpt-5.4. Reading, not writing, is where backbone strength pays here. The stronger search agent does not reward the elaborate store, though: gpt-5.4 scores best on the nano-built sprawl ",
+        "round": 1,
+        "cost": 0.013135
+      },
+      {
+        "input": 4,
+        "cache_write": 0,
+        "cache_read": 5188,
+        "output": 578,
+        "stop": "end_turn",
+        "text": "In the PersonaMem 128k builder ladder (Table 6), the three management-agent backbones produce very different stores. Nano fragments into 122 files across 12 directories with 57 cross-references. Mini consolidates into just two files, with 210 heading sections and 7 cross-references. gpt-5.4 shards into 105 files nested deeply, with 233 cross-references, roughly thirty times mini's linking. Yet answer correctness stays within a narrow band: 73.8% for nano, 66.7% for mini, and 71.4% for gpt-5.4. That spread is about three questions out of 42, and it is not monotone in model strength. The management agent's capability thus shapes organization style rather than answer quality, and the stronger builder mostly spends more effort (3,921 tool calls for gpt-5.4 versus 1,986 for mini) to produce a costlier store.\n\nThe search-agent grid (Table 7) adds the reading side. Holding the three stores fixed and varying the search agent, correctness rises monotonically with search-agent strength: about 62% under nano, 71% under mini, and 79% under gpt-5.4 on average. Search cost rises steeply, from under a cent per query at nano to 10\u201319 cents at gpt-5.4. The strongest search agent reads the consolida",
+        "round": 2,
+        "cost": 0.0034128
+      }
+    ],
+    "raw": [
+      {
+        "input": 4,
+        "cache_write": 84338,
+        "cache_read": 0,
+        "output": 509,
+        "stop": "end_turn",
+        "text": "In the RQ3 builder ladder on PersonaMem 128k (Table 6), the three management-agent backbones produce very different stores, but answer correctness barely moves:\n\n- **gpt-5.4-nano:** 122 files across 12 folders, 413 sections, 57 cross-references; correctness 73.8%.\n- **gpt-5.4-mini:** two files nesting 210 sections, with only 7 cross-references; correctness 66.7%.\n- **gpt-5.4:** 105 files nested up to seven levels, 561 sections, 233 cross-references; correctness 71.4%.\n\nThe correctness spread is about seven points, not monotone in model strength, and amounts to roughly three questions out of 42. The fixed mini search agent absorbs the large difference in store shape, so the management agent's strength shows up as organizational style rather than answer quality.\n\nThe search-agent grid (Table 7) varies the search agent over the same three stores. Here capability matters: mean correctness rises from about 62% under nano, to 71% under mini, to 79% under gpt-5.4. Reading is where backbone strength pays on this benchmark. The stronger search agent does not rescue the most elaborate store, though: gpt-5.4 scores 83.3% on the nano-built sprawl but only 71.4% on the gpt-5.4-built store. The ",
+        "round": 1,
+        "cost": 0.171225
+      },
+      {
+        "input": 4,
+        "cache_write": 0,
+        "cache_read": 84338,
+        "output": 522,
+        "stop": "end_turn",
+        "text": "In the RQ3 builder ladder on PersonaMem 128k, the three management-agent backbones produce structurally very different stores, while answer correctness stays in a narrow band.\n\n- **gpt-5.4-nano:** 122 files across 12 folders, 413 sections, 57 cross-references, 286 KB.\n- **gpt-5.4-mini:** 2 files consolidated with 210 sections, 7 cross-references, 151 KB.\n- **gpt-5.4:** 105 files across 4 folders, nested to depth seven, 561 sections, 233 cross-references, 340 KB.\n\nCorrectness is 73.8% (nano), 66.7% (mini), and 71.4% (gpt-5.4). This is not monotone in model strength and spans only about three questions out of 42. The management agent's strength therefore changes organizational style far more than answer quality.\n\nThe search-agent grid holds the three stores fixed and varies the search agent. Mean correctness rises from about 62 under nano, to 71 under mini, to 79 under gpt-5.4, so reading capability is where strength pays. The grid also shows that no store is rescued by a stronger searcher: gpt-5.4 scores 83.3 on the nano-built sprawl but only 71.4 on the gpt-5.4-built store. The elaborate 105-file store goes unrewarded under every search agent tested. Costs follow the search agent's",
+        "round": 2,
+        "cost": 0.011047800000000002
+      }
+    ]
+  },
+  "order": "shards-first",
+  "ngs_ingest": {
+    "ingested": 66,
+    "sections": [
+      "Filesystem Memory (bench) \u2014 Int",
+      "Filesystem Memory (bench) \u2014 ABSTRA",
+      "Filesystem Memory (bench) \u2014 1 INTRODUCTION \u2014 1",
+      "Filesystem Memory (bench) \u2014 1 INTRODUCTION \u2014 2",
+      "Filesystem Memory (bench) \u2014 1 INTRODUCTION \u2014 3",
+      "Filesystem Memory (bench) \u2014 2 FORMALIZING FILESYSTEM-BASED AGENT MEMORY \u2014 1",
+      "Filesystem Memory (bench) \u2014 2 FORMALIZING FILESYSTEM-BASED AGENT MEMORY \u2014 2",
+      "Filesystem Memory (bench) \u2014 2.1 THE MEMORY STO",
+      "Filesystem Memory (bench) \u2014 2.2 TOOL HARNESS AND AGENT ROL",
+      "Filesystem Memory (bench) \u2014 2.3 TWO INSTANTIATIONS, ONE STO",
+      "Filesystem Memory (bench) \u2014 2.4 WHAT IS HELD FIXED AND WHAT VARI",
+      "Filesystem Memory (bench) \u2014 3 EXPERIMENTAL SETUP \u2014 1",
+      "Filesystem Memory (bench) \u2014 3 EXPERIMENTAL SETUP \u2014 2",
+      "Filesystem Memory (bench) \u2014 3 EXPERIMENTAL SETUP \u2014 3",
+      "Filesystem Memory (bench) \u2014 4 RESULTS AND ANALYS",
+      "Filesystem Memory (bench) \u2014 4.1 WHAT STORES AGENTS BUILD (RQ1) \u2014 1",
+      "Filesystem Memory (bench) \u2014 4.1 WHAT STORES AGENTS BUILD (RQ1) \u2014 2",
+      "Filesystem Memory (bench) \u2014 4.1 WHAT STORES AGENTS BUILD (RQ1) \u2014 3",
+      "Filesystem Memory (bench) \u2014 4.2 MEMORY SHAPE AND RETRIEVAL (RQ2) \u2014 1",
+      "Filesystem Memory (bench) \u2014 4.2 MEMORY SHAPE AND RETRIEVAL (RQ2) \u2014 2",
+      "Filesystem Memory (bench) \u2014 4.3 BACKBONE MODEL CAPABILITY (RQ3) \u2014 1",
+      "Filesystem Memory (bench) \u2014 4.3 BACKBONE MODEL CAPABILITY (RQ3) \u2014 2",
+      "Filesystem Memory (bench) \u2014 4.4 SUSTAINABILITY AS MEMORY GROWS (RQ4) \u2014 1",
+      "Filesystem Memory (bench) \u2014 4.4 SUSTAINABILITY AS MEMORY GROWS (RQ4) \u2014 2",
+      "Filesystem Memory (bench) \u2014 4.4 SUSTAINABILITY AS MEMORY GROWS (RQ4) \u2014 3",
+      "Filesystem Memory (bench) \u2014 4.5 HARNESS EFFECTS (RQ5) \u2014 1",
+      "Filesystem Memory (bench) \u2014 4.5 HARNESS EFFECTS (RQ5) \u2014 2",
+      "Filesystem Memory (bench) \u2014 5 CONCLUSI",
+      "Filesystem Memory (bench) \u2014 ACKNOWLEDGEMEN",
+      "Filesystem Memory (bench) \u2014 REFERENCES \u2014 1",
+      "Filesystem Memory (bench) \u2014 REFERENCES \u2014 2",
+      "Filesystem Memory (bench) \u2014 A PROMP",
+      "Filesystem Memory (bench) \u2014 A.1 MANAGEMENT AGENT (BUILDER) PROMPT \u2014 1",
+      "Filesystem Memory (bench) \u2014 A.1 MANAGEMENT AGENT (BUILDER) PROMPT \u2014 2",
+      "Filesystem Memory (bench) \u2014 A.1 MANAGEMENT AGENT (BUILDER) PROMPT \u2014 3",
+      "Filesystem Memory (bench) \u2014 A.2 REORGANIZER PROMPT (REORGANIZED STORE) \u2014 1",
+      "Filesystem Memory (bench) \u2014 A.2 REORGANIZER PROMPT (REORGANIZED STORE) \u2014 2",
+      "Filesystem Memory (bench) \u2014 A.2 REORGANIZER PROMPT (REORGANIZED STORE) \u2014 3",
+      "Filesystem Memory (bench) \u2014 A.3 SEARCH AGENT PROMPTS (ONE PER MEMORY VARIANT) \u2014 1",
+      "Filesystem Memory (bench) \u2014 A.3 SEARCH AGENT PROMPTS (ONE PER MEMORY VARIANT) \u2014 2",
+      "Filesystem Memory (bench) \u2014 A.3 SEARCH AGENT PROMPTS (ONE PER MEMORY VARIANT) \u2014 3",
+      "Filesystem Memory (bench) \u2014 A.3 SEARCH AGENT PROMPTS (ONE PER MEMORY VARIANT) \u2014 4",
+      "Filesystem Memory (bench) \u2014 A.3 SEARCH AGENT PROMPTS (ONE PER MEMORY VARIANT) \u2014 5",
+      "Filesystem Memory (bench) \u2014 A.4 JUDGE PROMPTS (ANSWER GRADIN",
+      "Filesystem Memory (bench) \u2014 A.5 SKILL-SETTING PROMPTS \u2014 1",
+      "Filesystem Memory (bench) \u2014 A.5 SKILL-SETTING PROMPTS \u2014 2",
+      "Filesystem Memory (bench) \u2014 A.5 SKILL-SETTING PROMPTS \u2014 3",
+      "Filesystem Memory (bench) \u2014 A.5 SKILL-SETTING PROMPTS \u2014 4",
+      "Filesystem Memory (bench) \u2014 A.5 SKILL-SETTING PROMPTS \u2014 5",
+      "Filesystem Memory (bench) \u2014 B EXAMPLE MEMORY FILESYSTE",
+      "Filesystem Memory (bench) \u2014 C.1 CONFIGURATI",
+      "Filesystem Memory (bench) \u2014 C.2 BENCHMARK DATA PROVENAN",
+      "Filesystem Memory (bench) \u2014 C.3 FIXED SEARCH PROMP",
+      "Filesystem Memory (bench) \u2014 C.4 TOOL DESCRIPTIONS AND SCHEMAS \u2014 1",
+      "Filesystem Memory (bench) \u2014 C.4 TOOL DESCRIPTIONS AND SCHEMAS \u2014 2",
+      "Filesystem Memory (bench) \u2014 C.5 COST ACCOUNTI",
+      "Filesystem Memory (bench) \u2014 C.6 SKILL-SETTING CONFIGURATI",
+      "Filesystem Memory (bench) \u2014 D.1 WHY THE AGENT-CURATED STORE FAILS ON PERSONA MEM 3",
+      "Filesystem Memory (bench) \u2014 D.2 LOCOMO GOLD-DEFECT CATALOG AND FILTERED SCOR",
+      "Filesystem Memory (bench) \u2014 D.3 HARNESS AXIS: BUILD-SIDE EFFORT (RQ",
+      "Filesystem Memory (bench) \u2014 D.4 HIERARCHY METRICS: DEFINITIONS AND FULL PAN",
+      "Filesystem Memory (bench) \u2014 D.5 SKILL SETTING: SUCCESS BY GOAL FAMI",
+      "Filesystem Memory (bench) \u2014 D.6 SKILL SETTING: DEPLOYMENT COST BY ROLE AND ABSOLUTE COMPU",
+      "Filesystem Memory (bench) \u2014 D.7 GROWTH ATL",
+      "Filesystem Memory (bench) \u2014 E USE OF AI ASSISTANTS FOR ILLUSTRATIVE FIGURES \u2014 1",
+      "Filesystem Memory (bench) \u2014 E USE OF AI ASSISTANTS FOR ILLUSTRATIVE FIGURES \u2014 2"
+    ]
+  },
+  "recalled_chars": 14628,
+  "recall": {
+    "source": "ngs",
+    "k": 5,
+    "token_budget": 4000,
+    "token_budget_unit": "engine tokens (chars/4 estimate); 4000 tokens is the same NUMBER as the fleet's 4000-char budget but ~4x the chars. R4: the budget binds, not k -- hits are returned in rank order until it is spent, past k when it allows; a fact that does not fit full is skipped for a smaller one that does, and a title-only stub is returned only for the highest-ranked deferred facts needed to reach k.",
+    "query": "builder ladder nano mini gpt-5.4 files cross-references correctness search agent grid",
+    "abstained": 0,
+    "arms_complete": 14,
+    "timed_out": 0,
+    "tokens_used": 3763,
+    "tokens_budget": 4000,
+    "best_confidence": 0.9,
+    "min_confidence": 0.35,
+    "confidence_calibrated": 0,
+    "hits": [
+      {
+        "title": "Filesystem Memory (bench) \u2014 4.3 BACKBONE MODEL CAPABILITY (RQ3) \u2014 1",
+        "score": 3.70767,
+        "confidence": 0.9,
+        "tokens": 1473,
+        "stub": 0
+      },
+      {
+        "title": "Filesystem Memory (bench) \u2014 4.2 MEMORY SHAPE AND RETRIEVAL (RQ2) \u2014 2",
+        "score": 2.53382,
+        "confidence": 0.7,
+        "tokens": 866,
+        "stub": 0
+      },
+      {
+        "title": "Filesystem Memory (bench) \u2014 4.3 BACKBONE MODEL CAPABILITY (RQ3) \u2014 2",
+        "score": 2.23886,
+        "confidence": 0.7,
+        "tokens": 1392,
+        "stub": 0
+      },
+      {
+        "title": "Filesystem Memory (bench) \u2014 3 EXPERIMENTAL SETUP \u2014 2",
+        "score": 2.19072,
+        "confidence": 0.7,
+        "tokens": 14,
+        "stub": 1
+      },
+      {
+        "title": "Filesystem Memory (bench) \u2014 4.1 WHAT STORES AGENTS BUILD (RQ1) \u2014 3",
+        "score": 1.93568,
+        "confidence": 0.7,
+        "tokens": 18,
+        "stub": 1
+      }
+    ]
+  },
+  "totals": {
+    "ngs": 0.0165478,
+    "raw": 0.18227279999999998,
+    "ratio": 11.014926455480484,
+    "saved_pct": 90.92141010617053
+  }
+}

@@ -1,0 +1,96 @@
+{
+  "doc": "instagram-reel-DdXeJC-PRD.md",
+  "question": "Which AI-model/API credit offers are listed, and for how much each?",
+  "model": "claude-haiku-5-5",
+  "prices": {
+    "in": 1.0,
+    "out": 5.0,
+    "read": 0.1,
+    "write": 2.0
+  },
+  "rounds": 2,
+  "arms": {
+    "ngs": [
+      {
+        "input": 4,
+        "cache_write": 1345,
+        "cache_read": 0,
+        "output": 606,
+        "stop": "end_turn",
+        "text": "Three offers in the list are AI model or API credits:\n\n1. **Anthropic: $100,000.** Free Claude API credits and higher rate limits for eligible startups. Open to all.\n2. **Mistral AI: $30,000.** Listed as approximately \u20ac30,000 in credits for La Plateforme, plus cohort mentorship. VC-backed.\n3. **Runware [PARTNER]: $30,000.** Listed as \"AI / Infrastructure,\" offering up to $30K in API credits for image, video, audio, LLM, and 3D generation. Open to all.\n\nAWS ($100,000) is categorized as Cloud, though its description mentions \"AI model credits,\" so it's borderline and I've excluded it.\n\nThe reel's $1.5M headline doesn't match the list, whose 16 header amounts add up to $1,785,000. Runware is marked as a partner, so its entry may be promotional. The eligibility conditions for each offer are not given in the reel's summaries, so they should be verified with each provider before relying on them.",
+        "round": 1,
+        "cost": 0.005724
+      },
+      {
+        "input": 4,
+        "cache_write": 0,
+        "cache_read": 1345,
+        "output": 492,
+        "stop": "end_turn",
+        "text": "Three offers are AI model or API credits:\n\n1. **Anthropic: $100,000.** Listed as \"AI models / API,\" offering free Claude API credits and higher rate limits for startups.\n2. **Mistral AI: $30,000.** Listed as \"AI models / API,\" offering approximately \u20ac30,000 in credits for La Plateforme, plus cohort mentorship.\n3. **Runware [PARTNER]: $30,000.** Listed as \"AI / Infrastructure,\" offering up to $30K in API credits for its unified AI inference API.\n\nTwo related offers are not counted as AI-model/API credits:\n\n- **AWS ($100,000)** is categorized as Cloud. Its description mentions \"AI model credits via...\", but the offer is primarily AWS Activate cloud credits.\n- **Databricks ($50,000)** is categorized as Data & AI and describes credits for data and AI workloads, not specifically model or API access.",
+        "round": 2,
+        "cost": 0.0025985
+      }
+    ],
+    "raw": [
+      {
+        "input": 4,
+        "cache_write": 1335,
+        "cache_read": 0,
+        "output": 519,
+        "stop": "end_turn",
+        "text": "Based on the document, these are the AI-model/API credit offers:\n\n1. **Anthropic: $100,000**. Categorized as \"AI models / API,\" offering free Claude API credits and the highest rate limits for eligible startups.\n2. **Mistral AI: $30,000**. Categorized as \"AI models / API,\" offering approximately \u20ac30,000 in credits for La Plateforme, plus cohort mentorship.\n\nTwo other entries are borderline:\n\n- **Runware [PARTNER]: $30,000**. Categorized as \"AI / Infrastructure\" rather than \"AI models / API,\" but its description is a unified AI inference API offering up to $30K in API credits.\n- **AWS: $100,000**. Categorized as \"Cloud,\" but its description mentions \"AI model credits via...\" (truncated) as part of AWS Activate.\n\nThe document doesn't state the total for AI-model/API offers, though the two clear cases sum to $130,000 (or $160,000 with Runware).",
+        "round": 1,
+        "cost": 0.005269
+      },
+      {
+        "input": 4,
+        "cache_write": 0,
+        "cache_read": 1335,
+        "output": 657,
+        "stop": "end_turn",
+        "text": "Under the \"AI models / API\" category, the document lists two offers:\n\n1. **Anthropic: $100,000.** The description says \"free Claude API credits and Anthropic's highest rate limits for startups founded in the...\" (truncated). It is marked \"Open to All.\"\n2. **Mistral AI: $30,000.** The description says it \"Provides approximately \u20ac30,000 in credits for La Plateforme plus cohort mentorship through their 6-month...\" (truncated). The header shows $30,000, though the description gives the amount in euros. It is marked \"VC-Backed.\"\n\nTwo other entries are AI-related but not in that category:\n\n- **Runware [PARTNER]: $30,000**, labeled \"AI / Infrastructure.\" Its description calls it a \"unified AI inference API\" offering \"up to $30K in API credits.\" It is marked \"Open to All.\" It could reasonably be counted as an AI API offer, but the document does not place it in the \"AI models / API\" category.\n- **AWS: $100,000**, labeled \"Cloud.\" Its description mentions \"AI model credits via...\" (truncated), but it is categorized as cloud.",
+        "round": 2,
+        "cost": 0.0034225
+      }
+    ]
+  },
+  "order": "raw-first",
+  "ngs_ingest": {
+    "ingested": 1,
+    "sections": [
+      "Instagram reel DdXeJC-PRD \u2014 Int"
+    ]
+  },
+  "recalled_chars": 3107,
+  "recall": {
+    "source": "ngs",
+    "k": 5,
+    "token_budget": 4000,
+    "token_budget_unit": "engine tokens (chars/4 estimate); 4000 tokens is the same NUMBER as the fleet's 4000-char budget but ~4x the chars. R4: the budget binds, not k -- hits are returned in rank order until it is spent, past k when it allows; a fact that does not fit full is skipped for a smaller one that does, and a title-only stub is returned only for the highest-ranked deferred facts needed to reach k.",
+    "query": "Which AI-model/API credit offers are listed, and for how much each?",
+    "abstained": 0,
+    "arms_complete": 14,
+    "timed_out": 0,
+    "tokens_used": 819,
+    "tokens_budget": 4000,
+    "best_confidence": 0.9,
+    "min_confidence": 0.35,
+    "confidence_calibrated": 0,
+    "hits": [
+      {
+        "title": "Instagram reel DdXeJC-PRD \u2014 Int",
+        "score": 3.80146,
+        "confidence": 0.9,
+        "tokens": 819,
+        "stub": 0
+      }
+    ]
+  },
+  "totals": {
+    "ngs": 0.0083225,
+    "raw": 0.008691500000000001,
+    "ratio": 1.04433763893061,
+    "saved_pct": 4.245527239256763
+  }
+}

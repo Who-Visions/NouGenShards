@@ -417,7 +417,8 @@ def ask_dav1d_persona(
     """
     import json
     import urllib.request
-    from nougen_shards.agents import OLLAMA_HOST
+    from nougen_shards.agents import live_ollama_host
+    OLLAMA_HOST = live_ollama_host()
 
     host_label = _get_host_label()
     limit = _persona_timeout(timeout)

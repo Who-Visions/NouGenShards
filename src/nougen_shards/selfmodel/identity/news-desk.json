@@ -1,0 +1,12 @@
+{
+  "agent": "news-desk",
+  "about": "Role identity for NouGen News desk chairs. Presentation bands are not written here: they are derived at run time from each chair's approved reference takes, the same way style-lock derives its bands.",
+  "presentation": {
+    "dimensions": {
+      "tempo_wpm": {"weight": 2},
+      "pitch_var": {"weight": 1},
+      "loudness_lufs": {"weight": 1}
+    },
+    "repetition_max": 0.5
+  }
+}

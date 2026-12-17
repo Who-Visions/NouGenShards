@@ -2,11 +2,11 @@
 Open-World Evolution Engine (OpenSkill Implementation).
 Bootstraps skills and verification signals from open-world resources.
 
-EXPERIMENTAL / PREVIEW: the knowledge-acquisition and virtual-verification stages
-below are currently simulated stubs, not a live open-world research + verification
-loop. The scaffolding mirrors the OpenSkill design so it can be wired to real
-retrieval (Exa / deep research) and real test generation later. Do not present
-this as production self-evolution.
+This module is the SEED stage: it grounds a first draft of a skill in real shard
+retrieval and semantic invariants and writes it as a candidate. It does not decide
+whether a skill is good. Promotion is decided only by ``evolve_loop``: deterministic
+checks on real tasks, a keyed search/sealed split, an exact sign test at alpha/budget,
+behavioral contracts, canary rollback, and write-back to Shards, Dream and Destiny.
 """
 
 import hashlib
@@ -104,7 +104,7 @@ class EvolutionEngine:
         The core OpenSkill loop: Acquire -> Refine -> Verify -> Deploy.
         """
         if not isinstance(instruction, str) or not instruction.strip():
-            return {"verified": False, "experimental": True,
+            return {"verified": False, "stage": "seed",
                     "error": "A nonempty skill instruction is required."}
         # 1. Acquire
         grounding = self.acquire_knowledge(instruction)
@@ -112,9 +112,9 @@ class EvolutionEngine:
         # 2. Build Verifier
         virtual_task = self.build_virtual_task(instruction, grounding)
         
-        # 3. Refine (Simulated)
+        # 3. Draft the seed (refinement happens in evolve_loop, against real tasks)
         if self.verbose:
-            print("[*] Evolution: Refining skill against virtual verifier...")
+            print("[*] Evolution: Drafting seed skill for gated evolution...")
         # Frontmatter is not decoration: the skill registry reads `name` and
         # `description` to decide which skills govern a task. A skill written
         # without it is discoverable but never matches, so it never gets used.
@@ -174,12 +174,14 @@ class EvolutionEngine:
                 "skill_id": skill_id,
                 "path": str(skill_path),
                 "verified": True,
-                "experimental": True,
-                "grounding_source": "Open-World Intelligence Wing (simulated)"
+                "stage": "seed",
+                "promoted": False,
+                "next": "nougen evolve loop --skill <id> decides promotion on sealed held-out tasks",
+                "grounding_source": "NouGenShards substrate + semantic invariants"
             }
 
-        return {"verified": False, "experimental": True,
-                "error": "Virtual verification failed."}
+        return {"verified": False, "stage": "seed",
+                "error": "Seed grounding check failed: no usable grounding for this instruction."}
 
 def run_autonomous_evolution(instruction: str, verbose: bool = True):
     """Entry point for the autonomous evolution loop."""

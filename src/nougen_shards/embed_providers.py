@@ -48,6 +48,7 @@ MAX_TOKENS = 256
 
 _LOCK = threading.Lock()
 _RESOLVED: Optional[tuple] = None          # (provider, model)
+_RESOLVED_AT: float = 0.0                  # monotonic time of the last resolution
 _SESSIONS: dict = {}                       # repo -> (session, tokenizer, input_names)
 
 
@@ -88,6 +89,14 @@ def _parse_model_spec(spec: Optional[str]) -> tuple[str, str]:
     return "ollama", spec
 
 
+def _none_ttl_s() -> float:
+    """Seconds a "no provider" resolution is trusted before re-probing (env, logged default)."""
+    try:
+        return float(os.environ.get("NOUGEN_EMBED_NONE_TTL_S", "") or 30.0)
+    except ValueError:
+        return 30.0
+
+
 def _ollama_reachable(timeout_s: float = 0.4) -> bool:
     from .embedding_backfill import ollama_host  # pylint: disable=import-outside-toplevel
     try:
@@ -99,10 +108,11 @@ def _ollama_reachable(timeout_s: float = 0.4) -> bool:
 
 def resolve(model: Optional[str] = None, refresh: bool = False) -> tuple[str, str]:
     """Return (provider, model). Cached per process; ``refresh`` re-probes."""
-    global _RESOLVED  # pylint: disable=global-statement
+    global _RESOLVED, _RESOLVED_AT  # pylint: disable=global-statement
     with _LOCK:
         if _RESOLVED is not None and not refresh and model is None:
-            return _RESOLVED
+            if _RESOLVED[0] != "none" or (time.monotonic() - _RESOLVED_AT) < _none_ttl_s():
+                return _RESOLVED
         forced = os.environ.get("NOUGEN_EMBED_PROVIDER", "auto").strip().lower()
         kind, name = _parse_model_spec(model)
         if forced == "none":
@@ -120,8 +130,11 @@ def resolve(model: Optional[str] = None, refresh: bool = False) -> tuple[str, st
             logger.info("embed provider: ollama not reachable; using in-process onnx (%s)", DEFAULT_ONNX_REPO)
         else:
             out = ("none", name)
+        # "none" is only cached briefly: it usually means ollama was cold at the probe,
+        # and pinning it forever wrote every later shard without an embedding.
         if model is None:
             _RESOLVED = out
+            _RESOLVED_AT = time.monotonic()
         return out
 
 

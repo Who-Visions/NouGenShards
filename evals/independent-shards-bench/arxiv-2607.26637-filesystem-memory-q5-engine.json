@@ -1,0 +1,189 @@
+{
+  "doc": "arxiv-2607.26637-filesystem-memory.md",
+  "question": "Holding the store variant and backbone fixed, what does changing only the tool set do \u2014 to the store's shape and to outcomes \u2014 in the conversational and skill settings?",
+  "model": "claude-haiku-5-5",
+  "prices": {
+    "in": 1.0,
+    "out": 5.0,
+    "read": 0.1,
+    "write": 2.0
+  },
+  "rounds": 2,
+  "arms": {
+    "ngs": [
+      {
+        "input": 4,
+        "cache_write": 5025,
+        "cache_read": 0,
+        "output": 844,
+        "stop": "end_turn",
+        "text": "**Conversational setting (LoCoMo and PersonaMem 128k):** Changing the tool set reshaped the store but barely moved answer quality. On PersonaMem 128k, the two file-tool sets (Center, Center+BM25) folded the persona into one or two richly sectioned files, while Shell split the same content into 147 small files. On LoCoMo the pattern was less stable: Center gave 3 files, Center+BM25 gave 29 in one run and 2 in another, and Shell gave 39. Correctness was essentially tied on LoCoMo (86.1 to 86.7%). On PersonaMem 128k it spanned 61.9 to 66.7%, a gap of a question or two out of 42 that the paper reads as within single-run variation.\n\n**Skill setting:** The effect depended on the change. Adding ranked whole-file search changed behavior (219 search calls) and the store grew to 76 files from 45, but the outcome was a statistical tie with Center (net \u22122, p \u2248 0.85). Replacing the tool set with a shell changed the outcome. The shell chain was the best the mini management agent produced under any tool set (82.9%), ahead of Center+BM25 (net +11, p \u2248 0.04) and Center (net +9, p \u2248 0.06). Its store was the most consolidated at the file level (36 files versus 45) while keeping its internal structure",
+        "round": 1,
+        "cost": 0.014274
+      },
+      {
+        "input": 4,
+        "cache_write": 0,
+        "cache_read": 5025,
+        "output": 871,
+        "stop": "end_turn",
+        "text": "**Conversational setting (LoCoMo and PersonaMem 128k):** The tool set changes store shape but barely changes answer quality. On PersonaMem 128k, the two file-tool sets (Center, Center+BM25) fold the persona into one or two richly sectioned files, while Shell splits the same content into 147 small files. On LoCoMo, Shell produced 39 files, but Center+BM25 produced 2 or 29 files across two builds of the same configuration, so the file count varies with the run. The reliable pattern is directional: Shell partitions long, dense material more finely. Correctness is essentially tied. On LoCoMo the three tool sets score 86.1 to 86.7%. On PersonaMem 128k they span 61.9 to 66.7%, a gap of a question or two out of 42 that the paper treats as within run-to-run variation.\n\n**Skill setting:** Adding ranked search changes behavior but not outcome. The store grows to 76 files, and the result ties with Center (net \u22122, p \u2248 0.85). Replacing the tool set with shell changes both the store and the outcome. The store is more consolidated (36 files against 45) while keeping its internal structure (107 sections against 99). The shell chain reaches 82.9%, the best chain the mini management agent produced u",
+        "round": 2,
+        "cost": 0.0048615
+      }
+    ],
+    "raw": [
+      {
+        "input": 4,
+        "cache_write": 84323,
+        "cache_read": 0,
+        "output": 503,
+        "stop": "end_turn",
+        "text": "In the conversational setting, changing only the tool set reshapes the store strongly but leaves answer quality roughly unchanged. On PersonaMem 128k, the two file-tool sets (Center and Center+BM25) fold the persona into one or two richly sectioned files, while the Shell harness shards the same content into 147 small files, a two-order-of-magnitude difference in file count. On LoCoMo the picture is less stable, with run-to-run variation, but Shell still produced more files (39) than the consolidated stores. Correctness stayed close across tool sets: on LoCoMo the three sets were essentially tied (86.1 to 86.7%), and on PersonaMem 128k they spanned 61.9 to 66.7%, a gap of only a question or two out of 42 that the paper reads as within run-to-run variation.\n\nIn the skill setting, adding a ranked search tool (Center+BM25) changed behavior but not outcomes (a statistical tie with Center, 75.0 versus 76.4). Replacing the tools with a bash shell changed outcomes: the Shell chain reached 82.9%, ahead of Center+BM25 (net +11, p \u2248 0.04) and of Center (net +9, p \u2248 0.06). The Shell store was also more consolidated (36 files versus 45) while keeping more internal structure (107 sections versus",
+        "round": 1,
+        "cost": 0.171165
+      },
+      {
+        "input": 4,
+        "cache_write": 0,
+        "cache_read": 84323,
+        "output": 473,
+        "stop": "end_turn",
+        "text": "In the conversational setting, changing only the tool set reshapes the store strongly but leaves answer quality roughly unchanged. On PersonaMem 128k, the two file-tool sets (Center and Center+BM25) fold the persona into one or two richly sectioned files, while the Shell harness shards the same content into 147 small files, a large structural difference. On LoCoMo, the three tool sets produce different file counts (3, 29, and 39 files for Center, Center+BM25, and Shell in the reported runs), yet correctness is essentially tied at 86.1 to 86.7%. On PersonaMem 128k, correctness spans 61.9 to 66.7%, a gap of only a question or two out of 42, which the paper reads as within run-to-run variation.\n\nIn the skill setting, the effect runs the other way: adding ranked search (Center+BM25) changes behavior but not outcomes (75.0% versus 76.4% for Center, a statistical tie), while replacing the tools with a shell changes outcomes. The Shell chain reached 82.9% success, ahead of Center+BM25 (net +11, p\u22480.04) and suggestively ahead of Center (net +9, p\u22480.06). The shell also produced a more consolidated store (36 files versus 45, with 107 sections versus 99).\n\nIn short, the tool set is a lever ov",
+        "round": 2,
+        "cost": 0.010801300000000002
+      }
+    ]
+  },
+  "order": "shards-first",
+  "ngs_ingest": {
+    "ingested": 66,
+    "sections": [
+      "Filesystem Memory (bench) \u2014 Int",
+      "Filesystem Memory (bench) \u2014 ABSTRA",
+      "Filesystem Memory (bench) \u2014 1 INTRODUCTION \u2014 1",
+      "Filesystem Memory (bench) \u2014 1 INTRODUCTION \u2014 2",
+      "Filesystem Memory (bench) \u2014 1 INTRODUCTION \u2014 3",
+      "Filesystem Memory (bench) \u2014 2 FORMALIZING FILESYSTEM-BASED AGENT MEMORY \u2014 1",
+      "Filesystem Memory (bench) \u2014 2 FORMALIZING FILESYSTEM-BASED AGENT MEMORY \u2014 2",
+      "Filesystem Memory (bench) \u2014 2.1 THE MEMORY STO",
+      "Filesystem Memory (bench) \u2014 2.2 TOOL HARNESS AND AGENT ROL",
+      "Filesystem Memory (bench) \u2014 2.3 TWO INSTANTIATIONS, ONE STO",
+      "Filesystem Memory (bench) \u2014 2.4 WHAT IS HELD FIXED AND WHAT VARI",
+      "Filesystem Memory (bench) \u2014 3 EXPERIMENTAL SETUP \u2014 1",
+      "Filesystem Memory (bench) \u2014 3 EXPERIMENTAL SETUP \u2014 2",
+      "Filesystem Memory (bench) \u2014 3 EXPERIMENTAL SETUP \u2014 3",
+      "Filesystem Memory (bench) \u2014 4 RESULTS AND ANALYS",
+      "Filesystem Memory (bench) \u2014 4.1 WHAT STORES AGENTS BUILD (RQ1) \u2014 1",
+      "Filesystem Memory (bench) \u2014 4.1 WHAT STORES AGENTS BUILD (RQ1) \u2014 2",
+      "Filesystem Memory (bench) \u2014 4.1 WHAT STORES AGENTS BUILD (RQ1) \u2014 3",
+      "Filesystem Memory (bench) \u2014 4.2 MEMORY SHAPE AND RETRIEVAL (RQ2) \u2014 1",
+      "Filesystem Memory (bench) \u2014 4.2 MEMORY SHAPE AND RETRIEVAL (RQ2) \u2014 2",
+      "Filesystem Memory (bench) \u2014 4.3 BACKBONE MODEL CAPABILITY (RQ3) \u2014 1",
+      "Filesystem Memory (bench) \u2014 4.3 BACKBONE MODEL CAPABILITY (RQ3) \u2014 2",
+      "Filesystem Memory (bench) \u2014 4.4 SUSTAINABILITY AS MEMORY GROWS (RQ4) \u2014 1",
+      "Filesystem Memory (bench) \u2014 4.4 SUSTAINABILITY AS MEMORY GROWS (RQ4) \u2014 2",
+      "Filesystem Memory (bench) \u2014 4.4 SUSTAINABILITY AS MEMORY GROWS (RQ4) \u2014 3",
+      "Filesystem Memory (bench) \u2014 4.5 HARNESS EFFECTS (RQ5) \u2014 1",
+      "Filesystem Memory (bench) \u2014 4.5 HARNESS EFFECTS (RQ5) \u2014 2",
+      "Filesystem Memory (bench) \u2014 5 CONCLUSI",
+      "Filesystem Memory (bench) \u2014 ACKNOWLEDGEMEN",
+      "Filesystem Memory (bench) \u2014 REFERENCES \u2014 1",
+      "Filesystem Memory (bench) \u2014 REFERENCES \u2014 2",
+      "Filesystem Memory (bench) \u2014 A PROMP",
+      "Filesystem Memory (bench) \u2014 A.1 MANAGEMENT AGENT (BUILDER) PROMPT \u2014 1",
+      "Filesystem Memory (bench) \u2014 A.1 MANAGEMENT AGENT (BUILDER) PROMPT \u2014 2",
+      "Filesystem Memory (bench) \u2014 A.1 MANAGEMENT AGENT (BUILDER) PROMPT \u2014 3",
+      "Filesystem Memory (bench) \u2014 A.2 REORGANIZER PROMPT (REORGANIZED STORE) \u2014 1",
+      "Filesystem Memory (bench) \u2014 A.2 REORGANIZER PROMPT (REORGANIZED STORE) \u2014 2",
+      "Filesystem Memory (bench) \u2014 A.2 REORGANIZER PROMPT (REORGANIZED STORE) \u2014 3",
+      "Filesystem Memory (bench) \u2014 A.3 SEARCH AGENT PROMPTS (ONE PER MEMORY VARIANT) \u2014 1",
+      "Filesystem Memory (bench) \u2014 A.3 SEARCH AGENT PROMPTS (ONE PER MEMORY VARIANT) \u2014 2",
+      "Filesystem Memory (bench) \u2014 A.3 SEARCH AGENT PROMPTS (ONE PER MEMORY VARIANT) \u2014 3",
+      "Filesystem Memory (bench) \u2014 A.3 SEARCH AGENT PROMPTS (ONE PER MEMORY VARIANT) \u2014 4",
+      "Filesystem Memory (bench) \u2014 A.3 SEARCH AGENT PROMPTS (ONE PER MEMORY VARIANT) \u2014 5",
+      "Filesystem Memory (bench) \u2014 A.4 JUDGE PROMPTS (ANSWER GRADIN",
+      "Filesystem Memory (bench) \u2014 A.5 SKILL-SETTING PROMPTS \u2014 1",
+      "Filesystem Memory (bench) \u2014 A.5 SKILL-SETTING PROMPTS \u2014 2",
+      "Filesystem Memory (bench) \u2014 A.5 SKILL-SETTING PROMPTS \u2014 3",
+      "Filesystem Memory (bench) \u2014 A.5 SKILL-SETTING PROMPTS \u2014 4",
+      "Filesystem Memory (bench) \u2014 A.5 SKILL-SETTING PROMPTS \u2014 5",
+      "Filesystem Memory (bench) \u2014 B EXAMPLE MEMORY FILESYSTE",
+      "Filesystem Memory (bench) \u2014 C.1 CONFIGURATI",
+      "Filesystem Memory (bench) \u2014 C.2 BENCHMARK DATA PROVENAN",
+      "Filesystem Memory (bench) \u2014 C.3 FIXED SEARCH PROMP",
+      "Filesystem Memory (bench) \u2014 C.4 TOOL DESCRIPTIONS AND SCHEMAS \u2014 1",
+      "Filesystem Memory (bench) \u2014 C.4 TOOL DESCRIPTIONS AND SCHEMAS \u2014 2",
+      "Filesystem Memory (bench) \u2014 C.5 COST ACCOUNTI",
+      "Filesystem Memory (bench) \u2014 C.6 SKILL-SETTING CONFIGURATI",
+      "Filesystem Memory (bench) \u2014 D.1 WHY THE AGENT-CURATED STORE FAILS ON PERSONA MEM 3",
+      "Filesystem Memory (bench) \u2014 D.2 LOCOMO GOLD-DEFECT CATALOG AND FILTERED SCOR",
+      "Filesystem Memory (bench) \u2014 D.3 HARNESS AXIS: BUILD-SIDE EFFORT (RQ",
+      "Filesystem Memory (bench) \u2014 D.4 HIERARCHY METRICS: DEFINITIONS AND FULL PAN",
+      "Filesystem Memory (bench) \u2014 D.5 SKILL SETTING: SUCCESS BY GOAL FAMI",
+      "Filesystem Memory (bench) \u2014 D.6 SKILL SETTING: DEPLOYMENT COST BY ROLE AND ABSOLUTE COMPU",
+      "Filesystem Memory (bench) \u2014 D.7 GROWTH ATL",
+      "Filesystem Memory (bench) \u2014 E USE OF AI ASSISTANTS FOR ILLUSTRATIVE FIGURES \u2014 1",
+      "Filesystem Memory (bench) \u2014 E USE OF AI ASSISTANTS FOR ILLUSTRATIVE FIGURES \u2014 2"
+    ]
+  },
+  "recalled_chars": 14747,
+  "recall": {
+    "source": "ngs",
+    "k": 5,
+    "token_budget": 4000,
+    "token_budget_unit": "engine tokens (chars/4 estimate); 4000 tokens is the same NUMBER as the fleet's 4000-char budget but ~4x the chars. R4: the budget binds, not k -- hits are returned in rank order until it is spent, past k when it allows; a fact that does not fit full is skipped for a smaller one that does, and a title-only stub is returned only for the highest-ranked deferred facts needed to reach k.",
+    "query": "Shell tool set shards files Center BM25 harness outcomes",
+    "abstained": 0,
+    "arms_complete": 14,
+    "timed_out": 0,
+    "tokens_used": 3778,
+    "tokens_budget": 4000,
+    "best_confidence": 0.9,
+    "min_confidence": 0.35,
+    "confidence_calibrated": 0,
+    "hits": [
+      {
+        "title": "Filesystem Memory (bench) \u2014 4.5 HARNESS EFFECTS (RQ5) \u2014 2",
+        "score": 3.92427,
+        "confidence": 0.9,
+        "tokens": 600,
+        "stub": 0
+      },
+      {
+        "title": "Filesystem Memory (bench) \u2014 4.5 HARNESS EFFECTS (RQ5) \u2014 1",
+        "score": 3.1995,
+        "confidence": 0.9,
+        "tokens": 1456,
+        "stub": 0
+      },
+      {
+        "title": "Filesystem Memory (bench) \u2014 D.3 HARNESS AXIS: BUILD-SIDE EFFORT (RQ",
+        "score": 2.88918,
+        "confidence": 0.7,
+        "tokens": 732,
+        "stub": 0
+      },
+      {
+        "title": "Filesystem Memory (bench) \u2014 4.4 SUSTAINABILITY AS MEMORY GROWS (RQ4) \u2014 3",
+        "score": 1.28462,
+        "confidence": 0.5,
+        "tokens": 412,
+        "stub": 0
+      },
+      {
+        "title": "Filesystem Memory (bench) \u2014 5 CONCLUSI",
+        "score": 0.942065,
+        "confidence": 0.5,
+        "tokens": 578,
+        "stub": 0
+      }
+    ]
+  },
+  "totals": {
+    "ngs": 0.0191355,
+    "raw": 0.18196630000000003,
+    "ratio": 9.50935695435186,
+    "saved_pct": 89.484041825327
+  }
+}

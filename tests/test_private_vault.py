@@ -494,3 +494,32 @@ def test_db_glob_override_is_honoured(tmp_path, monkeypatch):
     monkeypatch.setenv(schema.ENV_DB_GLOBS, "who_*_vault.db")
     found = {Path(p).name for p in schema._vault_dbs(str(tmp_path))}
     assert found == {"who_visions_vault.db"}
+
+
+# --- embedding never sees private/secret plaintext ----------------------------
+
+@pytest.mark.parametrize("level", ["private", "secret"])
+def test_private_and_secret_are_never_embedded(vault, monkeypatch, level):
+    calls = []
+    monkeypatch.setattr(shards, "_embed_at_capture_enabled", lambda: True)
+    monkeypatch.setattr(shards, "_embed_for_capture",
+                        lambda title, content: calls.append(content) or [0.1, 0.2, 0.3])
+    assert shards.capture("TEST", "Synthetic note", BODY, ["t"], sensitivity=level)
+    # A caller-supplied vector is dropped too, so no importer can bypass the gate.
+    assert shards.capture("TEST", "Synthetic note 2", BODY + " more", ["t"],
+                          embedding=[0.4, 0.5, 0.6], sensitivity=level)
+    assert calls == []
+    path, _, _ = _locate(vault)
+    rows = _raw_rows(path, "SELECT embedding FROM shards")
+    assert rows and all(r[0] is None for r in rows)
+
+
+def test_normal_sensitivity_still_embeds(vault, monkeypatch):
+    calls = []
+    monkeypatch.setattr(shards, "_embed_at_capture_enabled", lambda: True)
+    monkeypatch.setattr(shards, "_embed_for_capture",
+                        lambda title, content: calls.append(content) or [0.1, 0.2, 0.3])
+    assert shards.capture("TEST", "Public note", "an ordinary public note body", ["t"])
+    assert len(calls) == 1
+    path, _, _ = _locate(vault)
+    assert _raw_rows(path, "SELECT embedding FROM shards")[0][0] is not None

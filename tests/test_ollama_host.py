@@ -1,5 +1,8 @@
 """Rule 0.2 regression: OLLAMA_HOST is a bind address, not a client target."""
 
+import time
+import urllib.error
+
 import pytest
 
 from nougen_shards import ollama_host
@@ -137,3 +140,162 @@ def test_ensure_degrades_instead_of_pretending(monkeypatch):
     monkeypatch.setattr(ollama_host, "discover_ollama_url", lambda **kw: None)
     monkeypatch.setattr(ollama_host, "autostart_enabled", lambda: False)
     assert ensure_ollama_url() is None
+
+
+# --- failed-probe memory (Blade, Dec 5 2026) --------------------------------
+# A dead NOUGEN_OLLAMA_URL / ollama_url file pointed at port 9434 while the
+# daemon lived on 11434. Each dial to the dead port cost 2.0s and the recall
+# path repeated it (498 warnings in the node log). live_url must remember a
+# failed probe so a known-dead URL is not re-dialed within a window.
+
+class _FakeResponse:
+    status = 200
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_a):
+        return False
+
+
+class _CountingUrlopen:
+    """urlopen spy: counts dials; answers 200 only for URLs in ``live``."""
+
+    def __init__(self, live=()):
+        self.calls: list[str] = []
+        self.live = set(live)
+
+    def __call__(self, url, timeout=None):
+        self.calls.append(url)
+        if url.split("/api/tags")[0] in self.live:
+            return _FakeResponse()
+        raise urllib.error.URLError("connection refused")
+
+
+@pytest.fixture
+def dead_url_env(monkeypatch, tmp_path):
+    """Env where every candidate URL is the same dead URL (port 9434)."""
+    dead = "http://127.0.0.1:9434"
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    for k in ("NOUGEN_OLLAMA_URL", "NOUGEN_OLLAMA_HOST", "NOUGEN_OLLAMA_URL_FILE",
+              "OLLAMA_PORT", "NOUGEN_OLLAMA_PORT"):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setenv("OLLAMA_HOST", dead)
+    monkeypatch.setenv("NOUGEN_OLLAMA_PORTS", "9434")
+    ollama_host.forget_failed_probes()
+    return dead
+
+
+def test_live_url_does_not_redial_recently_failed_url(monkeypatch, dead_url_env):
+    """(a) A URL that failed once is NOT re-dialed within the window."""
+    dead = dead_url_env
+    spy = _CountingUrlopen()
+    monkeypatch.setattr("urllib.request.urlopen", spy)
+    monkeypatch.setenv("NOUGEN_OLLAMA_FAILED_PROBE_TTL", "60")
+    assert ollama_host.live_url(dead, timeout=1) == dead
+    assert len(spy.calls) == 1  # one dial: discovery re-probed nothing
+    assert ollama_host.live_url(dead, timeout=1) == dead
+    assert len(spy.calls) == 1  # second recall dialed nothing at all
+
+
+def test_failed_probe_is_retried_after_window(monkeypatch, dead_url_env):
+    """(b) The same URL IS re-tried once the window expires."""
+    dead = dead_url_env
+    spy = _CountingUrlopen()
+    monkeypatch.setattr("urllib.request.urlopen", spy)
+    monkeypatch.setenv("NOUGEN_OLLAMA_FAILED_PROBE_TTL", "60")
+    assert ollama_host.live_url(dead, timeout=1) == dead
+    assert len(spy.calls) == 1
+    # Age the failure past the window without sleeping.
+    ollama_host._FAILED_PROBES[dead] = time.monotonic() - 61
+    assert ollama_host.live_url(dead, timeout=1) == dead
+    assert len(spy.calls) == 2
+
+
+def test_failed_probe_ttl_env_is_honoured(monkeypatch, dead_url_env):
+    """(b, real clock) A tiny TTL lets the re-dial happen after it lapses."""
+    dead = dead_url_env
+    spy = _CountingUrlopen()
+    monkeypatch.setattr("urllib.request.urlopen", spy)
+    monkeypatch.setenv("NOUGEN_OLLAMA_FAILED_PROBE_TTL", "0.2")
+    assert ollama_host.live_url(dead, timeout=1) == dead
+    assert ollama_host.live_url(dead, timeout=1) == dead
+    assert len(spy.calls) == 1
+    time.sleep(0.25)
+    assert ollama_host.live_url(dead, timeout=1) == dead
+    assert len(spy.calls) == 2
+
+
+def test_successful_probe_clears_failure_memory(monkeypatch, dead_url_env):
+    """(c) A successful probe clears the failure memory."""
+    dead = dead_url_env
+    spy = _CountingUrlopen()
+    monkeypatch.setattr("urllib.request.urlopen", spy)
+    monkeypatch.setenv("NOUGEN_OLLAMA_FAILED_PROBE_TTL", "60")
+    assert ollama_host.probe_url(dead, timeout=1) is False
+    assert dead in ollama_host._FAILED_PROBES
+    assert ollama_host.probe_url(dead, timeout=1) is False
+    assert len(spy.calls) == 1  # inside the window: no re-dial
+    # Window expires and the daemon is back: the re-probe dials, succeeds,
+    # and clears the entry -- so the next failure is a fresh observation.
+    ollama_host._FAILED_PROBES[dead] = time.monotonic() - 61
+    spy.live.add(dead)
+    assert ollama_host.probe_url(dead, timeout=1) is True
+    assert dead not in ollama_host._FAILED_PROBES
+    spy.live.discard(dead)
+    assert ollama_host.probe_url(dead, timeout=1) is False
+    assert len(spy.calls) == 3
+
+
+def test_failed_probe_ttl_resolves_env_then_default(monkeypatch):
+    monkeypatch.delenv("NOUGEN_OLLAMA_FAILED_PROBE_TTL", raising=False)
+    assert ollama_host.failed_probe_ttl() == ollama_host.DEFAULT_FAILED_PROBE_TTL_S
+    monkeypatch.setenv("NOUGEN_OLLAMA_FAILED_PROBE_TTL", "120")
+    assert ollama_host.failed_probe_ttl() == 120.0
+    monkeypatch.setenv("NOUGEN_OLLAMA_FAILED_PROBE_TTL", "junk")
+    assert ollama_host.failed_probe_ttl() == ollama_host.DEFAULT_FAILED_PROBE_TTL_S
+    monkeypatch.setenv("NOUGEN_OLLAMA_FAILED_PROBE_TTL", "-5")
+    assert ollama_host.failed_probe_ttl() == ollama_host.DEFAULT_FAILED_PROBE_TTL_S
+    monkeypatch.setenv("NOUGEN_OLLAMA_FAILED_PROBE_TTL", "0")
+    assert ollama_host.failed_probe_ttl() == 0.0
+
+
+def test_failed_probe_ttl_zero_disables_memory(monkeypatch, dead_url_env):
+    """TTL 0 restores the old behaviour: every call re-dials (incl. discovery)."""
+    dead = dead_url_env
+    spy = _CountingUrlopen()
+    monkeypatch.setattr("urllib.request.urlopen", spy)
+    monkeypatch.setenv("NOUGEN_OLLAMA_FAILED_PROBE_TTL", "0")
+    assert ollama_host.live_url(dead, timeout=1) == dead
+    assert len(spy.calls) == 2  # live_url probe + discovery re-probe
+    assert ollama_host.live_url(dead, timeout=1) == dead
+    assert len(spy.calls) == 4
+
+
+def test_ensure_wait_loop_redials_after_a_boot_miss(monkeypatch):
+    """A daemon still booting on the first post-spawn poll must be seen on the
+    next poll, not masked by the failed-probe memory for a whole TTL."""
+    url = "http://127.0.0.1:11436"
+    calls = {"n": 0}
+
+    class _Resp:
+        status = 200
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+
+    def fake_urlopen(*a, **k):
+        calls["n"] += 1
+        if calls["n"] < 3:  # pre-spawn probe + first poll: still cold
+            raise urllib.error.URLError("refused")
+        return _Resp()
+
+    ollama_host.forget_failed_probes()
+    monkeypatch.setenv("NOUGEN_OLLAMA_FAILED_PROBE_TTL", "30")
+    monkeypatch.setattr(ollama_host.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(ollama_host, "discover_ollama_url",
+                        lambda **kw: url if ollama_host.probe_url(url) else None)
+    monkeypatch.setattr(ollama_host.subprocess, "Popen", lambda *a, **k: None)
+    monkeypatch.setattr(ollama_host.time, "sleep", lambda s: None)
+    assert ensure_ollama_url(wait_s=10) == url
+    ollama_host.forget_failed_probes()

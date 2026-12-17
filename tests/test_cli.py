@@ -1,3 +1,5 @@
+import tempfile
+import os
 """Tests for the NouGenShards CLI."""
 import argparse
 import unittest
@@ -254,9 +256,19 @@ class TestCLI(unittest.TestCase):
         args.action = "set"
         args.key = "test_key"
         args.value = "test_value"
-        with patch('sys.stdout', new=io.StringIO()) as fake_out:
-            cli.cmd_config(args)
-            self.assertIn("✅ Configuration updated", fake_out.getvalue())
+        # Isolate the store: cmd_config now really writes, and must never touch
+        # the developer's own ~/.nougen/config.json.
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = os.path.join(tmp, "config.json")
+            with patch.dict(os.environ, {"NOUGEN_CONFIG_FILE": cfg}):
+                with patch('sys.stdout', new=io.StringIO()) as fake_out:
+                    cli.cmd_config(args)
+                out = json.loads(fake_out.getvalue())
+            self.assertEqual(out["key"], "test_key")
+            self.assertEqual(out["value"], "test_value")
+            self.assertEqual(out["file"], cfg)
+            with open(cfg, encoding="utf-8") as fh:
+                self.assertEqual(json.load(fh), {"test_key": "test_value"})
 
     @patch('nougen_shards.cli.shards.capture')
     @patch('pathlib.Path.exists', return_value=True)

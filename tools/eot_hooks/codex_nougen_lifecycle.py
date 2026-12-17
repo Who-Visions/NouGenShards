@@ -6,11 +6,13 @@ from __future__ import annotations
 import json
 import hashlib
 import fcntl
+import math
 import os
 import re
 import subprocess
 import sys
 import tempfile
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -301,6 +303,59 @@ CODEX_INBOXES = [Path.home() / ".codex" / "inbox", Path.home() / ".nougen" / "co
 CODEX_EOT_CURSOR = Path.home() / ".nougen" / "state" / "codex_eot_cursor.json"
 
 
+LANE_WIDE_MAX_AGE_S = 6 * 3600
+LANE_WIDE_SKEW_S = 300  # a sender clock this far ahead still counts as "now"
+
+
+def _stamp_seconds(stamp: Any) -> float | None:
+    """Epoch seconds from an envelope timestamp, or None when it is not a usable time.
+
+    Accepts epoch seconds (number or numeric string), epoch milliseconds (JS Date.now()),
+    and ISO 8601 strings (a trailing Z, or no offset, is read as UTC). NaN and infinity
+    are not times: every comparison with NaN is False and inf is "fresh" forever.
+    """
+    if isinstance(stamp, bool):
+        return None
+    if isinstance(stamp, (int, float)):
+        sent = float(stamp)
+    elif isinstance(stamp, str) and stamp.strip():
+        text = stamp.strip()
+        try:
+            sent = float(text)
+        except ValueError:
+            try:
+                when = datetime.fromisoformat(text[:-1] + "+00:00" if text.endswith(("Z", "z")) else text)
+            except ValueError:
+                return None
+            if when.tzinfo is None:
+                when = when.replace(tzinfo=timezone.utc)
+            sent = when.timestamp()
+    else:
+        return None
+    if not math.isfinite(sent):
+        return None
+    return sent / 1000.0 if sent > 1e11 else sent  # > year 5138 in seconds = milliseconds
+
+
+def _lane_wide_fresh(body: dict, path: Path, now: float | None = None) -> bool:
+    """A thread-less message for the Codex lane, sent in the last few hours.
+
+    The stamp falls back to the file's mtime when it is missing or unreadable, and a
+    stamp in the future (beyond small clock skew) is not fresh: the per-thread seen
+    ledger starts empty, so a "fresh forever" message would replay into every new thread.
+    """
+    if str(body.get("target") or "codex").lstrip("@").lower() not in {"codex", "all"}:
+        return False
+    sent = _stamp_seconds(body.get("timestamp"))
+    if sent is None:
+        try:
+            sent = path.stat().st_mtime
+        except OSError:
+            return False
+    age = (now if now is not None else time.time()) - sent
+    return -LANE_WIDE_SKEW_S <= age <= LANE_WIDE_MAX_AGE_S
+
+
 def unread_codex_inbox(limit: int = 5, thread_id: str | None = None) -> list[str]:
     """Present only this thread's messages; retain durable inbox and execution state."""
     thread = str(thread_id or os.environ.get("CODEX_THREAD_ID") or os.environ.get("NOUGEN_CODEX_THREAD") or "").strip()
@@ -325,7 +380,13 @@ def unread_codex_inbox(limit: int = 5, thread_id: str | None = None) -> list[str
                 try:
                     body = json.loads(path.read_text())
                     destination = body.get("thread") or body.get("thread_id") or body.get("target_thread")
-                    if str(destination or "") != thread:
+                    if destination:
+                        if str(destination) != thread:
+                            continue
+                    elif not _lane_wide_fresh(body, path):
+                        # Thread-less drops (the node's fallback inbox writes none) are
+                        # addressed to the Codex lane: show recent ones to every thread
+                        # once, but never replay an old backlog into a new thread.
                         continue
                     identity = str(body.get("message_id") or path.resolve())
                     if identity in seen:

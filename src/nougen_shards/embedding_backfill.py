@@ -42,7 +42,9 @@ def _normalize_host(h: str) -> str:
     h = h.replace("0.0.0.0", "127.0.0.1")  # bind-all is not a connectable target
     if not urlparse(h).port:
         h = h.rstrip("/") + ":" + _discover_port(h.rstrip("/"))
-    return h.rstrip("/")
+    # An explicit port is a claim, not proof: verify it, else fall back to discovery.
+    from .ollama_host import live_url
+    return live_url(h.rstrip("/"), timeout=1.5)
 
 
 def _discover_port(base: str) -> str:
@@ -58,10 +60,47 @@ def _discover_port(base: str) -> str:
     return candidates[0]
 
 
-@functools.lru_cache(maxsize=1)
+def _host_ttl_s() -> float:
+    try:
+        return float(os.environ.get("NOUGEN_OLLAMA_HOST_TTL_S", "60"))
+    except ValueError:
+        return 60.0
+
+
+def _ttl_cached(fn):
+    """Cache fn()'s result for NOUGEN_OLLAMA_HOST_TTL_S seconds (default 60).
+
+    The host now comes from a live probe, so a process-lifetime cache would pin a
+    daemon that later moves ports (Windows excluded ranges) to a dead URL forever.
+    """
+    state = {"v": None, "at": 0.0}
+
+    @functools.wraps(fn)
+    def wrapper():
+        now = time.monotonic()
+        if state["v"] is None or now - state["at"] >= _host_ttl_s():
+            state["v"] = fn()
+            state["at"] = now
+        return state["v"]
+
+    def cache_clear():
+        state["v"] = None
+        state["at"] = 0.0
+
+    wrapper.cache_clear = cache_clear
+    return wrapper
+
+
+@_ttl_cached
 def ollama_host() -> str:
-    """Resolved once per process, on first use, so importing this module never probes the network."""
-    return _normalize_host(os.environ.get("OLLAMA_HOST"))
+    """Resolved on first use (importing this module never probes the network), then re-probed after the TTL."""
+    # Explicit client overrides (NOUGEN_OLLAMA_URL/HOST) beat OLLAMA_HOST, which is the
+    # daemon's bind address: a node launched with OLLAMA_HOST=0.0.0.0 and the live URL
+    # in NOUGEN_OLLAMA_URL must dial the latter (blade 2026-11-30: every shard was
+    # written without an embedding because only OLLAMA_HOST was read).
+    return _normalize_host(os.environ.get("NOUGEN_OLLAMA_URL")
+                           or os.environ.get("NOUGEN_OLLAMA_HOST")
+                           or os.environ.get("OLLAMA_HOST"))
 
 
 def _keep_alive():
@@ -163,11 +202,20 @@ def count_pending(vault_dir: str) -> dict:
             if not conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='shards'").fetchone():
                 continue  # archive/side DBs in the vault dir carry no shards table
             total = conn.execute("SELECT COUNT(*) FROM shards").fetchone()[0]
-            pending = conn.execute("SELECT COUNT(*) FROM shards WHERE embedding IS NULL").fetchone()[0]
+            pending = conn.execute("SELECT COUNT(*) FROM shards WHERE embedding IS NULL AND " + _PLAIN_ONLY).fetchone()[0]
             out[os.path.basename(db)] = (pending, total)
         finally:
             conn.close()
     return out
+
+
+#: Encrypted (private/secret) rows are never embedded: core.capture keeps their
+#: vector NULL on purpose, and their stored content is ciphertext (private_vault.ENC_PREFIX, "ngenc1:..."),
+#: so embedding it would only make junk vectors. NULL content still counts as plain.
+from .private_vault import ENC_PREFIX as _ENC_PREFIX  # noqa: E402  pylint: disable=wrong-import-position
+
+_PLAIN_ONLY = (f"(content IS NULL OR substr(content, 1, {len(_ENC_PREFIX)}) != "
+               f"'{_ENC_PREFIX}')")
 
 
 def backfill_db(db: str, model: str, execute: bool, batch: int = 64, probe: bool = True,
@@ -201,7 +249,7 @@ def backfill_db(db: str, model: str, execute: bool, batch: int = 64, probe: bool
         from . import embed_providers  # pylint: disable=import-outside-toplevel
         _embed_one = lambda text: embed_providers.embed_text(text, model)          # noqa: E731
         _embed_batch = lambda texts: embed_providers.embed_texts(texts, model)     # noqa: E731
-        where = "embedding IS NULL"
+        where = "embedding IS NULL AND " + _PLAIN_ONLY
         params: tuple = ()
         dim = None
         if probe or reembed:
@@ -209,7 +257,7 @@ def backfill_db(db: str, model: str, execute: bool, batch: int = 64, probe: bool
             # length is the provider's dimension, which --reembed needs to know
             # which stored rows are stale.
             sample = conn.execute("SELECT title, content FROM shards WHERE " + where + " LIMIT 1").fetchone() \
-                or conn.execute("SELECT title, content FROM shards LIMIT 1").fetchone()
+                or conn.execute("SELECT title, content FROM shards WHERE " + _PLAIN_ONLY + " LIMIT 1").fetchone()
             if sample:
                 test = _embed_one((sample[0] or "") + "\n" + (sample[1] or "")[:512])
                 if not test:
@@ -217,7 +265,7 @@ def backfill_db(db: str, model: str, execute: bool, batch: int = 64, probe: bool
                             "error": "no embedding provider answered: " + embed_providers.describe_unavailable(model)}
                 dim = len(test)
         if reembed and dim:
-            where = "(embedding IS NULL OR length(embedding) != ?)"
+            where = "(embedding IS NULL OR length(embedding) != ?) AND " + _PLAIN_ONLY
             params = (dim * 4,)
         rows = conn.execute(
             "SELECT id, title, content FROM shards WHERE " + where, params

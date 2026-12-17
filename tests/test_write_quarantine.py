@@ -89,3 +89,28 @@ def test_capture_returns_false_when_all_dbs_quarantined(tmp_vault, monkeypatch):
     # Falsy, and now able to say WHY it failed rather than just that it did.
     assert not ok
     assert ok.reason == "error" and "quarantined" in ok.error
+
+
+def test_capture_self_heals_lost_schema(tmp_vault, monkeypatch):
+    """A DB replaced mid-process (cached as initialized) must re-init, not raise.
+
+    Regression for the 2026-12-16 brain import on phoebus: capture() hit
+    "no such table: shards" because init_db() trusted its per-process cache.
+    """
+    idx = 2
+    monkeypatch.setattr(core, "get_write_index", lambda fhash: idx)
+    assert core.capture("KNOWLEDGE", "heal one", "unique heal body 1")
+    # Simulate the file being swapped out underneath the cached init.
+    conn = core.get_connection(idx)
+    conn.execute("DROP TABLE shards")
+    conn.commit()
+    conn.close()
+
+    ok = core.capture("KNOWLEDGE", "heal two", "unique heal body 2")
+    assert ok and ok.reason == "written"
+    assert idx not in core._QUARANTINED_WRITE_DBS
+    conn = core.get_connection(idx)
+    try:
+        assert conn.execute("SELECT COUNT(*) FROM shards WHERE title='heal two'").fetchone()[0] == 1
+    finally:
+        conn.close()

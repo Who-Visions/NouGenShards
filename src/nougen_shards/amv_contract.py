@@ -179,10 +179,20 @@ class AMVManifest:
     schema_version: str = "nougenmorph-amv/0.1"
     renderer: str = "renderer-neutral"
     renderer_config: dict[str, str | int | bool] = field(default_factory=dict)
+    # Render scope (B-roll extension, docs/amv-broll-chop.md): "air" is the
+    # original rule — only authorized assets may be edited. "internal-review"
+    # additionally permits "review" assets (provenance recorded, clearance
+    # pending) for internal cutting/editorial-review renders that must never
+    # air; "blocked" assets are refused under every scope. The field is
+    # omitted from the canonical JSON at its default so pre-extension
+    # manifests hash identically.
+    render_scope: Literal["air", "internal-review"] = "air"
 
     def __post_init__(self) -> None:
         if not self.project_id.strip():
             raise ValueError("project_id must be non-empty")
+        if self.render_scope not in ("air", "internal-review"):
+            raise ValueError(f"unsupported render_scope: {self.render_scope!r}")
         if not _SHA256_RE.fullmatch(self.audio_sha256):
             raise ValueError("audio_sha256 must be a lowercase 64-character digest")
         if not _SHA256_RE.fullmatch(self.config_sha256):
@@ -232,7 +242,9 @@ class AMVManifest:
                 )
                 if edit.output_start_frame != expected_start:
                     raise ValueError("output start does not align impact frame to anchor sample")
-            if asset.rights_status != "authorized":
+            if asset.rights_status == "blocked":
+                raise ValueError(f"asset is blocked for rendering under any scope: {edit.asset_id}")
+            if asset.rights_status != "authorized" and self.render_scope != "internal-review":
                 raise ValueError(f"asset is not authorized for rendering: {edit.asset_id}")
             if edit.output_end_frame > self.duration_frames:
                 raise ValueError("edit exceeds manifest duration")
@@ -242,7 +254,13 @@ class AMVManifest:
 
     def to_canonical_json(self) -> str:
         """Serialize with stable key ordering and no floating-point time values."""
-        return json.dumps(asdict(self), ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        data = asdict(self)
+        if data.get("render_scope") == "air":
+            # Default scope is not serialized: manifests written before the
+            # render_scope extension keep their original canonical form (and
+            # therefore their original manifest_sha256).
+            del data["render_scope"]
+        return json.dumps(data, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
 
     def manifest_sha256(self) -> str:
         """Return the content hash of the canonical manifest representation."""

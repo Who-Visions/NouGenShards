@@ -1,0 +1,21 @@
+# nougen-drive: Drive-backed NouGen memory for people with no computer.
+# Not deployed by this PR. To go live (operator):
+#   1. npx wrangler d1 create nougen-drive        -> put the id below
+#   2. npx wrangler d1 execute nougen-drive --remote --file workers/drive/schema.sql
+#   3. npx wrangler secret put DRIVE_MASTER_KEY        (random 32+ bytes; losing it loses every Drive tenant's data)
+#      npx wrangler secret put DRIVE_PROVISION_SECRET  (same value set on nougen-join)
+#      npx wrangler secret put GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET (the join OAuth client)
+#   4. npx wrangler deploy -c workers/drive/wrangler.toml
+#   5. On nougen-join: set DRIVE_URL=https://drive.nougenai.com and DRIVE_PROVISION_SECRET.
+#   6. Google Cloud console: enable the Drive API on the join OAuth client's project and
+#      add the drive.appdata scope to its consent screen (until Google verifies the app,
+#      new people see an "unverified app" notice).
+name = "nougen-drive"
+main = "worker.js"
+compatibility_date = "2026-11-01"
+routes = [{ pattern = "drive.nougenai.com", custom_domain = true }]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "nougen-drive"
+database_id = "REPLACE_WITH_D1_ID"

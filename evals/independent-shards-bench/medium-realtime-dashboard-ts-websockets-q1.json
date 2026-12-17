@@ -1,0 +1,99 @@
+{
+  "doc": "medium-realtime-dashboard-ts-websockets.md",
+  "question": "What five features will the dashboard have?",
+  "model": "claude-haiku-5-5",
+  "prices": {
+    "in": 1.0,
+    "out": 5.0,
+    "read": 0.1,
+    "write": 2.0
+  },
+  "rounds": 2,
+  "arms": {
+    "ngs": [
+      {
+        "input": 178,
+        "cache_write": 0,
+        "cache_read": 0,
+        "output": 280,
+        "stop": "end_turn",
+        "text": "The dashboard will have these five features:\n\n1. Connect to a WebSocket server for real-time updates.\n2. Display data using different chart types (line, bar, and gauge charts).\n3. Handle data updates smoothly with TypeScript types.\n4. Implement error handling and reconnection logic.\n5. Support multiple data streams.",
+        "round": 1,
+        "cost": 0.001578
+      },
+      {
+        "input": 178,
+        "cache_write": 0,
+        "cache_read": 0,
+        "output": 227,
+        "stop": "end_turn",
+        "text": "The dashboard will have these five features:\n\n1. Connects to a WebSocket server for real-time updates.\n2. Displays data using different chart types (line, bar, and gauge charts).\n3. Handles data updates smoothly with TypeScript types.\n4. Implements error handling and reconnection logic.\n5. Supports multiple data streams.",
+        "round": 2,
+        "cost": 0.001313
+      }
+    ],
+    "raw": [
+      {
+        "input": 4,
+        "cache_write": 698,
+        "cache_read": 0,
+        "output": 114,
+        "stop": "end_turn",
+        "text": "The document lists these five features the dashboard will have:\n\n1. Connects to a WebSocket server for real-time updates.\n2. Displays data using different chart types (line, bar, and gauge charts).\n3. Handles data updates smoothly with TypeScript types.\n4. Implements error handling and reconnection logic.\n5. Supports multiple data streams.",
+        "round": 1,
+        "cost": 0.00197
+      },
+      {
+        "input": 4,
+        "cache_write": 0,
+        "cache_read": 698,
+        "output": 114,
+        "stop": "end_turn",
+        "text": "The document lists these five features the dashboard will have:\n\n1. Connects to a WebSocket server for real-time updates.\n2. Displays data using different chart types (line, bar, and gauge charts).\n3. Handles data updates smoothly with TypeScript types.\n4. Implements error handling and reconnection logic.\n5. Supports multiple data streams.",
+        "round": 2,
+        "cost": 0.0006437999999999999
+      }
+    ]
+  },
+  "order": "shards-first",
+  "ngs_ingest": {
+    "ingested": 4,
+    "sections": [
+      "Medium realtime dashboard (bench) \u2014 Int",
+      "Medium realtime dashboard (bench) \u2014 What We're Buildi",
+      "Medium realtime dashboard (bench) \u2014 Setting Up Our Proje",
+      "Medium realtime dashboard (bench) \u2014 Creating Our Core Typ"
+    ]
+  },
+  "recalled_chars": 386,
+  "recall": {
+    "source": "ngs",
+    "k": 5,
+    "token_budget": 4000,
+    "token_budget_unit": "engine tokens (chars/4 estimate); 4000 tokens is the same NUMBER as the fleet's 4000-char budget but ~4x the chars. R4: the budget binds, not k -- hits are returned in rank order until it is spent, past k when it allows; a fact that does not fit full is skipped for a smaller one that does, and a title-only stub is returned only for the highest-ranked deferred facts needed to reach k.",
+    "query": "What five features will the dashboard have?",
+    "abstained": 0,
+    "arms_complete": 14,
+    "timed_out": 0,
+    "tokens_used": 111,
+    "tokens_budget": 4000,
+    "best_confidence": 0.7,
+    "min_confidence": 0.35,
+    "confidence_calibrated": 0,
+    "hits": [
+      {
+        "title": "Medium realtime dashboard (bench) \u2014 What We're Buildi",
+        "score": 1.69074,
+        "confidence": 0.7,
+        "tokens": 111,
+        "stub": 0
+      }
+    ]
+  },
+  "totals": {
+    "ngs": 0.002891,
+    "raw": 0.0026138,
+    "ratio": 0.9041162227602906,
+    "saved_pct": -10.605249062667376
+  }
+}

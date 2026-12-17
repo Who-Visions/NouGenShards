@@ -1,0 +1,99 @@
+{
+  "doc": "medium-realtime-dashboard-ts-websockets.md",
+  "question": "What exact commands set up the project?",
+  "model": "claude-haiku-5-5",
+  "prices": {
+    "in": 1.0,
+    "out": 5.0,
+    "read": 0.1,
+    "write": 2.0
+  },
+  "rounds": 2,
+  "arms": {
+    "ngs": [
+      {
+        "input": 152,
+        "cache_write": 0,
+        "cache_read": 0,
+        "output": 276,
+        "stop": "end_turn",
+        "text": "The recalled context gives these commands to set up the project:\n\n```\nmkdir realtime-dashboard\ncd realtime-dashboard\nnpm init -y\nnpm install typescript @types/node --save-dev\nnpm install ws @types/ws chart.js\nnpx tsc --init\n```\n\nIn order, they:\n1. Create a directory named `realtime-dashboard`.\n2. Change into that directory.\n3. Initialize an npm project with default settings (`npm init -y`).\n4. Install TypeScript and Node type definitions as dev dependencies (`npm install typescript @types/node --save-dev`).\n5. Install the `ws` WebSocket library, its type definitions, and `chart.js` as regular dependencies (`npm install ws @types/ws chart.js`).\n6. Generate a TypeScript configuration file (`npx tsc --init`).",
+        "round": 1,
+        "cost": 0.001532
+      },
+      {
+        "input": 152,
+        "cache_write": 0,
+        "cache_read": 0,
+        "output": 276,
+        "stop": "end_turn",
+        "text": "The recalled context gives these commands to set up the project:\n\n```\nmkdir realtime-dashboard\ncd realtime-dashboard\nnpm init -y\nnpm install typescript @types/node --save-dev\nnpm install ws @types/ws chart.js\nnpx tsc --init\n```\n\nIn order, they:\n\n1. Create a directory named `realtime-dashboard`.\n2. Move into that directory.\n3. Initialize an npm project with default settings (`npm init -y`).\n4. Install TypeScript and Node type definitions as dev dependencies (`npm install typescript @types/node --save-dev`).\n5. Install the `ws` WebSocket library, its type definitions, and `chart.js` as regular dependencies (`npm install ws @types/ws chart.js`).\n6. Generate a TypeScript configuration file (`npx tsc --init`).",
+        "round": 2,
+        "cost": 0.001532
+      }
+    ],
+    "raw": [
+      {
+        "input": 4,
+        "cache_write": 697,
+        "cache_read": 0,
+        "output": 268,
+        "stop": "end_turn",
+        "text": "The document lists these commands to set up the project:\n\n```\nmkdir realtime-dashboard\ncd realtime-dashboard\nnpm init -y\nnpm install typescript @types/node --save-dev\nnpm install ws @types/ws chart.js\nnpx tsc --init\n```\n\nIn order, they:\n\n1. Create a new directory called `realtime-dashboard`.\n2. Move into that directory.\n3. Initialize a new npm project with default settings (`npm init -y`).\n4. Install TypeScript and Node type definitions as dev dependencies (`npm install typescript @types/node --save-dev`).\n5. Install the `ws` WebSocket library, its type definitions, and `chart.js` (`npm install ws @types/ws chart.js`).\n6. Generate a TypeScript configuration file (`npx tsc --init`).",
+        "round": 1,
+        "cost": 0.002738
+      },
+      {
+        "input": 4,
+        "cache_write": 0,
+        "cache_read": 697,
+        "output": 233,
+        "stop": "end_turn",
+        "text": "The document lists these commands to set up the project:\n\n```\nmkdir realtime-dashboard\ncd realtime-dashboard\nnpm init -y\nnpm install typescript @types/node --save-dev\nnpm install ws @types/ws chart.js\nnpx tsc --init\n```\n\nIn order, they:\n\n1. Create a new directory called `realtime-dashboard`.\n2. Change into that directory.\n3. Initialize a new npm project with default settings (`npm init -y`).\n4. Install TypeScript and Node type definitions as dev dependencies.\n5. Install the `ws` WebSocket library, its type definitions, and `chart.js`.\n6. Generate a TypeScript configuration file with `npx tsc --init`.",
+        "round": 2,
+        "cost": 0.0012387000000000001
+      }
+    ]
+  },
+  "order": "shards-first",
+  "ngs_ingest": {
+    "ingested": 4,
+    "sections": [
+      "Medium realtime dashboard (bench) \u2014 Int",
+      "Medium realtime dashboard (bench) \u2014 What We're Buildi",
+      "Medium realtime dashboard (bench) \u2014 Setting Up Our Proje",
+      "Medium realtime dashboard (bench) \u2014 Creating Our Core Typ"
+    ]
+  },
+  "recalled_chars": 238,
+  "recall": {
+    "source": "ngs",
+    "k": 5,
+    "token_budget": 4000,
+    "token_budget_unit": "engine tokens (chars/4 estimate); 4000 tokens is the same NUMBER as the fleet's 4000-char budget but ~4x the chars. R4: the budget binds, not k -- hits are returned in rank order until it is spent, past k when it allows; a fact that does not fit full is skipped for a smaller one that does, and a title-only stub is returned only for the highest-ranked deferred facts needed to reach k.",
+    "query": "What exact commands set up the project?",
+    "abstained": 0,
+    "arms_complete": 14,
+    "timed_out": 0,
+    "tokens_used": 74,
+    "tokens_budget": 4000,
+    "best_confidence": 0.5,
+    "min_confidence": 0.35,
+    "confidence_calibrated": 0,
+    "hits": [
+      {
+        "title": "Medium realtime dashboard (bench) \u2014 Setting Up Our Proje",
+        "score": 1.49086,
+        "confidence": 0.5,
+        "tokens": 74,
+        "stub": 0
+      }
+    ]
+  },
+  "totals": {
+    "ngs": 0.003064,
+    "raw": 0.0039767,
+    "ratio": 1.297878590078329,
+    "saved_pct": 22.95119068574446
+  }
+}

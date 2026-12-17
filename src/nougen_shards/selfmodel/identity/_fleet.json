@@ -1,0 +1,32 @@
+{
+  "agent": "_fleet",
+  "about": "Fleet default identity. Every agent inherits it; role and agent files override it key by key.",
+  "standards": {
+    "verified_success": 0.95,
+    "calibration": 0.95,
+    "novel_mistakes": 1.0,
+    "tool_utilization": 0.8,
+    "memory_utilization": 0.8,
+    "cache_efficiency": 0.95,
+    "presentation": 0.9
+  },
+  "weights": {},
+  "tolerances": {
+    "self_image_error": 0.05,
+    "overclaim": 0.05,
+    "model_review_gap": 0.15
+  },
+  "presentation": {
+    "dimensions": {},
+    "band_k_mad": 3.0,
+    "min_references": 3,
+    "repetition_max": 0.6,
+    "repetition_window": 10
+  },
+  "cadence": {
+    "aggregate_minutes": 30,
+    "recalibrate_hours": 24,
+    "drift_days": 7
+  },
+  "protected": []
+}

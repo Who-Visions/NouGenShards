@@ -15,7 +15,8 @@ mcp.config.json
 # `.env` does not match dotted-prefix variants like `.nougen.local.env`.
 *.local.env
 .nougen-hooks/
-.claude/
+.claude/*
+!.claude/settings.json
 secrets/
 .mcp-locks/
 
@@ -205,6 +206,7 @@ projects/
 *.bak*
 bin/ngs-node.sh.bak*
 ~/
+!extensions/nougentube-chrome/icons/*.png
 .env.*
 !.env.example
 
@@ -222,3 +224,4 @@ ops/launchd/
 
 # local git worktree checkouts
 wt/
+extensions/nougentube-chrome/_metadata/
