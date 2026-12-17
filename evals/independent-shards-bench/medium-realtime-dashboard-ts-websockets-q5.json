@@ -1,0 +1,106 @@
+{
+  "doc": "medium-realtime-dashboard-ts-websockets.md",
+  "question": "Which packages are installed as dev dependencies, and which as regular dependencies?",
+  "model": "claude-haiku-5-5",
+  "prices": {
+    "in": 1.0,
+    "out": 5.0,
+    "read": 0.1,
+    "write": 2.0
+  },
+  "rounds": 2,
+  "arms": {
+    "ngs": [
+      {
+        "input": 4,
+        "cache_write": 519,
+        "cache_read": 0,
+        "output": 252,
+        "stop": "end_turn",
+        "text": "**Dev dependencies** (installed with `--save-dev`):\n- `typescript`\n- `@types/node`\n\n**Regular dependencies** (installed with a plain `npm install`):\n- `ws`\n- `@types/ws`\n- `chart.js`\n\nThe setup commands also run `npm init -y` and `npx tsc --init`, but these don't install packages as dependencies.",
+        "round": 1,
+        "cost": 0.002302
+      },
+      {
+        "input": 4,
+        "cache_write": 0,
+        "cache_read": 519,
+        "output": 309,
+        "stop": "end_turn",
+        "text": "**Dev dependencies (`--save-dev`):**\n- `typescript`\n- `@types/node`\n\n**Regular dependencies (no flag):**\n- `ws`\n- `@types/ws`\n- `chart.js`\n\nThe setup commands install the two TypeScript-related packages as dev dependencies and the WebSocket and charting packages as regular dependencies. Note that `@types/ws` is a type-definition package, but it was installed without `--save-dev`, so it ends up in the regular dependencies.",
+        "round": 2,
+        "cost": 0.0016009000000000002
+      }
+    ],
+    "raw": [
+      {
+        "input": 4,
+        "cache_write": 712,
+        "cache_read": 0,
+        "output": 171,
+        "stop": "end_turn",
+        "text": "According to the setup commands in the document:\n\n**Dev dependencies** (installed with `--save-dev`):\n- `typescript`\n- `@types/node`\n\n**Regular dependencies** (installed without a flag, so they go under `dependencies`):\n- `ws`\n- `@types/ws`\n- `chart.js`\n\nNote that `@types/ws` is a type-definition package but is installed as a regular dependency, not a dev dependency. The `npx tsc --init` command is not a package installation, so it doesn't add anything to either list.",
+        "round": 1,
+        "cost": 0.002283
+      },
+      {
+        "input": 4,
+        "cache_write": 0,
+        "cache_read": 712,
+        "output": 123,
+        "stop": "end_turn",
+        "text": "According to the setup commands in the document:\n\n**Dev dependencies** (installed with `--save-dev`):\n- `typescript`\n- `@types/node`\n\n**Regular dependencies** (installed without a flag):\n- `ws`\n- `@types/ws`\n- `chart.js`\n\nThe document also runs `npm init -y` and `npx tsc --init`, but these are not package installations.",
+        "round": 2,
+        "cost": 0.0006902000000000001
+      }
+    ]
+  },
+  "order": "shards-first",
+  "ngs_ingest": {
+    "ingested": 4,
+    "sections": [
+      "Medium realtime dashboard (bench) \u2014 Int",
+      "Medium realtime dashboard (bench) \u2014 What We're Buildi",
+      "Medium realtime dashboard (bench) \u2014 Setting Up Our Proje",
+      "Medium realtime dashboard (bench) \u2014 Creating Our Core Typ"
+    ]
+  },
+  "recalled_chars": 1216,
+  "recall": {
+    "source": "ngs",
+    "k": 5,
+    "token_budget": 4000,
+    "token_budget_unit": "engine tokens (chars/4 estimate); 4000 tokens is the same NUMBER as the fleet's 4000-char budget but ~4x the chars. R4: the budget binds, not k -- hits are returned in rank order until it is spent, past k when it allows; a fact that does not fit full is skipped for a smaller one that does, and a title-only stub is returned only for the highest-ranked deferred facts needed to reach k.",
+    "query": "Which packages are installed as dev dependencies, and which as regular dependencies?",
+    "abstained": 0,
+    "arms_complete": 14,
+    "timed_out": 0,
+    "tokens_used": 328,
+    "tokens_budget": 4000,
+    "best_confidence": 0.5,
+    "min_confidence": 0.35,
+    "confidence_calibrated": 0,
+    "hits": [
+      {
+        "title": "Medium realtime dashboard (bench) \u2014 Setting Up Our Proje",
+        "score": 0.968409,
+        "confidence": 0.5,
+        "tokens": 74,
+        "stub": 0
+      },
+      {
+        "title": "Medium realtime dashboard (bench) \u2014 Int",
+        "score": 0.810283,
+        "confidence": 0.5,
+        "tokens": 254,
+        "stub": 0
+      }
+    ]
+  },
+  "totals": {
+    "ngs": 0.0039029,
+    "raw": 0.0029732,
+    "ratio": 0.7617925132593713,
+    "saved_pct": -31.269339432261532
+  }
+}

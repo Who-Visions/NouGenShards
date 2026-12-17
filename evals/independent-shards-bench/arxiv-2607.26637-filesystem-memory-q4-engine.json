@@ -1,0 +1,189 @@
+{
+  "doc": "arxiv-2607.26637-filesystem-memory.md",
+  "question": "Which embedding model does the paper's search agent use to rank retrieved passages, and what is its vector dimension?",
+  "model": "claude-haiku-5-5",
+  "prices": {
+    "in": 1.0,
+    "out": 5.0,
+    "read": 0.1,
+    "write": 2.0
+  },
+  "rounds": 2,
+  "arms": {
+    "ngs": [
+      {
+        "input": 4,
+        "cache_write": 3891,
+        "cache_read": 0,
+        "output": 199,
+        "stop": "end_turn",
+        "text": "The recalled context does not say which embedding model the search agent uses, nor does it give any vector dimension. The search agent's tools are described as lexical: the `bm25 full search` and `bm25 chunk retrieve` tools use BM25 keyword/term-frequency ranking, not dense embeddings. The paper does mention \"embedding-organized trees\" (Rezazadeh et al., 2025) only as a prior-work memory form, not as something this paper's search agent uses. The skill-setting configuration names gpt-5.4-mini as the management and search agent backbone, but that is a language model, not an embedding model.",
+        "round": 1,
+        "cost": 0.008781
+      },
+      {
+        "input": 4,
+        "cache_write": 0,
+        "cache_read": 3891,
+        "output": 172,
+        "stop": "end_turn",
+        "text": "The recalled context does not say which embedding model the search agent uses, nor does it give any vector dimension. The search agent's retrieval is described as keyword-based: the `bm25 full search` and `bm25 chunk retrieve` tools rank results with BM25 (keyword/term-frequency) matching, not with learned embeddings. The skill setting names gpt-5.4-mini as the model run by the management and search agents, but that is a language model, not an embedding model, and no embedding dimension is stated anywhere in the excerpts.",
+        "round": 2,
+        "cost": 0.0012530999999999998
+      }
+    ],
+    "raw": [
+      {
+        "input": 4,
+        "cache_write": 84308,
+        "cache_read": 0,
+        "output": 189,
+        "stop": "end_turn",
+        "text": "The paper does not describe any embedding model. The search agent's retrieval is keyword-based: the \"Chunk retrieval\" variant uses BM25 ranked keyword search, and the search agent's tools are file tools (view, grep, toc, section read) or, in the Chunk retrieval variant, a single BM25 chunk-retrieval tool. The paper also states that the filesystem variants' search agents run on read-only file tools, and the Center+BM25 harness adds BM25 ranked full-file search. No embedding model or vector dimension is mentioned anywhere in the document.",
+        "round": 1,
+        "cost": 0.169565
+      },
+      {
+        "input": 4,
+        "cache_write": 0,
+        "cache_read": 84308,
+        "output": 205,
+        "stop": "end_turn",
+        "text": "The document does not mention any embedding model. The search agent's retrieval is keyword-based: the Chunk retrieval variant uses BM25 ranked keyword search (Section 3, Table 12 \"bm25 chunk retrieve\"), and the filesystem search agent uses read-only file tools (view, grep, toc, section read). Nothing in the paper describes a learned embedding model or a vector dimension, and the paper explicitly states that its similarity measures are \"deterministic lexical TF-IDF cosine similarity with no learned component\" (Section D.4), which is used for the hierarchy metrics rather than for search ranking.",
+        "round": 2,
+        "cost": 0.0094598
+      }
+    ]
+  },
+  "order": "shards-first",
+  "ngs_ingest": {
+    "ingested": 66,
+    "sections": [
+      "Filesystem Memory (bench) \u2014 Int",
+      "Filesystem Memory (bench) \u2014 ABSTRA",
+      "Filesystem Memory (bench) \u2014 1 INTRODUCTION \u2014 1",
+      "Filesystem Memory (bench) \u2014 1 INTRODUCTION \u2014 2",
+      "Filesystem Memory (bench) \u2014 1 INTRODUCTION \u2014 3",
+      "Filesystem Memory (bench) \u2014 2 FORMALIZING FILESYSTEM-BASED AGENT MEMORY \u2014 1",
+      "Filesystem Memory (bench) \u2014 2 FORMALIZING FILESYSTEM-BASED AGENT MEMORY \u2014 2",
+      "Filesystem Memory (bench) \u2014 2.1 THE MEMORY STO",
+      "Filesystem Memory (bench) \u2014 2.2 TOOL HARNESS AND AGENT ROL",
+      "Filesystem Memory (bench) \u2014 2.3 TWO INSTANTIATIONS, ONE STO",
+      "Filesystem Memory (bench) \u2014 2.4 WHAT IS HELD FIXED AND WHAT VARI",
+      "Filesystem Memory (bench) \u2014 3 EXPERIMENTAL SETUP \u2014 1",
+      "Filesystem Memory (bench) \u2014 3 EXPERIMENTAL SETUP \u2014 2",
+      "Filesystem Memory (bench) \u2014 3 EXPERIMENTAL SETUP \u2014 3",
+      "Filesystem Memory (bench) \u2014 4 RESULTS AND ANALYS",
+      "Filesystem Memory (bench) \u2014 4.1 WHAT STORES AGENTS BUILD (RQ1) \u2014 1",
+      "Filesystem Memory (bench) \u2014 4.1 WHAT STORES AGENTS BUILD (RQ1) \u2014 2",
+      "Filesystem Memory (bench) \u2014 4.1 WHAT STORES AGENTS BUILD (RQ1) \u2014 3",
+      "Filesystem Memory (bench) \u2014 4.2 MEMORY SHAPE AND RETRIEVAL (RQ2) \u2014 1",
+      "Filesystem Memory (bench) \u2014 4.2 MEMORY SHAPE AND RETRIEVAL (RQ2) \u2014 2",
+      "Filesystem Memory (bench) \u2014 4.3 BACKBONE MODEL CAPABILITY (RQ3) \u2014 1",
+      "Filesystem Memory (bench) \u2014 4.3 BACKBONE MODEL CAPABILITY (RQ3) \u2014 2",
+      "Filesystem Memory (bench) \u2014 4.4 SUSTAINABILITY AS MEMORY GROWS (RQ4) \u2014 1",
+      "Filesystem Memory (bench) \u2014 4.4 SUSTAINABILITY AS MEMORY GROWS (RQ4) \u2014 2",
+      "Filesystem Memory (bench) \u2014 4.4 SUSTAINABILITY AS MEMORY GROWS (RQ4) \u2014 3",
+      "Filesystem Memory (bench) \u2014 4.5 HARNESS EFFECTS (RQ5) \u2014 1",
+      "Filesystem Memory (bench) \u2014 4.5 HARNESS EFFECTS (RQ5) \u2014 2",
+      "Filesystem Memory (bench) \u2014 5 CONCLUSI",
+      "Filesystem Memory (bench) \u2014 ACKNOWLEDGEMEN",
+      "Filesystem Memory (bench) \u2014 REFERENCES \u2014 1",
+      "Filesystem Memory (bench) \u2014 REFERENCES \u2014 2",
+      "Filesystem Memory (bench) \u2014 A PROMP",
+      "Filesystem Memory (bench) \u2014 A.1 MANAGEMENT AGENT (BUILDER) PROMPT \u2014 1",
+      "Filesystem Memory (bench) \u2014 A.1 MANAGEMENT AGENT (BUILDER) PROMPT \u2014 2",
+      "Filesystem Memory (bench) \u2014 A.1 MANAGEMENT AGENT (BUILDER) PROMPT \u2014 3",
+      "Filesystem Memory (bench) \u2014 A.2 REORGANIZER PROMPT (REORGANIZED STORE) \u2014 1",
+      "Filesystem Memory (bench) \u2014 A.2 REORGANIZER PROMPT (REORGANIZED STORE) \u2014 2",
+      "Filesystem Memory (bench) \u2014 A.2 REORGANIZER PROMPT (REORGANIZED STORE) \u2014 3",
+      "Filesystem Memory (bench) \u2014 A.3 SEARCH AGENT PROMPTS (ONE PER MEMORY VARIANT) \u2014 1",
+      "Filesystem Memory (bench) \u2014 A.3 SEARCH AGENT PROMPTS (ONE PER MEMORY VARIANT) \u2014 2",
+      "Filesystem Memory (bench) \u2014 A.3 SEARCH AGENT PROMPTS (ONE PER MEMORY VARIANT) \u2014 3",
+      "Filesystem Memory (bench) \u2014 A.3 SEARCH AGENT PROMPTS (ONE PER MEMORY VARIANT) \u2014 4",
+      "Filesystem Memory (bench) \u2014 A.3 SEARCH AGENT PROMPTS (ONE PER MEMORY VARIANT) \u2014 5",
+      "Filesystem Memory (bench) \u2014 A.4 JUDGE PROMPTS (ANSWER GRADIN",
+      "Filesystem Memory (bench) \u2014 A.5 SKILL-SETTING PROMPTS \u2014 1",
+      "Filesystem Memory (bench) \u2014 A.5 SKILL-SETTING PROMPTS \u2014 2",
+      "Filesystem Memory (bench) \u2014 A.5 SKILL-SETTING PROMPTS \u2014 3",
+      "Filesystem Memory (bench) \u2014 A.5 SKILL-SETTING PROMPTS \u2014 4",
+      "Filesystem Memory (bench) \u2014 A.5 SKILL-SETTING PROMPTS \u2014 5",
+      "Filesystem Memory (bench) \u2014 B EXAMPLE MEMORY FILESYSTE",
+      "Filesystem Memory (bench) \u2014 C.1 CONFIGURATI",
+      "Filesystem Memory (bench) \u2014 C.2 BENCHMARK DATA PROVENAN",
+      "Filesystem Memory (bench) \u2014 C.3 FIXED SEARCH PROMP",
+      "Filesystem Memory (bench) \u2014 C.4 TOOL DESCRIPTIONS AND SCHEMAS \u2014 1",
+      "Filesystem Memory (bench) \u2014 C.4 TOOL DESCRIPTIONS AND SCHEMAS \u2014 2",
+      "Filesystem Memory (bench) \u2014 C.5 COST ACCOUNTI",
+      "Filesystem Memory (bench) \u2014 C.6 SKILL-SETTING CONFIGURATI",
+      "Filesystem Memory (bench) \u2014 D.1 WHY THE AGENT-CURATED STORE FAILS ON PERSONA MEM 3",
+      "Filesystem Memory (bench) \u2014 D.2 LOCOMO GOLD-DEFECT CATALOG AND FILTERED SCOR",
+      "Filesystem Memory (bench) \u2014 D.3 HARNESS AXIS: BUILD-SIDE EFFORT (RQ",
+      "Filesystem Memory (bench) \u2014 D.4 HIERARCHY METRICS: DEFINITIONS AND FULL PAN",
+      "Filesystem Memory (bench) \u2014 D.5 SKILL SETTING: SUCCESS BY GOAL FAMI",
+      "Filesystem Memory (bench) \u2014 D.6 SKILL SETTING: DEPLOYMENT COST BY ROLE AND ABSOLUTE COMPU",
+      "Filesystem Memory (bench) \u2014 D.7 GROWTH ATL",
+      "Filesystem Memory (bench) \u2014 E USE OF AI ASSISTANTS FOR ILLUSTRATIVE FIGURES \u2014 1",
+      "Filesystem Memory (bench) \u2014 E USE OF AI ASSISTANTS FOR ILLUSTRATIVE FIGURES \u2014 2"
+    ]
+  },
+  "recalled_chars": 11934,
+  "recall": {
+    "source": "ngs",
+    "k": 5,
+    "token_budget": 4000,
+    "token_budget_unit": "engine tokens (chars/4 estimate); 4000 tokens is the same NUMBER as the fleet's 4000-char budget but ~4x the chars. R4: the budget binds, not k -- hits are returned in rank order until it is spent, past k when it allows; a fact that does not fit full is skipped for a smaller one that does, and a title-only stub is returned only for the highest-ranked deferred facts needed to reach k.",
+    "query": "embedding model rank retrieved passages vector dimension",
+    "abstained": 0,
+    "arms_complete": 14,
+    "timed_out": 0,
+    "tokens_used": 3093,
+    "tokens_budget": 4000,
+    "best_confidence": 0.9,
+    "min_confidence": 0.35,
+    "confidence_calibrated": 0,
+    "hits": [
+      {
+        "title": "Filesystem Memory (bench) \u2014 1 INTRODUCTION \u2014 2",
+        "score": 4.31396,
+        "confidence": 0.9,
+        "tokens": 1421,
+        "stub": 0
+      },
+      {
+        "title": "Filesystem Memory (bench) \u2014 C.4 TOOL DESCRIPTIONS AND SCHEMAS \u2014 2",
+        "score": 3.66588,
+        "confidence": 0.9,
+        "tokens": 1103,
+        "stub": 0
+      },
+      {
+        "title": "Filesystem Memory (bench) \u2014 A.3 SEARCH AGENT PROMPTS (ONE PER MEMORY VARIANT) \u2014 5",
+        "score": 2.40942,
+        "confidence": 0.7,
+        "tokens": 22,
+        "stub": 1
+      },
+      {
+        "title": "Filesystem Memory (bench) \u2014 2.2 TOOL HARNESS AND AGENT ROL",
+        "score": 1.56794,
+        "confidence": 0.7,
+        "tokens": 15,
+        "stub": 1
+      },
+      {
+        "title": "Filesystem Memory (bench) \u2014 C.6 SKILL-SETTING CONFIGURATI",
+        "score": 1.30114,
+        "confidence": 0.5,
+        "tokens": 532,
+        "stub": 0
+      }
+    ]
+  },
+  "totals": {
+    "ngs": 0.0100341,
+    "raw": 0.17902479999999998,
+    "ratio": 17.84164000757417,
+    "saved_pct": 94.39513408198194
+  }
+}

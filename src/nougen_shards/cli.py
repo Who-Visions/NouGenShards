@@ -5073,6 +5073,10 @@ def main():
         # `nougen backup verify --full` etc. never touch the main parser.
         from . import shard_backup
         sys.exit(shard_backup.main(sys.argv[2:]))
+    if sys.argv[1] == "roundtable":
+        # Pass-through: the module owns its argparse (plan / review / final / lanes).
+        from . import roundtable
+        sys.exit(roundtable.main(sys.argv[2:]))
     if sys.argv[1] == "open":
         cmd_open(argparse.Namespace(command="open", open_args=sys.argv[2:]))
         return

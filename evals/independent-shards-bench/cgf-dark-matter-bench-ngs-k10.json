@@ -1,0 +1,162 @@
+{
+  "doc": "cgf-dark-matter.md",
+  "question": "According to this paper, what is the dark matter, what is the CGF, what are its key numbers (present density, equation of state, present oscillation), and how does the author say the theory can be tested? Give the specifics in under 200 words.",
+  "model": "claude-haiku-5-5",
+  "prices": {
+    "in": 1.0,
+    "out": 5.0,
+    "read": 0.1,
+    "write": 2.0
+  },
+  "rounds": 2,
+  "arms": {
+    "ngs": [
+      {
+        "input": 4,
+        "cache_write": 5754,
+        "cache_read": 0,
+        "output": 583,
+        "stop": "end_turn",
+        "text": "According to the recalled context, the dark matter is the CGF itself: a classical SU(2)-weak cosmological gauge field, a classical phenomenon of the Standard Model. The leading-order universe contains only this CGF; ordinary matter arises later at next-to-leading order from fluctuations.\n\nKey numbers:\n- Present density: Omega_CGF = 0.315, with Omega_Lambda = 0.685, so Omega_CGF + Omega_Lambda = 1 (present curvature |Omega_curvature| < 0.001).\n- Equation of state: after about 10^2 a_EW the CGF is a non-relativistic perfect fluid with w_CGF = 0 (earlier, w_CGF \u2248 1/3 for a \u2264 a_EW).\n- Present oscillation: the CGF oscillates harmonically at the bottom of the massive gauge field potential, B_CGF,i^phys = k_0 \u03c9_W cos(\u03c9_W t) \u03b3_i, with k_0 = 2.81 \u00d7 10^-28, \u03c9_W = 1.22 \u00d7 10^26 s^-1, and period 2\u03c0/\u03c9_W = 5.15 \u00d7 10^-26 s.\n\nTesting: the author proposes two approaches. (1) Construct the initial thermal state of the fluctuations and calculate its time evolution to see whether the right amount of ordinary matter results. (2) Detect the CGF directly by solving the TOV equations for CGF dark matter stars (masses up to 9.14 \u00d7 10^-6 solar masses, radii about 5.23\u201313.6 cm), and by checking for possible t",
+        "round": 1,
+        "cost": 0.014427
+      },
+      {
+        "input": 4,
+        "cache_write": 0,
+        "cache_read": 5754,
+        "output": 680,
+        "stop": "end_turn",
+        "text": "According to the recalled context, the dark matter is the CGF itself: a classical SU(2)-weak cosmological gauge field, a classical phenomenon of the Standard Model. At leading order the universe contains only this dark matter, and ordinary matter appears at next-to-leading order from Standard Model fluctuations.\n\nKey numbers for the CGF:\n- Equation of state: w_CGF \u2248 1/3 (radiation-like) during the early epoch, and w_CGF = 0 (non-relativistic perfect fluid) from about 10\u00b2 a_EW onward.\n- Energy density: \u03c1_CGF = 0.890 m_Higgs/a\u00b3 from about 10\u00b2 a_EW onward.\n- Present density: \u03a9_CGF = 0.315 at H = H\u2080, with \u03a9_\u039b = 0.685, so \u03a9_CGF + \u03a9_\u039b = 1 (curvature |\u03a9_curvature| < 0.001).\n- Present oscillation: B_CGF,i^phys = k\u2080 \u03c9_W cos(\u03c9_W t) \u03b3_i, with k\u2080 = 2.81 \u00d7 10\u207b\u00b2\u2078 and \u03c9_W = 1.22 \u00d7 10\u00b2\u2076 s\u207b\u00b9. The period is 5.15 \u00d7 10\u207b\u00b2\u2076 s, and the amplitude is 2.26 \u00d7 10\u207b\u00b2\u2076 (GeV/\u0127).\n\nThe author says the theory can be tested in two ways:\n1. Construct the initial thermal state of the fluctuations and compute its time evolution to see whether the correct amount of ordinary matter results. Companion papers begin this work.\n2. Detect the CGF directly. Solve the TOV equations for CGF dark matter stars, which yield masses u",
+        "round": 2,
+        "cost": 0.0039794
+      }
+    ]
+  },
+  "order": "raw-first",
+  "ngs_ingest": {
+    "ingested": 33,
+    "sections": [
+      "CGF dark matter (bench) \u2014 Int",
+      "CGF dark matter (bench) \u2014 Abstra",
+      "CGF dark matter (bench) \u2014 1 Introducti",
+      "CGF dark matter (bench) \u2014 1.1 Assumptio",
+      "CGF dark matter (bench) \u2014 1.2 The CGF cosmolo",
+      "CGF dark matter (bench) \u2014 1.3 Physical paramete",
+      "CGF dark matter (bench) \u2014 2 Spin(4)-symmetric initial conditi",
+      "CGF dark matter (bench) \u2014 2.2 Initial CGF ener",
+      "CGF dark matter (bench) \u2014 2.3 Coordinates for local physi",
+      "CGF dark matter (bench) \u2014 2.4 Start of the electroweak transition at a = a_",
+      "CGF dark matter (bench) \u2014 2.5 CGF density and pressure for a <= a_",
+      "CGF dark matter (bench) \u2014 2.6 Realizing the electroweak transiti",
+      "CGF dark matter (bench) \u2014 2.7 Adiabatic condition for a <= a_",
+      "CGF dark matter (bench) \u2014 2.8 Temperature from the C",
+      "CGF dark matter (bench) \u2014 3 Mathematical literatu",
+      "CGF dark matter (bench) \u2014 4.1 Oscillating CGF at a >= a_",
+      "CGF dark matter (bench) \u2014 4.2 Adiabatic invaria",
+      "CGF dark matter (bench) \u2014 4.3 a as a function of the elliptic parameter k",
+      "CGF dark matter (bench) \u2014 4.4 CGF density and pressure after a_",
+      "CGF dark matter (bench) \u2014 4.5 Parametrize the time evolution by k",
+      "CGF dark matter (bench) \u2014 5.1 Omega_CGF + Omega_Lambda = 1 in the prese",
+      "CGF dark matter (bench) \u2014 5.2 w_CGF approximately 0 after 10^2 a_",
+      "CGF dark matter (bench) \u2014 5.3 The CGF in the prese",
+      "CGF dark matter (bench) \u2014 5.4 CGF equation of sta",
+      "CGF dark matter (bench) \u2014 5.5 Adiabatic condition for a >= a_",
+      "CGF dark matter (bench) \u2014 6.1 Testing the CGF cosmolo",
+      "CGF dark matter (bench) \u2014 6.2 Spin(4) and fluctuatio",
+      "CGF dark matter (bench) \u2014 6.3 Thermalization before a_",
+      "CGF dark matter (bench) \u2014 6.4 CGF temperature after a_",
+      "CGF dark matter (bench) \u2014 6.5 CP violati",
+      "CGF dark matter (bench) \u2014 6.6 Semi-classical approximati",
+      "CGF dark matter (bench) \u2014 6.7 Neutrin",
+      "CGF dark matter (bench) \u2014 Appendix"
+    ]
+  },
+  "recalled_chars": 15148,
+  "recall": {
+    "source": "ngs",
+    "k": 10,
+    "token_budget": 4000,
+    "token_budget_unit": "engine tokens (chars/4 estimate); 4000 tokens is the same NUMBER as the fleet's 4000-char budget but ~4x the chars \u2014 the engine recalls whole facts, so a 1000-token budget stubs every hit past the first (verified on Plato: Divine Mind stubbed at 1000, full at 4000)",
+    "query": "CGF dark matter cosmological gauge field Omega_CGF equation of state dark matter stars testing TOV",
+    "abstained": 0,
+    "arms_complete": 14,
+    "timed_out": 0,
+    "tokens_used": 3902,
+    "tokens_budget": 4000,
+    "best_confidence": 0.7,
+    "min_confidence": 0.35,
+    "confidence_calibrated": 0,
+    "hits": [
+      {
+        "title": "CGF dark matter (bench) \u2014 6.1 Testing the CGF cosmolo",
+        "score": 2.8009,
+        "confidence": 0.7,
+        "tokens": 333,
+        "stub": 0
+      },
+      {
+        "title": "CGF dark matter (bench) \u2014 1 Introducti",
+        "score": 2.21099,
+        "confidence": 0.7,
+        "tokens": 692,
+        "stub": 0
+      },
+      {
+        "title": "CGF dark matter (bench) \u2014 5.3 The CGF in the prese",
+        "score": 1.51794,
+        "confidence": 0.7,
+        "tokens": 245,
+        "stub": 0
+      },
+      {
+        "title": "CGF dark matter (bench) \u2014 Abstra",
+        "score": 1.43566,
+        "confidence": 0.5,
+        "tokens": 326,
+        "stub": 0
+      },
+      {
+        "title": "CGF dark matter (bench) \u2014 1.2 The CGF cosmolo",
+        "score": 1.03931,
+        "confidence": 0.5,
+        "tokens": 1278,
+        "stub": 0
+      },
+      {
+        "title": "CGF dark matter (bench) \u2014 2.8 Temperature from the C",
+        "score": 1.00942,
+        "confidence": 0.5,
+        "tokens": 257,
+        "stub": 0
+      },
+      {
+        "title": "CGF dark matter (bench) \u2014 5.1 Omega_CGF + Omega_Lambda = 1 in the prese",
+        "score": 0.958218,
+        "confidence": 0.5,
+        "tokens": 333,
+        "stub": 0
+      },
+      {
+        "title": "CGF dark matter (bench) \u2014 2.5 CGF density and pressure for a <= a_",
+        "score": 0.927687,
+        "confidence": 0.5,
+        "tokens": 118,
+        "stub": 0
+      },
+      {
+        "title": "CGF dark matter (bench) \u2014 2 Spin(4)-symmetric initial conditi",
+        "score": 0.743359,
+        "confidence": 0.5,
+        "tokens": 320,
+        "stub": 0
+      }
+    ]
+  },
+  "totals": {
+    "ngs": 0.0184064,
+    "raw": null,
+    "ratio": null,
+    "saved_pct": null
+  }
+}

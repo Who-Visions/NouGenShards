@@ -10,6 +10,7 @@
 ** Exit status 0 = all checks passed.
 */
 #include "ngs.h"
+#include "ngs_batchsig.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -541,6 +542,169 @@ static void test_group_commit(void) {
   wipe_dir();
 }
 
+/* NGS_WRITE_BATCH_SIGN: one Ed25519 signature per remember_many batch over
+** an RFC 9162-style Merkle root of the fact ids, carried by a BATCH seal
+** record. Facts read back as normal, chain with signed singles, verify,
+** survive reopen; a tampered seal fails verify; a batch whose seal was torn
+** off is dropped whole on reopen and the chain resumes behind it. */
+static long seg_find_batch(const char *path, long *rec_len) {
+  FILE *fp = fopen(path, "rb");
+  long pos = 64, found = -1;
+  uint8_t h[5];
+  if (!fp) return -1;
+  while (fseek(fp, pos, SEEK_SET) == 0 && fread(h, 1, 5, fp) == 5) {
+    long len = (long)h[0] | ((long)h[1] << 8) | ((long)h[2] << 16) | ((long)h[3] << 24);
+    if (h[4] == 6) { found = pos; *rec_len = len; }
+    pos += 5 + len + 4;
+  }
+  fclose(fp);
+  return found;
+}
+static int seg_patch_batch(const char *path, long at, long len, size_t off) {
+  /* flip one payload byte of the BATCH record at `at`, then fix its CRC */
+  FILE *fp = fopen(path, "r+b");
+  uint8_t *buf;
+  uint32_t crc;
+  uint8_t cb[4];
+  int ok = 0;
+  if (!fp) return 0;
+  buf = (uint8_t *)malloc((size_t)len + 1);
+  if (buf && fseek(fp, at + 4, SEEK_SET) == 0 && fread(buf, 1, (size_t)len + 1, fp) == (size_t)len + 1) {
+    buf[1 + off] ^= 0x01;
+    crc = ngs_test_crc32c(buf, (size_t)len + 1);
+    cb[0] = (uint8_t)crc; cb[1] = (uint8_t)(crc >> 8); cb[2] = (uint8_t)(crc >> 16); cb[3] = (uint8_t)(crc >> 24);
+    if (fseek(fp, at + 4, SEEK_SET) == 0 && fwrite(buf, 1, (size_t)len + 1, fp) == (size_t)len + 1 &&
+        fseek(fp, at + 5 + len, SEEK_SET) == 0 && fwrite(cb, 1, 4, fp) == 4) ok = 1;
+  }
+  free(buf);
+  fclose(fp);
+  return ok;
+}
+static void test_batch_sign(void) {
+  ngs *db = NULL;
+  ngs_open_opts oo = NGS_OPEN_OPTS_INIT;
+  ngs_fact_in in[10];
+  ngs_id ids[10], s1, s2, s3;
+  ngs_fact *f = NULL;
+  uint8_t *ckpt = NULL;
+  size_t cklen = 0, i;
+  char seg[400], bodies[10][32];
+  long at, len = 0;
+  int all;
+
+  fresh_dir();
+  snprintf(seg, sizeof seg, "%s/log/000001.seg", g_dir);
+  oo.flags = NGS_OPEN_READWRITE | NGS_OPEN_CREATE;
+  CHECK(ngs_open(g_dir, &oo, &db) == NGS_OK, "batch: open");
+  in[0] = mk_input("b", "single", "before the batch");
+  CHECK(ngs_remember(db, &in[0], NGS_WRITE_BATCH_SIGN, &s1) == NGS_OK, "batch: flag accepted on a single");
+  for (i = 0; i < 10; i++) {
+    snprintf(bodies[i], sizeof bodies[i], "batch body %u", (unsigned)i);
+    in[i] = mk_input("b", "member", bodies[i]);
+  }
+  CHECK(ngs_remember_many(db, in, 10, NGS_WRITE_BATCH_SIGN, ids) == NGS_OK, "batch: remember_many sealed");
+  in[0] = mk_input("b", "single", "after the batch");
+  CHECK(ngs_remember(db, &in[0], 0, &s2) == NGS_OK, "batch: signed single chains on");
+  all = 1;
+  for (i = 0; i < 10; i++) {
+    if (ngs_get(db, &ids[i], &f) != NGS_OK || !f || f->seq != 2 + i ||
+        f->body.n != strlen(bodies[i]) || memcmp(f->body.p, bodies[i], f->body.n) != 0) all = 0;
+    ngs_free(f); f = NULL;
+  }
+  CHECK(all, "batch: members read back in chain order");
+  CHECK(ngs_verify(db, NULL, 0) == NGS_OK, "batch: verify (seal root + sig)");
+  CHECK(ngs_checkpoint(db, &ckpt, &cklen) == NGS_OK, "batch: checkpoint");
+  CHECK(ngs_verify(db, ckpt, cklen) == NGS_OK, "batch: verify with checkpoint");
+  ngs_free(ckpt); ckpt = NULL;
+  CHECK(ngs_close(db) == NGS_OK, "batch: close");
+  CHECK(ngs_open(g_dir, &oo, &db) == NGS_OK, "batch: reopen");
+  CHECK(ngs_get(db, &ids[9], &f) == NGS_OK && f && f->seq == 11, "batch: member survives reopen");
+  ngs_free(f); f = NULL;
+  CHECK(ngs_get(db, &s2, &f) == NGS_OK && f && f->seq == 12, "batch: single after it survives");
+  ngs_free(f); f = NULL;
+  CHECK(ngs_verify(db, NULL, 0) == NGS_OK, "batch: verify after reopen");
+  CHECK(ngs_close(db) == NGS_OK, "batch: close 2");
+
+  /* tamper the seal's signature, then its root: CRC fixed, verify must fail */
+  at = seg_find_batch(seg, &len);
+  CHECK(at > 0 && len == 100, "batch: seal record on disk");
+  CHECK(seg_patch_batch(seg, at, len, 40), "batch: patch seal sig");
+  CHECK(ngs_open(g_dir, &oo, &db) == NGS_OK, "batch: open with forged seal sig");
+  CHECK(ngs_verify(db, NULL, 0) == NGS_CORRUPT, "batch: forged seal sig fails verify");
+  CHECK(ngs_close(db) == NGS_OK, "batch: close 3");
+  CHECK(seg_patch_batch(seg, at, len, 40), "batch: restore seal sig");
+  CHECK(seg_patch_batch(seg, at, len, 4), "batch: patch seal root");
+  CHECK(ngs_open(g_dir, &oo, &db) == NGS_OK, "batch: open with forged root");
+  CHECK(ngs_verify(db, NULL, 0) == NGS_CORRUPT, "batch: forged root fails verify");
+  CHECK(ngs_close(db) == NGS_OK, "batch: close 4");
+  CHECK(seg_patch_batch(seg, at, len, 4), "batch: restore seal root");
+  CHECK(seg_patch_batch(seg, at, len, 0), "batch: patch seal count");
+  CHECK(ngs_open(g_dir, &oo, &db) == NGS_CORRUPT || (db && ngs_verify(db, NULL, 0) == NGS_CORRUPT),
+        "batch: wrong count is corruption");
+  if (db) { ngs_close(db); db = NULL; }
+  CHECK(seg_patch_batch(seg, at, len, 0), "batch: restore seal count");
+
+  /* torn seal: cut the file just before the BATCH record of a new last batch */
+  CHECK(ngs_open(g_dir, &oo, &db) == NGS_OK, "batch: reopen restored");
+  CHECK(ngs_verify(db, NULL, 0) == NGS_OK, "batch: restored log verifies");
+  CHECK(ngs_remember_many(db, in, 10, NGS_WRITE_BATCH_SIGN, ids) == NGS_OK, "batch: second batch");
+  CHECK(ngs_close(db) == NGS_OK, "batch: close 5");
+  at = seg_find_batch(seg, &len);
+  CHECK(at > 0 && truncate(seg, at) == 0, "batch: tear off the seal");
+  CHECK(ngs_open(g_dir, &oo, &db) == NGS_OK, "batch: reopen torn");
+  CHECK(ngs_get(db, &ids[0], &f) == NGS_NOTFOUND, "batch: unsealed batch dropped whole");
+  ngs_free(f); f = NULL;
+  CHECK(ngs_get(db, &s2, &f) == NGS_OK, "batch: earlier facts intact");
+  ngs_free(f); f = NULL;
+  in[0] = mk_input("b", "single", "after the tear");
+  CHECK(ngs_remember(db, &in[0], 0, &s3) == NGS_OK, "batch: write resumes");
+  CHECK(ngs_get(db, &s3, &f) == NGS_OK && f && f->seq == 13, "batch: chain resumes behind the tear");
+  ngs_free(f); f = NULL;
+  CHECK(ngs_verify(db, NULL, 0) == NGS_OK, "batch: verify after tear");
+  CHECK(ngs_close(db) == NGS_OK, "batch: close 6");
+  wipe_dir();
+}
+
+/* Sealed batches across 1 MiB segments: a batch never straddles a segment
+** (the writer rolls over first), and a batch bigger than a segment falls
+** back to per-fact signatures. */
+static void test_batch_sign_segments(void) {
+  ngs *db = NULL;
+  ngs_open_opts oo = NGS_OPEN_OPTS_INIT;
+  static ngs_fact_in in[100];
+  static ngs_id ids[100];
+  static char body[3000];
+  static char big[3][400 * 1024];
+  ngs_id first = {{0}}, bigids[3];
+  ngs_fact *f = NULL;
+  int b, ok = 1;
+  size_t i;
+
+  fresh_dir();
+  oo.flags = NGS_OPEN_READWRITE | NGS_OPEN_CREATE;
+  oo.segment_bytes = 1024 * 1024;
+  memset(body, 'x', sizeof body - 1);
+  CHECK(ngs_open(g_dir, &oo, &db) == NGS_OK, "batchseg: open");
+  for (b = 0; b < 20 && ok; b++) {
+    for (i = 0; i < 100; i++) in[i] = mk_input("s", "seg", body);
+    if (ngs_remember_many(db, in, 100, NGS_WRITE_BATCH_SIGN | NGS_WRITE_NO_SYNC, ids) != NGS_OK) ok = 0;
+    if (b == 0) first = ids[0];
+  }
+  CHECK(ok, "batchseg: 20 sealed batches over ~6 MiB");
+  for (i = 0; i < 3; i++) { memset(big[i], 'a' + (int)i, sizeof big[i] - 1); big[i][sizeof big[i] - 1] = 0; in[i] = mk_input("s", "big", big[i]); }
+  CHECK(ngs_remember_many(db, in, 3, NGS_WRITE_BATCH_SIGN, bigids) == NGS_OK, "batchseg: oversize batch falls back");
+  CHECK(ngs_verify(db, NULL, 0) == NGS_OK, "batchseg: verify");
+  CHECK(ngs_close(db) == NGS_OK, "batchseg: close");
+  CHECK(ngs_open(g_dir, &oo, &db) == NGS_OK, "batchseg: reopen");
+  CHECK(ngs_get(db, &first, &f) == NGS_OK && f && f->seq == 1, "batchseg: first fact");
+  ngs_free(f); f = NULL;
+  CHECK(ngs_get(db, &bigids[2], &f) == NGS_OK && f && f->seq == 2003, "batchseg: last fact");
+  ngs_free(f); f = NULL;
+  CHECK(ngs_verify(db, NULL, 0) == NGS_OK, "batchseg: verify after reopen");
+  CHECK(ngs_close(db) == NGS_OK, "batchseg: close 2");
+  wipe_dir();
+}
+
 int main(void) {
   test_kats();
   test_basic_roundtrip();
@@ -549,6 +713,8 @@ int main(void) {
   test_writer_lock_and_readonly();
   test_checkpoint_mismatch();
   test_group_commit();
+  test_batch_sign();
+  test_batch_sign_segments();
   printf("TESTS: %d passed, %d failed\n", g_pass, g_fail);
   return g_fail == 0 ? 0 : 1;
 }

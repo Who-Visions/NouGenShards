@@ -16,13 +16,15 @@ This module adds no new store for the insight text itself: the text goes through
 """
 from __future__ import annotations
 
+import json
 import logging
 import math
 import os
 import sqlite3
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional
+from typing import Any, Dict, Iterable, Iterator, List, Optional
 
 INSIGHT_TAG = "subconscious:insight"
 _log = logging.getLogger(__name__)
@@ -122,6 +124,17 @@ def _connect() -> sqlite3.Connection:
     return conn
 
 
+@contextmanager
+def _db() -> Iterator[sqlite3.Connection]:
+    """Commit (or roll back) and always close: ``with sqlite3.Connection`` never closes."""
+    conn = _connect()
+    try:
+        with conn:
+            yield conn
+    finally:
+        conn.close()
+
+
 def falsifier_line(falsifier: str, due: datetime) -> str:
     """The line appended to the shard text, so a reader of the shard alone sees the test."""
     from .evolve_loop import fmt_et
@@ -130,7 +143,7 @@ def falsifier_line(falsifier: str, due: datetime) -> str:
 
 def due_unchecked(writer: str, *, now: Optional[datetime] = None) -> List[Dict[str, Any]]:
     """This writer's insights whose 24 h falsifier is due and has no verdict yet."""
-    with _connect() as conn:
+    with _db() as conn:
         rows = conn.execute(
             "SELECT * FROM insights WHERE writer=? AND verdict IS NULL AND due_at<=? ORDER BY id",
             (writer, _iso(_utc(now)))).fetchall()
@@ -143,7 +156,7 @@ def check(insight_id: int, verdict: str, evidence: str, *, now: Optional[datetim
         raise ValueError(f"verdict must be one of {VERDICTS}")
     if not (evidence or "").strip():
         raise ValueError("a verdict needs evidence")
-    with _connect() as conn:
+    with _db() as conn:
         cur = conn.execute(
             "UPDATE insights SET verdict=?, evidence=?, checked_at=? WHERE id=? AND verdict IS NULL",
             (verdict, evidence.strip(), _iso(_utc(now)), insight_id))
@@ -182,7 +195,7 @@ def write_insight(source: str, writer: str, title: str, content: str, falsifier:
         shard_ref = f"{res['db_index']}:{res['shard_id']}"
     else:
         shard_ref = None
-    with _connect() as conn:
+    with _db() as conn:
         cur = conn.execute(
             "INSERT INTO insights (source, writer, title, falsifier, created_at, due_at, shard_ref, destiny_id)"
             " VALUES (?,?,?,?,?,?,?,?)",
@@ -210,18 +223,32 @@ def _falsified_titles() -> frozenset:
         return frozenset()
     key = (str(path), st.st_mtime_ns, st.st_size)
     if _FALSIFIED_CACHE["key"] != key:
-        with _connect() as conn:
+        with _db() as conn:
             titles = frozenset(r[0] for r in conn.execute("SELECT title FROM insights WHERE verdict='falsified'"))
         _FALSIFIED_CACHE.update(key=key, titles=titles)
     return _FALSIFIED_CACHE["titles"]
 
 
+def _tag_set(raw: Any) -> frozenset:
+    """Lower-cased tags from a list, a JSON list string (how shard rows store them) or a
+    comma string; the same reading as core.recall_prior_multiplier, so the tag prior,
+    ``is_falsified`` and ``rerank`` agree on what an own insight is."""
+    if isinstance(raw, (list, tuple, set, frozenset)):
+        tags = [str(t) for t in raw]
+    elif raw:
+        try:
+            parsed = json.loads(str(raw))
+            tags = [str(t) for t in parsed] if isinstance(parsed, list) else [str(raw)]
+        except ValueError:
+            tags = str(raw).split(",")
+    else:
+        tags = []
+    return frozenset(t.strip().lower() for t in tags)
+
+
 def is_falsified(item: Dict[str, Any]) -> bool:
     """True for an own insight whose falsifier was judged false: recall drops it."""
-    tags = item.get("tags") or []
-    if isinstance(tags, str):
-        tags = [t.strip() for t in tags.replace("[", "").replace("]", "").replace('"', "").split(",")]
-    if INSIGHT_TAG not in tags:
+    if INSIGHT_TAG not in _tag_set(item.get("tags")):
         return False
     try:
         return item.get("title") in _falsified_titles()
@@ -243,10 +270,7 @@ def rerank(results: List[Dict[str, Any]], *, score_key: str = "score",
     dead = _falsified_titles()
     out: List[Dict[str, Any]] = []
     for r in results:
-        tags = r.get("tags") or []
-        if isinstance(tags, str):
-            tags = [t.strip() for t in tags.split(",")]
-        if INSIGHT_TAG not in tags:
+        if INSIGHT_TAG not in _tag_set(r.get("tags")):
             out.append(r)
             continue
         if r.get("title") in dead:

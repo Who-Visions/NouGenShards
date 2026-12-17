@@ -1,0 +1,106 @@
+{
+  "doc": "~/workspace/research-lab/bench/xda-bonsai-studio-local-image-model.md",
+  "question": "How does the ternary compression work, and what size does it bring the model down to?",
+  "model": "claude-haiku-5-5",
+  "prices": {
+    "in": 1.0,
+    "out": 5.0,
+    "read": 0.1,
+    "write": 2.0
+  },
+  "rounds": 2,
+  "arms": {
+    "ngs": [
+      {
+        "input": 4,
+        "cache_write": 1154,
+        "cache_read": 0,
+        "output": 278,
+        "stop": "end_turn",
+        "text": "Bonsai Image 4B is a compressed version of Black Forest Labs' FLUX.2 Klein 4B. Its main weights are stored as just -1, 0, or +1 instead of full-precision numbers. Those three possible values are why the default model is called \"ternary.\"\n\nThis compression reduces the transformer from 7.75GB to 1.21GB.\n\nThe context doesn't explain the underlying mechanics of the encoding. It only states that the weights use these three values and that this brings the size down to 1.21GB.",
+        "round": 1,
+        "cost": 0.003702
+      },
+      {
+        "input": 4,
+        "cache_write": 0,
+        "cache_read": 1154,
+        "output": 270,
+        "stop": "end_turn",
+        "text": "Bonsai Image 4B is a compressed version of FLUX.2 Klein 4B. Its main weights are stored as just -1, 0, or +1 instead of full-precision numbers. Those three possible values are why the default model is called \"ternary.\"\n\nThis brings the transformer from 7.75GB down to 1.21GB.\n\nThe context doesn't explain how the compression process works beyond this, such as how the original weights are mapped to the three values or how the model is adjusted to compensate.",
+        "round": 2,
+        "cost": 0.0014694
+      }
+    ],
+    "raw": [
+      {
+        "input": 4,
+        "cache_write": 2039,
+        "cache_read": 0,
+        "output": 160,
+        "stop": "end_turn",
+        "text": "According to the document, Bonsai Image 4B is a compressed version of Black Forest Labs' FLUX.2 Klein 4B. Its main weights are stored as just -1, 0, or +1 instead of full-precision numbers. These three values are why the default model is called \"ternary.\"\n\nThis compression brings a 7.75GB transformer down to 1.21GB.\n\nThe document also mentions a smaller 1-bit version for phones with tighter memory, but it does not explain the compression method in further detail.",
+        "round": 1,
+        "cost": 0.004882
+      },
+      {
+        "input": 4,
+        "cache_write": 0,
+        "cache_read": 2039,
+        "output": 260,
+        "stop": "end_turn",
+        "text": "Bonsai Image 4B is a compressed version of Black Forest Labs' FLUX.2 Klein 4B. Its main weights are stored as just -1, 0, or +1 instead of full-precision numbers. The document says these three values are why the default model is called \"ternary.\" It doesn't explain the compression process in more detail.\n\nThe compression reduces the transformer from 7.75GB to 1.21GB.",
+        "round": 2,
+        "cost": 0.0015079000000000002
+      }
+    ]
+  },
+  "order": "shards-first",
+  "ngs_ingest": {
+    "ingested": 4,
+    "sections": [
+      "XDA Bonsai Studio (bench) \u2014 Int",
+      "XDA Bonsai Studio (bench) \u2014 Meet Bonsai Stud",
+      "XDA Bonsai Studio (bench) \u2014 How Bonsai Studio holds up against the flagshi",
+      "XDA Bonsai Studio (bench) \u2014 Unlimited generation changes how they use "
+    ]
+  },
+  "recalled_chars": 3320,
+  "recall": {
+    "source": "ngs",
+    "k": 5,
+    "token_budget": 4000,
+    "token_budget_unit": "engine tokens (chars/4 estimate); 4000 tokens is the same NUMBER as the fleet's 4000-char budget but ~4x the chars. R4: the budget binds, not k -- hits are returned in rank order until it is spent, past k when it allows; a fact that does not fit full is skipped for a smaller one that does, and a title-only stub is returned only for the highest-ranked deferred facts needed to reach k.",
+    "query": "How does the ternary compression work, and what size does it bring the model down to?",
+    "abstained": 0,
+    "arms_complete": 14,
+    "timed_out": 0,
+    "tokens_used": 860,
+    "tokens_budget": 4000,
+    "best_confidence": 0.5,
+    "min_confidence": 0.35,
+    "confidence_calibrated": 0,
+    "hits": [
+      {
+        "title": "XDA Bonsai Studio (bench) \u2014 Meet Bonsai Stud",
+        "score": 1.2543,
+        "confidence": 0.5,
+        "tokens": 428,
+        "stub": 0
+      },
+      {
+        "title": "XDA Bonsai Studio (bench) \u2014 How Bonsai Studio holds up against the flagshi",
+        "score": 0.569436,
+        "confidence": 0.5,
+        "tokens": 432,
+        "stub": 0
+      }
+    ]
+  },
+  "totals": {
+    "ngs": 0.0051714,
+    "raw": 0.0063899000000000004,
+    "ratio": 1.235622848745021,
+    "saved_pct": 19.06915601183118
+  }
+}

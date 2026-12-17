@@ -1,0 +1,96 @@
+{
+  "doc": "instagram-reel-DdXeJC-PRD.md",
+  "question": "What total value does the reel's on-screen overlay claim?",
+  "model": "claude-haiku-5-5",
+  "prices": {
+    "in": 1.0,
+    "out": 5.0,
+    "read": 0.1,
+    "write": 2.0
+  },
+  "rounds": 2,
+  "arms": {
+    "ngs": [
+      {
+        "input": 4,
+        "cache_write": 1341,
+        "cache_read": 0,
+        "output": 510,
+        "stop": "end_turn",
+        "text": "The on-screen overlay claims **$1.5 million** in startup credits: \"$1.5M worth of startup credits you didn't know about.\"\n\nThe list doesn't support that figure. The 16 header amounts add up to **$1,785,000**, about $285,000 more than the overlay claims.\n\nThe list also has other problems:\n- Several headline amounts conflict with their own descriptions. Google Cloud is headlined at $350,000, but its description says up to $200,000. DigitalOcean is headlined at $100,000, but its description says up to $5,000.\n- Many offers are \"up to\" maximums, not guaranteed amounts.\n- Many require VC backing or meeting other conditions, and some are only partly credits. Salesforce's $25,000 is \"services valued at,\" and Mixpanel's is \"value\" from a free year.\n\nSo the overlay's $1.5M is a rounded or unexplained figure, and the list's own numbers total more than it. Neither is a reliable measure of what a typical founder could actually receive.",
+        "round": 1,
+        "cost": 0.005236
+      },
+      {
+        "input": 4,
+        "cache_write": 0,
+        "cache_read": 1341,
+        "output": 191,
+        "stop": "end_turn",
+        "text": "The on-screen overlay claims **$1.5 million** in total startup credits: \"$1.5M worth of startup credits you didn't know about.\"\n\nThe 16 listed header amounts actually sum to $1,785,000, so the overlay's figure is about $285,000 lower than the list it accompanies. The overlay doesn't match its own list.",
+        "round": 2,
+        "cost": 0.0010930999999999998
+      }
+    ],
+    "raw": [
+      {
+        "input": 4,
+        "cache_write": 1331,
+        "cache_read": 0,
+        "output": 210,
+        "stop": "end_turn",
+        "text": "The on-screen overlay claims **$1.5 million** (\"$1.5M worth of startup credits you didn't know about\").\n\nThe document also notes that the 16 listed header amounts sum to **$1,785,000**, which does not match the $1.5M claim. The overlay's figure is therefore lower than the sum of the listed offers.",
+        "round": 1,
+        "cost": 0.003716
+      },
+      {
+        "input": 4,
+        "cache_write": 0,
+        "cache_read": 1331,
+        "output": 181,
+        "stop": "end_turn",
+        "text": "The on-screen overlay claims **$1.5 million** (\"$1.5M worth of startup credits you didn't know about\").\n\nThe document also notes that the 16 header amounts in the list add up to $1,785,000, which is about $285,000 more than the overlay states. The overlay's figure therefore doesn't match the list it accompanies.",
+        "round": 2,
+        "cost": 0.0010421
+      }
+    ]
+  },
+  "order": "raw-first",
+  "ngs_ingest": {
+    "ingested": 1,
+    "sections": [
+      "Instagram reel DdXeJC-PRD \u2014 Int"
+    ]
+  },
+  "recalled_chars": 3107,
+  "recall": {
+    "source": "ngs",
+    "k": 5,
+    "token_budget": 4000,
+    "token_budget_unit": "engine tokens (chars/4 estimate); 4000 tokens is the same NUMBER as the fleet's 4000-char budget but ~4x the chars. R4: the budget binds, not k -- hits are returned in rank order until it is spent, past k when it allows; a fact that does not fit full is skipped for a smaller one that does, and a title-only stub is returned only for the highest-ranked deferred facts needed to reach k.",
+    "query": "What total value does the reel's on-screen overlay claim?",
+    "abstained": 0,
+    "arms_complete": 14,
+    "timed_out": 0,
+    "tokens_used": 819,
+    "tokens_budget": 4000,
+    "best_confidence": 0.9,
+    "min_confidence": 0.35,
+    "confidence_calibrated": 0,
+    "hits": [
+      {
+        "title": "Instagram reel DdXeJC-PRD \u2014 Int",
+        "score": 4.32887,
+        "confidence": 0.9,
+        "tokens": 819,
+        "stub": 0
+      }
+    ]
+  },
+  "totals": {
+    "ngs": 0.0063291,
+    "raw": 0.0047581,
+    "ratio": 0.7517814539191987,
+    "saved_pct": -33.017380887328976
+  }
+}

@@ -117,6 +117,33 @@ def test_index_is_append_only_idempotent_and_resolves_latest_as_of(tmp_path):
         assert any("idx_fact_terms_lookup" in row["detail"] for row in posting_plan)
 
 
+def test_every_index_connection_is_closed(tmp_path, monkeypatch):
+    # sqlite3's own `with conn:` commits but never closes; each call leaked a
+    # handle and kept facts.sqlite locked on Windows.
+    import nougen_shards.canonical_facts as cf
+
+    opened = []
+    real_connect = sqlite3.connect
+
+    def tracking_connect(*args, **kwargs):
+        conn = real_connect(*args, **kwargs)
+        opened.append(conn)
+        return conn
+
+    monkeypatch.setattr(cf.sqlite3, "connect", tracking_connect)
+    path = tmp_path / "facts.sqlite"
+    index = CanonicalFactIndex(path)
+    index.put(snapshot())
+    index.resolve("token_usage:fleet:YTD:2026", expected_machines=["blade1tb", "phoebus", "whoart"])
+    CanonicalFactIndex(path, create=False).resolve(
+        "token_usage:fleet:YTD:2026", expected_machines=["blade1tb", "phoebus", "whoart"])
+
+    assert len(opened) >= 4
+    for conn in opened:
+        with pytest.raises(sqlite3.ProgrammingError):
+            conn.execute("SELECT 1")
+
+
 def test_blade_only_never_satisfies_fleet_and_receipt_explains_why(tmp_path):
     index = CanonicalFactIndex(tmp_path / "facts.sqlite")
     index.put(snapshot(machines=("blade1tb",)))

@@ -1,0 +1,210 @@
+{
+  "doc": "arxiv-2607.26637-filesystem-memory.md",
+  "question": "In the paper's formalization, what are the three agent roles around the one memory filesystem, what does each one do, and what are the five taxonomy principles (P1\u2013P5) that define a well-organized store?",
+  "model": "claude-haiku-5-5",
+  "prices": {
+    "in": 1.0,
+    "out": 5.0,
+    "read": 0.1,
+    "write": 2.0
+  },
+  "rounds": 2,
+  "arms": {
+    "ngs": [
+      {
+        "input": 4,
+        "cache_write": 0,
+        "cache_read": 6541,
+        "output": 425,
+        "stop": "end_turn",
+        "text": "The three roles are:\n\n- **Management agent**: integrates new content into the store. Given an instruction, an incoming chunk, and the current store, it produces the next store (M_t = m_\u03c0^H(\u03b9, x_t, M_{t-1})), and may create, rewrite, merge, split, move, or delete anything.\n- **Search agent**: answers queries over a fixed store, returning an answer with citations to files, sections, or lines. It is read-only in intent.\n- **Execution agent**: attempts a task given a set of retrieved skill files and returns a trajectory and a success signal. It is the probe that converts store quality into task outcomes (used in the skill setting).\n\nThe five taxonomy principles defining a well-organized store:\n\n- **P1. Sibling distinction**: siblings are distinguishable by labels alone (name, at worst name plus description).\n- **P2. Sibling relatedness**: items sharing a parent are related enough that grouping them is natural.\n- **P3. Parent-child coverage**: a parent's name covers everything beneath it, the subtree is complete within its scope, and each child is more specific than its parent.\n- **P4. Tree-wide proximity**: distance in the tree mirrors relatedness of content.\n- **P5. Structural economy**: depth is added only where it improves routing to a fact.",
+        "round": 1,
+        "cost": 0.0027830999999999997
+      },
+      {
+        "input": 4,
+        "cache_write": 0,
+        "cache_read": 6541,
+        "output": 404,
+        "stop": "end_turn",
+        "text": "Three roles around one memory filesystem:\n\n- **Management agent:** integrates new content into the store. Given an instruction, an incoming chunk, and the current store, it produces the next store (M_t = mH(\u03b9, x_t, M_{t-1})). It may create, rewrite, merge, split, move, or delete anything.\n- **Search agent:** answers queries over a fixed store, returning an answer with citations to file paths, sections, or lines. It is read-only in intent.\n- **Execution agent:** attempts a task given retrieved skill files and returns a trajectory and a success signal. It is the probe that converts store quality into task outcomes.\n\nFive taxonomy principles for a well-organized store:\n\n- **P1 Sibling distinction:** siblings can be told apart by labels alone (name, or name plus description).\n- **P2 Sibling relatedness:** items sharing a parent are related enough that grouping them is natural.\n- **P3 Parent-child coverage:** a parent covers its children, and each child is more specific than its parent.\n- **P4 Tree-wide proximity:** the more related two pieces of content are, the nearer they sit in the tree.\n- **P5 Structural economy:** depth is added only where it improves routing to a fact.",
+        "round": 2,
+        "cost": 0.0026781
+      }
+    ],
+    "raw": [
+      {
+        "input": 4,
+        "cache_write": 0,
+        "cache_read": 84334,
+        "output": 388,
+        "stop": "end_turn",
+        "text": "Three roles surround the one memory filesystem:\n\n- **Management agent:** integrates each incoming chunk into the store and keeps it organized (create, rewrite, merge, split, move, or delete content). Its mandate is integration and maintenance, so organization is part of its job.\n- **Search agent:** answers queries over a fixed store, returning an answer with citations to the store. It is read-only in intent.\n- **Execution agent:** (skill setting only) attempts tasks given retrieved skill files and returns a trajectory and success signal. Its trajectories supply chunks for the management agent.\n\nThe five taxonomy principles for a well-organized store:\n\n- **P1. Sibling distinction:** siblings can be told apart by labels alone (name, or name plus description).\n- **P2. Sibling relatedness:** items sharing a parent are related enough that sharing it is natural.\n- **P3. Parent-child coverage:** a parent covers its children, and each child is more specific than its parent.\n- **P4. Tree-wide proximity:** the more related two pieces of content, the nearer they sit in the tree.\n- **P5. Structural economy:** structure serves search; depth is added only where it improves routing.",
+        "round": 1,
+        "cost": 0.0103774
+      },
+      {
+        "input": 4,
+        "cache_write": 0,
+        "cache_read": 84334,
+        "output": 378,
+        "stop": "end_turn",
+        "text": "Three roles surround the single memory filesystem:\n\n- **Management agent**: integrates each incoming chunk into the store and keeps it organized (creating, rewriting, merging, splitting, moving, or deleting content). Formally, Mt = mH_\u03c0(\u03b9, xt, Mt\u22121).\n- **Search agent**: answers queries over the fixed store and returns an answer with citations to the store.\n- **Execution agent** (skill setting only): attempts tasks given retrieved skill files and returns a trajectory and success signal; its trajectories become chunks for the management agent.\n\nThe five taxonomy principles defining a well-organized store:\n\n- **P1. Sibling distinction**: siblings are distinguishable by labels alone (name, or name plus description).\n- **P2. Sibling relatedness**: items sharing a parent are related enough that sharing it is natural.\n- **P3. Parent-child coverage**: a parent covers its children, and each child is more specific than its parent.\n- **P4. Tree-wide proximity**: distance in the tree mirrors relatedness between content.\n- **P5. Structural economy**: depth is added only where it improves routing to a fact.",
+        "round": 2,
+        "cost": 0.0103274
+      }
+    ]
+  },
+  "order": "shards-first",
+  "ngs_ingest": {
+    "ingested": 66,
+    "sections": [
+      "Filesystem Memory (bench) \u2014 Int",
+      "Filesystem Memory (bench) \u2014 ABSTRA",
+      "Filesystem Memory (bench) \u2014 1 INTRODUCTION \u2014 1",
+      "Filesystem Memory (bench) \u2014 1 INTRODUCTION \u2014 2",
+      "Filesystem Memory (bench) \u2014 1 INTRODUCTION \u2014 3",
+      "Filesystem Memory (bench) \u2014 2 FORMALIZING FILESYSTEM-BASED AGENT MEMORY \u2014 1",
+      "Filesystem Memory (bench) \u2014 2 FORMALIZING FILESYSTEM-BASED AGENT MEMORY \u2014 2",
+      "Filesystem Memory (bench) \u2014 2.1 THE MEMORY STO",
+      "Filesystem Memory (bench) \u2014 2.2 TOOL HARNESS AND AGENT ROL",
+      "Filesystem Memory (bench) \u2014 2.3 TWO INSTANTIATIONS, ONE STO",
+      "Filesystem Memory (bench) \u2014 2.4 WHAT IS HELD FIXED AND WHAT VARI",
+      "Filesystem Memory (bench) \u2014 3 EXPERIMENTAL SETUP \u2014 1",
+      "Filesystem Memory (bench) \u2014 3 EXPERIMENTAL SETUP \u2014 2",
+      "Filesystem Memory (bench) \u2014 3 EXPERIMENTAL SETUP \u2014 3",
+      "Filesystem Memory (bench) \u2014 4 RESULTS AND ANALYS",
+      "Filesystem Memory (bench) \u2014 4.1 WHAT STORES AGENTS BUILD (RQ1) \u2014 1",
+      "Filesystem Memory (bench) \u2014 4.1 WHAT STORES AGENTS BUILD (RQ1) \u2014 2",
+      "Filesystem Memory (bench) \u2014 4.1 WHAT STORES AGENTS BUILD (RQ1) \u2014 3",
+      "Filesystem Memory (bench) \u2014 4.2 MEMORY SHAPE AND RETRIEVAL (RQ2) \u2014 1",
+      "Filesystem Memory (bench) \u2014 4.2 MEMORY SHAPE AND RETRIEVAL (RQ2) \u2014 2",
+      "Filesystem Memory (bench) \u2014 4.3 BACKBONE MODEL CAPABILITY (RQ3) \u2014 1",
+      "Filesystem Memory (bench) \u2014 4.3 BACKBONE MODEL CAPABILITY (RQ3) \u2014 2",
+      "Filesystem Memory (bench) \u2014 4.4 SUSTAINABILITY AS MEMORY GROWS (RQ4) \u2014 1",
+      "Filesystem Memory (bench) \u2014 4.4 SUSTAINABILITY AS MEMORY GROWS (RQ4) \u2014 2",
+      "Filesystem Memory (bench) \u2014 4.4 SUSTAINABILITY AS MEMORY GROWS (RQ4) \u2014 3",
+      "Filesystem Memory (bench) \u2014 4.5 HARNESS EFFECTS (RQ5) \u2014 1",
+      "Filesystem Memory (bench) \u2014 4.5 HARNESS EFFECTS (RQ5) \u2014 2",
+      "Filesystem Memory (bench) \u2014 5 CONCLUSI",
+      "Filesystem Memory (bench) \u2014 ACKNOWLEDGEMEN",
+      "Filesystem Memory (bench) \u2014 REFERENCES \u2014 1",
+      "Filesystem Memory (bench) \u2014 REFERENCES \u2014 2",
+      "Filesystem Memory (bench) \u2014 A PROMP",
+      "Filesystem Memory (bench) \u2014 A.1 MANAGEMENT AGENT (BUILDER) PROMPT \u2014 1",
+      "Filesystem Memory (bench) \u2014 A.1 MANAGEMENT AGENT (BUILDER) PROMPT \u2014 2",
+      "Filesystem Memory (bench) \u2014 A.1 MANAGEMENT AGENT (BUILDER) PROMPT \u2014 3",
+      "Filesystem Memory (bench) \u2014 A.2 REORGANIZER PROMPT (REORGANIZED STORE) \u2014 1",
+      "Filesystem Memory (bench) \u2014 A.2 REORGANIZER PROMPT (REORGANIZED STORE) \u2014 2",
+      "Filesystem Memory (bench) \u2014 A.2 REORGANIZER PROMPT (REORGANIZED STORE) \u2014 3",
+      "Filesystem Memory (bench) \u2014 A.3 SEARCH AGENT PROMPTS (ONE PER MEMORY VARIANT) \u2014 1",
+      "Filesystem Memory (bench) \u2014 A.3 SEARCH AGENT PROMPTS (ONE PER MEMORY VARIANT) \u2014 2",
+      "Filesystem Memory (bench) \u2014 A.3 SEARCH AGENT PROMPTS (ONE PER MEMORY VARIANT) \u2014 3",
+      "Filesystem Memory (bench) \u2014 A.3 SEARCH AGENT PROMPTS (ONE PER MEMORY VARIANT) \u2014 4",
+      "Filesystem Memory (bench) \u2014 A.3 SEARCH AGENT PROMPTS (ONE PER MEMORY VARIANT) \u2014 5",
+      "Filesystem Memory (bench) \u2014 A.4 JUDGE PROMPTS (ANSWER GRADIN",
+      "Filesystem Memory (bench) \u2014 A.5 SKILL-SETTING PROMPTS \u2014 1",
+      "Filesystem Memory (bench) \u2014 A.5 SKILL-SETTING PROMPTS \u2014 2",
+      "Filesystem Memory (bench) \u2014 A.5 SKILL-SETTING PROMPTS \u2014 3",
+      "Filesystem Memory (bench) \u2014 A.5 SKILL-SETTING PROMPTS \u2014 4",
+      "Filesystem Memory (bench) \u2014 A.5 SKILL-SETTING PROMPTS \u2014 5",
+      "Filesystem Memory (bench) \u2014 B EXAMPLE MEMORY FILESYSTE",
+      "Filesystem Memory (bench) \u2014 C.1 CONFIGURATI",
+      "Filesystem Memory (bench) \u2014 C.2 BENCHMARK DATA PROVENAN",
+      "Filesystem Memory (bench) \u2014 C.3 FIXED SEARCH PROMP",
+      "Filesystem Memory (bench) \u2014 C.4 TOOL DESCRIPTIONS AND SCHEMAS \u2014 1",
+      "Filesystem Memory (bench) \u2014 C.4 TOOL DESCRIPTIONS AND SCHEMAS \u2014 2",
+      "Filesystem Memory (bench) \u2014 C.5 COST ACCOUNTI",
+      "Filesystem Memory (bench) \u2014 C.6 SKILL-SETTING CONFIGURATI",
+      "Filesystem Memory (bench) \u2014 D.1 WHY THE AGENT-CURATED STORE FAILS ON PERSONA MEM 3",
+      "Filesystem Memory (bench) \u2014 D.2 LOCOMO GOLD-DEFECT CATALOG AND FILTERED SCOR",
+      "Filesystem Memory (bench) \u2014 D.3 HARNESS AXIS: BUILD-SIDE EFFORT (RQ",
+      "Filesystem Memory (bench) \u2014 D.4 HIERARCHY METRICS: DEFINITIONS AND FULL PAN",
+      "Filesystem Memory (bench) \u2014 D.5 SKILL SETTING: SUCCESS BY GOAL FAMI",
+      "Filesystem Memory (bench) \u2014 D.6 SKILL SETTING: DEPLOYMENT COST BY ROLE AND ABSOLUTE COMPU",
+      "Filesystem Memory (bench) \u2014 D.7 GROWTH ATL",
+      "Filesystem Memory (bench) \u2014 E USE OF AI ASSISTANTS FOR ILLUSTRATIVE FIGURES \u2014 1",
+      "Filesystem Memory (bench) \u2014 E USE OF AI ASSISTANTS FOR ILLUSTRATIVE FIGURES \u2014 2"
+    ]
+  },
+  "recalled_chars": 19684,
+  "recall": {
+    "source": "ngs",
+    "k": 8,
+    "token_budget": 8000,
+    "token_budget_unit": "engine tokens (chars/4 estimate); 4000 tokens is the same NUMBER as the fleet's 4000-char budget but ~4x the chars. R4: the budget binds, not k -- hits are returned in rank order until it is spent, past k when it allows; a fact that does not fit full is skipped for a smaller one that does, and a title-only stub is returned only for the highest-ranked deferred facts needed to reach k.",
+    "query": "management search execution agent roles taxonomy principles sibling distinction",
+    "abstained": 0,
+    "arms_complete": 14,
+    "timed_out": 0,
+    "tokens_used": 5051,
+    "tokens_budget": 8000,
+    "best_confidence": 0.9,
+    "min_confidence": 0.35,
+    "confidence_calibrated": 0,
+    "hits": [
+      {
+        "title": "Filesystem Memory (bench) \u2014 2.1 THE MEMORY STO",
+        "score": 4.25092,
+        "confidence": 0.9,
+        "tokens": 683,
+        "stub": 0
+      },
+      {
+        "title": "Filesystem Memory (bench) \u2014 D.4 HIERARCHY METRICS: DEFINITIONS AND FULL PAN",
+        "score": 1.89787,
+        "confidence": 0.7,
+        "tokens": 1267,
+        "stub": 0
+      },
+      {
+        "title": "Filesystem Memory (bench) \u2014 2.2 TOOL HARNESS AND AGENT ROL",
+        "score": 1.40747,
+        "confidence": 0.5,
+        "tokens": 947,
+        "stub": 0
+      },
+      {
+        "title": "Filesystem Memory (bench) \u2014 5 CONCLUSI",
+        "score": 1.2778,
+        "confidence": 0.5,
+        "tokens": 578,
+        "stub": 0
+      },
+      {
+        "title": "Filesystem Memory (bench) \u2014 3 EXPERIMENTAL SETUP \u2014 3",
+        "score": 1.18831,
+        "confidence": 0.5,
+        "tokens": 193,
+        "stub": 0
+      },
+      {
+        "title": "Filesystem Memory (bench) \u2014 4 RESULTS AND ANALYS",
+        "score": 0.899992,
+        "confidence": 0.5,
+        "tokens": 303,
+        "stub": 0
+      },
+      {
+        "title": "Filesystem Memory (bench) \u2014 ABSTRA",
+        "score": 0.866161,
+        "confidence": 0.5,
+        "tokens": 480,
+        "stub": 0
+      },
+      {
+        "title": "Filesystem Memory (bench) \u2014 4.5 HARNESS EFFECTS (RQ5) \u2014 2",
+        "score": 0.720625,
+        "confidence": 0.5,
+        "tokens": 600,
+        "stub": 0
+      }
+    ]
+  },
+  "totals": {
+    "ngs": 0.005461199999999999,
+    "raw": 0.020704800000000002,
+    "ratio": 3.791254669303451,
+    "saved_pct": 73.62350759244234
+  }
+}

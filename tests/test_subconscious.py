@@ -1,3 +1,5 @@
+import json
+import sqlite3
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -59,6 +61,29 @@ def test_check_needs_evidence_and_a_known_verdict(ledger):
         sc.check(i, "held", "again")
 
 
+def test_every_ledger_connection_is_closed(ledger, monkeypatch):
+    # sqlite3's `with conn:` only commits; an unclosed handle keeps the db file
+    # locked on Windows and raises ResourceWarning on Python 3.13+.
+    opened = []
+    real = sc._connect
+    def tracking():
+        conn = real()
+        opened.append(conn)
+        return conn
+    monkeypatch.setattr(sc, "_connect", tracking)
+    i = sc.write_insight("dream", "w", "t", "c", "f", now=T0)["id"]
+    sc.due_unchecked("w", now=T0 + timedelta(days=2))
+    sc.check(i, "falsified", "Y happened")
+    sc._FALSIFIED_CACHE.update(key=None)
+    assert sc.is_falsified({"title": "t", "tags": [sc.INSIGHT_TAG]})
+    with pytest.raises(KeyError):
+        sc.check(i, "held", "again")
+    assert opened
+    for conn in opened:
+        with pytest.raises(sqlite3.ProgrammingError):
+            conn.execute("SELECT 1")
+
+
 def test_own_insight_ranks_below_outside_shard_at_equal_score(ledger):
     results = [
         {"title": "mine", "score": 0.9, "tags": [sc.INSIGHT_TAG]},
@@ -76,6 +101,24 @@ def test_falsified_insight_drops_out_of_recall(ledger):
     ranked = sc.rerank([{"title": "stale idea", "score": 1.0, "tags": f"x,{sc.INSIGHT_TAG}"},
                         {"title": "fact", "score": 0.1, "tags": []}])
     assert [r["title"] for r in ranked] == ["fact"]
+
+
+def test_rerank_reads_json_string_tags_like_the_shard_rows(ledger):
+    # Shard rows carry tags as JSON text; core.recall_prior_multiplier parses them,
+    # so rerank must too or a stored insight escapes the down-rank and the drop.
+    i = sc.write_insight("dream", "w", "dead idea", "c", "f", now=T0)["id"]
+    sc.check(i, "falsified", "it was wrong")
+    rows = [
+        {"title": "dead idea", "score": 1.0, "tags": json.dumps(["subconscious:dream", sc.INSIGHT_TAG])},
+        {"title": "live idea", "score": 0.9, "tags": json.dumps([sc.INSIGHT_TAG])},
+        {"title": "outside", "score": 0.9, "tags": json.dumps(["relay"])},
+        {"title": "upper", "score": 0.9, "tags": "Subconscious:Insight"},
+    ]
+    ranked = sc.rerank(rows)
+    assert [r["title"] for r in ranked] == ["outside", "live idea", "upper"]
+    assert ranked[1]["own_insight"] is True and ranked[1]["score"] == pytest.approx(0.45)
+    assert sc.is_falsified(rows[0]) is True
+    assert sc.is_falsified({"title": "dead idea", "tags": "Subconscious:Insight"}) is True
 
 
 def test_destiny_gets_the_insight_linked(ledger):

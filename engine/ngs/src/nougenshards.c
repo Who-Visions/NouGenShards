@@ -45,6 +45,7 @@
 #endif
 
 #include "ngs.h"
+#include "ngs_batchsig.h"
 
 #include <stddef.h>
 #include <stdint.h>
@@ -1487,6 +1488,20 @@ static int ngs_p_random(uint8_t *buf, size_t len) {
 ** fact_id hashes over body_hash, not the body). sig = Ed25519 over fact_id.
 ** ==================================================================== */
 #define NGS_REC_FACT 1
+/* Batch seal (NGS_WRITE_BATCH_SIGN). A remember_many batch may be signed
+** once instead of once per fact: its facts carry an all-zero sig, and one
+** BATCH record right after the last of them carries
+**   count (u32 LE) | root (32) | sig (64)          = 100-byte payload
+** root = RFC 9162 Merkle Tree Hash over the batch's fact ids in log order,
+** with BLAKE3 for HASH: leaf = H(0x00 || id), node = H(0x01 || l || r),
+** split at the largest power of two below n. sig = Ed25519 over
+** "NGSBATCH" || count (u32 LE) || root (44 bytes; the length alone keeps it
+** apart from the 32-byte messages facts and checkpoints sign). A batch
+** never spans segments, and replay drops a batch whose seal is missing
+** as one torn unit, so a fact is never visible without its signature.
+** Each fact stays provable alone: its id + inclusion path + the seal. */
+#define NGS_REC_BATCH 6
+#define NGS_BATCH_PAYLOAD 100
 #define NGS_SEG_HDR 64
 #define NGS_MAX_BODY (1024u * 1024u)
 #define NGS_MAX_TAGS 1024u
@@ -1802,6 +1817,47 @@ static int ngs_replay_push(ngs_replay_out *ro, ngs_ent *e, const char *ns, size_
   return 0;
 }
 
+static int ngs_sig_is_zero(const uint8_t sig[64]) {
+  uint8_t acc = 0;
+  size_t i;
+  for (i = 0; i < 64; i++) acc |= sig[i];
+  return acc == 0;
+}
+
+/* RFC 9162 section 2.1.1 Merkle Tree Hash over n 32-byte leaves, BLAKE3. */
+static void ngs_mth(const uint8_t *ids, size_t n, uint8_t out[32]) {
+  uint8_t buf[65];
+  if (n == 1) {
+    buf[0] = 0x00; memcpy(buf + 1, ids, 32);
+    ngs_blake3_hash(buf, 33, out);
+    return;
+  }
+  {
+    size_t k = 1;
+    while (k * 2 < n) k *= 2;
+    buf[0] = 0x01;
+    ngs_mth(ids, k, buf + 1);
+    ngs_mth(ids + k * 32, n - k, buf + 33);
+    ngs_blake3_hash(buf, 65, out);
+  }
+}
+
+static int ngs_batch_root_ents(const ngs_ent *ents, size_t n, uint8_t out[32]) {
+  uint8_t *ids = (uint8_t *)malloc(n * 32);
+  size_t i;
+  if (!ids) return -1;
+  for (i = 0; i < n; i++) memcpy(ids + i * 32, ents[i].id.b, 32);
+  ngs_mth(ids, n, out);
+  free(ids);
+  return 0;
+}
+
+static void ngs_batch_msg(uint32_t count, const uint8_t root[32], uint8_t msg[44]) {
+  memcpy(msg, "NGSBATCH", 8);
+  ngs_store32le(msg + 8, count);
+  memcpy(msg + 12, root, 32);
+}
+
 /* Replay every segment under db->dir. verify_sigs=1 also checks Ed25519
 ** signatures (ngs_verify); open uses 0 (structural recovery). Facts are
 ** returned in ro->ents with recomputed ids; chain breaks, bad CRCs and
@@ -1818,6 +1874,8 @@ static int ngs_replay_log(ngs *db, int verify_sigs, ngs_replay_out *ro) {
     uint64_t pos, valid_end;
     int seg_corrupt = 0, seg_torn = 0;
     ngs_buf recbuf;
+    size_t pend_n = 0, pend_ent0 = 0;   /* facts of an open batch (zero sig) */
+    uint64_t pend_pos = 0, pend_bytes = 0;
     snprintf(path, sizeof path, "%s/log/%06u.seg", db->dir, (unsigned)segno);
     if (!ngs_p_exists(path)) break;
     fd = ngs_p_open(path, 0);
@@ -1940,7 +1998,14 @@ static int ngs_replay_log(ngs *db, int verify_sigs, ngs_replay_out *ro) {
         if (memcmp(e.writer.b, db->pub.b, 32) != 0 && db->pub_known) {
           ngs_ent_clear(&e); seg_corrupt = 1; break;
         }
-        if (verify_sigs) {
+        if (ngs_sig_is_zero(e.sig)) {
+          /* member of a batch: its signature is the seal that follows */
+          if (pend_n == 0) { pend_pos = pos; pend_ent0 = ro->n_ents; pend_bytes = 0; }
+          pend_n++;
+          pend_bytes += rec_total;
+        } else if (pend_n > 0) {
+          ngs_ent_clear(&e); seg_corrupt = 1; break;   /* signed fact inside a batch */
+        } else if (verify_sigs) {
           if (!ngs_ed25519_verify(&db->ed, e.writer.b, e.id.b, 32, e.sig)) {
             ngs_ent_clear(&e); seg_corrupt = 1; break;
           }
@@ -1949,6 +2014,23 @@ static int ngs_replay_log(ngs *db, int verify_sigs, ngs_replay_out *ro) {
           ngs_ent_clear(&e); ngs_p_close(fd); ngs_buf_free(&recbuf); return NGS_NOMEM;
         }
         if (e.t_record > ro->last_trecord) ro->last_trecord = e.t_record;
+      } else if (type == NGS_REC_BATCH) {
+        uint32_t cnt;
+        if (len != NGS_BATCH_PAYLOAD || pend_n == 0) { seg_corrupt = 1; break; }
+        ngs_load32le(recbuf.p, &cnt);
+        if ((size_t)cnt != pend_n || ro->n_ents - pend_ent0 != pend_n) { seg_corrupt = 1; break; }
+        if (verify_sigs) {
+          uint8_t root[32], msg[44];
+          if (ngs_batch_root_ents(ro->ents + pend_ent0, pend_n, root) != 0) {
+            ngs_p_close(fd); ngs_buf_free(&recbuf); return NGS_NOMEM;
+          }
+          ngs_batch_msg(cnt, root, msg);
+          if (memcmp(root, recbuf.p + 4, 32) != 0 ||
+              !ngs_ed25519_verify(&db->ed, db->pub.b, msg, sizeof msg, recbuf.p + 36)) {
+            seg_corrupt = 1; break;
+          }
+        }
+        pend_n = 0;
       } else if (type <= 5) {
         /* PAD / INVALIDATION / LINK / REDACTION / CHECKPOINT_REF: part of
         ** the log, not materialized as facts in M1. */
@@ -1961,6 +2043,21 @@ static int ngs_replay_log(ngs *db, int verify_sigs, ngs_replay_out *ro) {
     }
     ngs_p_close(fd);
     ngs_buf_free(&recbuf);
+    if (pend_n > 0) {
+      /* batch without its seal: drop it whole, newest first, restoring heads */
+      while (ro->n_ents > pend_ent0) {
+        ngs_ent *e = &ro->ents[--ro->n_ents];
+        ngs_nshead *h = ngs_head_find(ro->heads, ro->n_heads, e->ns, e->ns_len);
+        if (h) { h->seq = e->seq - 1; h->id = e->prev; }
+        ngs_ent_clear(e);
+      }
+      ro->log_bytes -= pend_bytes;
+      valid_end = pend_pos;
+      if (!seg_corrupt) {
+        if (is_last_probe) seg_torn = 1;   /* the batch write was cut: truncate it */
+        else seg_corrupt = 1;              /* batches never span segments */
+      }
+    }
     ro->last_seg = segno;
     ro->last_seg_valid = valid_end;
     if (seg_corrupt) { ro->corrupt = 1; ro->corrupt_seg = segno; break; }
@@ -2553,10 +2650,25 @@ static void ngs_unreserve(ngs *db, ngs_stage *st, size_t n) {
 }
 
 /* No lock held: reads only immutable handle state (keys, curve ctx). */
-static int ngs_seal(ngs *db, ngs_stage *s) {
+/* Frame one record: [len LE32][type][payload][CRC32C(type || payload)]. */
+static void ngs_frame(ngs_buf *rec, uint8_t type, const uint8_t *payload, size_t len) {
+  uint8_t hdr5[5], cb[4];
+  uint32_t crc;
+  ngs_store32le(hdr5, (uint32_t)len);
+  hdr5[4] = type;
+  ngs_buf_put(rec, hdr5, 5);
+  ngs_buf_put(rec, payload, len);
+  crc = ngs_crc32c(&hdr5[4], 1, 0);
+  crc = ngs_crc32c(payload, len, crc);
+  ngs_store32le(cb, crc);
+  ngs_buf_put(rec, cb, 4);
+}
+
+static int ngs_seal(ngs *db, ngs_stage *s, int sign) {
   ngs_buf payload;
   const ngs_prep *p = &s->p;
-  ngs_ed25519_sign_expanded(&db->ed, db->ska, db->skp, db->pub.b, s->id, 32, s->sig);
+  if (sign) ngs_ed25519_sign_expanded(&db->ed, db->ska, db->skp, db->pub.b, s->id, 32, s->sig);
+  else memset(s->sig, 0, sizeof s->sig);      /* batch member: the seal signs */
   memset(&payload, 0, sizeof payload);
   ngs_encode_fact(&payload, 0, p->ns, p->ns_len, p->kind, db->pub.b, s->seq, s->prev,
                   p->t_event, s->t_record, p->valid_from, p->title, p->title_len,
@@ -2564,20 +2676,28 @@ static int ngs_seal(ngs *db, ngs_stage *s) {
                   p->attrs, p->attrs_len, p->schema, s->sig);
   if (payload.oom) { ngs_buf_free(&payload); return NGS_NOMEM; }
   memset(&s->rec, 0, sizeof s->rec);
-  {
-    uint8_t hdr5[5], cb[4];
-    uint32_t crc;
-    ngs_store32le(hdr5, (uint32_t)payload.len);
-    hdr5[4] = NGS_REC_FACT;
-    ngs_buf_put(&s->rec, hdr5, 5);
-    ngs_buf_put(&s->rec, payload.p, payload.len);
-    crc = ngs_crc32c(&hdr5[4], 1, 0);
-    crc = ngs_crc32c(payload.p, payload.len, crc);
-    ngs_store32le(cb, crc);
-    ngs_buf_put(&s->rec, cb, 4);
-  }
+  ngs_frame(&s->rec, NGS_REC_FACT, payload.p, payload.len);
   ngs_buf_free(&payload);
   if (s->rec.oom) { ngs_buf_free(&s->rec); return NGS_NOMEM; }
+  return NGS_OK;
+}
+
+/* Seal st[0..n) as one batch: Merkle root over their ids, one signature. */
+static int ngs_seal_batch(ngs *db, const ngs_stage *st, size_t n, ngs_buf *seal) {
+  uint8_t *ids, root[32], msg[44], payload[NGS_BATCH_PAYLOAD];
+  size_t i;
+  ids = (uint8_t *)malloc(n * 32);
+  if (!ids) return NGS_NOMEM;
+  for (i = 0; i < n; i++) memcpy(ids + i * 32, st[i].id, 32);
+  ngs_mth(ids, n, root);
+  free(ids);
+  ngs_batch_msg((uint32_t)n, root, msg);
+  ngs_store32le(payload, (uint32_t)n);
+  memcpy(payload + 4, root, 32);
+  ngs_ed25519_sign_expanded(&db->ed, db->ska, db->skp, db->pub.b, msg, sizeof msg, payload + 36);
+  memset(seal, 0, sizeof *seal);
+  ngs_frame(seal, NGS_REC_BATCH, payload, sizeof payload);
+  if (seal->oom) { ngs_buf_free(seal); return NGS_NOMEM; }
   return NGS_OK;
 }
 
@@ -2670,13 +2790,22 @@ static int ngs_rollover(ngs *db, uint64_t first_seq) {
 
 /* Commit stage for st[0..n): caller holds mu and owns the current turn.
 ** Contiguous records are coalesced into one pwrite per segment. */
-static int ngs_commit(ngs *db, ngs_stage *st, size_t n, ngs_id *out_ids) {
+static int ngs_commit(ngs *db, ngs_stage *st, size_t n, const ngs_buf *seal, ngs_id *out_ids) {
   size_t i;
   ngs_buf run;           /* records not yet written, all for the live segment */
   int rc = NGS_OK;
   if (db->wfail) return db->wfail;
   if (db->seg_fd < 0) return ngs_poison(db, NGS_IOERR, "ngs_remember: no active segment");
   memset(&run, 0, sizeof run);
+  if (seal) {
+    /* a sealed batch lives in one segment (ngs_write checked it fits one) */
+    uint64_t total = seal->len;
+    for (i = 0; i < n; i++) total += st[i].rec.len;
+    if (db->seg_size > NGS_SEG_HDR && db->seg_size + total > db->segment_bytes) {
+      rc = ngs_rollover(db, st[0].seq);
+      if (rc != NGS_OK) return rc;
+    }
+  }
   for (i = 0; i < n && rc == NGS_OK; i++) {
     size_t rl = st[i].rec.len;
     uint64_t used = db->seg_size + run.len;
@@ -2688,6 +2817,10 @@ static int ngs_commit(ngs *db, ngs_stage *st, size_t n, ngs_id *out_ids) {
     }
     if (n == 1) break;    /* a single record is written straight from its buffer */
     ngs_buf_put(&run, st[i].rec.p, rl);
+    if (run.oom) rc = ngs_poison(db, NGS_NOMEM, "ngs_remember_many: out of memory");
+  }
+  if (rc == NGS_OK && seal) {
+    ngs_buf_put(&run, seal->p, seal->len);
     if (run.oom) rc = ngs_poison(db, NGS_NOMEM, "ngs_remember_many: out of memory");
   }
   if (rc == NGS_OK) {
@@ -2720,7 +2853,8 @@ static int ngs_write(ngs *db, const ngs_fact_in *in, size_t n, int32_t flags, ng
   ngs_stage one, *st;
   uint64_t ticket, end_lsn;
   size_t i, reserved = 0;
-  int rc;
+  int rc, have_seal = 0;
+  ngs_buf seal;
   if (n == 1) { st = &one; memset(&one, 0, sizeof one); }
   else {
     st = (ngs_stage *)calloc(n, sizeof(ngs_stage));
@@ -2742,12 +2876,28 @@ static int ngs_write(ngs *db, const ngs_fact_in *in, size_t n, int32_t flags, ng
   ticket = db->next_ticket++;
   ngs_mutex_unlock(&db->mu);
 
-  for (i = 0; i < n && rc == NGS_OK; i++) rc = ngs_seal(db, &st[i]);
+  {
+    /* NGS_WRITE_BATCH_SIGN: one signature over the batch's Merkle root,
+    ** unless the batch would not fit in one segment (then sign each). */
+    int batch = (flags & NGS_WRITE_BATCH_SIGN) && n >= 2;
+    for (i = 0; i < n && rc == NGS_OK; i++) rc = ngs_seal(db, &st[i], !batch);
+    if (rc == NGS_OK && batch) {
+      uint64_t total = (uint64_t)5 + NGS_BATCH_PAYLOAD + 4;
+      for (i = 0; i < n; i++) total += st[i].rec.len;
+      if (total > db->segment_bytes - NGS_SEG_HDR) {
+        batch = 0;
+        for (i = 0; i < n && rc == NGS_OK; i++) { ngs_buf_free(&st[i].rec); rc = ngs_seal(db, &st[i], 1); }
+      } else {
+        rc = ngs_seal_batch(db, st, n, &seal);
+        if (rc == NGS_OK) have_seal = 1;
+      }
+    }
+  }
 
   ngs_mutex_lock(&db->mu);
   while (db->turn != ticket) ngs_cond_wait(&db->cv_turn, &db->mu);
   if (rc != NGS_OK) rc = ngs_poison(db, rc, "ngs_remember: out of memory sealing a reserved fact");
-  else rc = ngs_commit(db, st, n, out_ids);
+  else rc = ngs_commit(db, st, n, have_seal ? &seal : NULL, out_ids);
   end_lsn = db->wlsn;
   db->turn++;
   ngs_cond_broadcast(&db->cv_turn);
@@ -2755,6 +2905,7 @@ static int ngs_write(ngs *db, const ngs_fact_in *in, size_t n, int32_t flags, ng
   ngs_mutex_unlock(&db->mu);
 
   for (i = 0; i < n; i++) ngs_buf_free(&st[i].rec);
+  if (have_seal) ngs_buf_free(&seal);
   if (st != &one) free(st);
   return rc;
 }
@@ -2762,14 +2913,14 @@ static int ngs_write(ngs *db, const ngs_fact_in *in, size_t n, int32_t flags, ng
 int ngs_remember(ngs *db, const ngs_fact_in *in, int32_t flags, ngs_id *out_id) {
   if (!db) return NGS_MISUSE;
   if (db->rc_state) return db->rc_state;
-  if (flags & ~NGS_WRITE_NO_SYNC) return ngs_set_err(db, NGS_MISUSE, "ngs_remember: unknown flags");
+  if (flags & ~(NGS_WRITE_NO_SYNC | NGS_WRITE_BATCH_SIGN)) return ngs_set_err(db, NGS_MISUSE, "ngs_remember: unknown flags");
   return ngs_write(db, in, 1, flags, out_id, "ngs_remember");
 }
 
 int ngs_remember_many(ngs *db, const ngs_fact_in *in, size_t n, int32_t flags, ngs_id *out_ids) {
   if (!db) return NGS_MISUSE;
   if (db->rc_state) return db->rc_state;
-  if (flags & ~NGS_WRITE_NO_SYNC) return ngs_set_err(db, NGS_MISUSE, "ngs_remember_many: unknown flags");
+  if (flags & ~(NGS_WRITE_NO_SYNC | NGS_WRITE_BATCH_SIGN)) return ngs_set_err(db, NGS_MISUSE, "ngs_remember_many: unknown flags");
   if (n == 0) return NGS_OK;
   if (!in) return ngs_set_err(db, NGS_MISUSE, "ngs_remember_many: NULL array");
   if (n > (size_t)1 << 20) return ngs_set_err(db, NGS_TOOBIG, "ngs_remember_many: batch too large");
@@ -2967,6 +3118,10 @@ int ngs_checkpoint(ngs *db, uint8_t **ckpt, size_t *len) {
   ngs_drain(db);
   if (!db->have_secret) { ngs_mutex_unlock(&db->mu); return ngs_set_err(db, NGS_ERROR, "ngs_checkpoint: needs the node key to sign"); }
   if (db->corrupt) { ngs_mutex_unlock(&db->mu); return ngs_set_err(db, NGS_CORRUPT, "ngs_checkpoint: store is corrupt"); }
+  /* A poisoned pipeline left a namespace head on a reserved fact that never
+  ** reached the log; signing those heads would yield a checkpoint that
+  ** verifies as corrupt. Refuse until reopen replays the true log. */
+  if (db->wfail) { int wf = db->wfail; ngs_mutex_unlock(&db->mu); return wf; }
   if (db->n_heads > 0) {
     sorted = (ngs_nshead **)malloc(db->n_heads * sizeof(ngs_nshead *));
     if (!sorted) { ngs_mutex_unlock(&db->mu); return ngs_set_err(db, NGS_NOMEM, "ngs_checkpoint: out of memory"); }

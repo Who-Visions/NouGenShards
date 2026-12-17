@@ -1,0 +1,96 @@
+{
+  "doc": "youtube-shorts-VyzoltTI_NA.md",
+  "question": "What is the scale caveat \u2014 at what model size does self-improvement appear?",
+  "model": "claude-haiku-5-5",
+  "prices": {
+    "in": 1.0,
+    "out": 5.0,
+    "read": 0.1,
+    "write": 2.0
+  },
+  "rounds": 2,
+  "arms": {
+    "ngs": [
+      {
+        "input": 4,
+        "cache_write": 1355,
+        "cache_read": 0,
+        "output": 139,
+        "stop": "end_turn",
+        "text": "According to the transcript, the scale caveat is that only the 27-billion-parameter Qwen model managed to improve itself, so the method appears to work only on large models, not small ones. The narrator suggests the ability to self-repair emerges once a model is big enough, and says the threshold \"sits somewhere between 9 billion and 27 billion parameters.\" He also notes that if the pattern holds, larger open models released later could be even better at this.",
+        "round": 1,
+        "cost": 0.003409
+      },
+      {
+        "input": 4,
+        "cache_write": 0,
+        "cache_read": 1355,
+        "output": 145,
+        "stop": "end_turn",
+        "text": "According to the transcript, the scale caveat is that only the 27 billion parameter model (Qwen 3.5 27B) managed to improve itself, so the method appears to work only on big models, not small ones. The speaker says the threshold lies somewhere between 9 billion and 27 billion parameters. The suggestion is that the ability to self-repair only emerges once a model is large enough, and the speaker notes that larger open models released later could be even better at it.",
+        "round": 2,
+        "cost": 0.0008645
+      }
+    ],
+    "raw": [
+      {
+        "input": 4,
+        "cache_write": 1345,
+        "cache_read": 0,
+        "output": 143,
+        "stop": "end_turn",
+        "text": "According to the video, the scale caveat is that only the 27 billion parameter model (Qwen 3.5 27B) managed to improve itself, so the method appears to work only on big models, not small ones. The speaker suggests the ability to self-fix only emerges once a model is large enough, and says the threshold \"sits somewhere between 9 billion and 27 billion parameters.\" He adds that if the pattern holds, larger open models could be even better at this.",
+        "round": 1,
+        "cost": 0.003409
+      },
+      {
+        "input": 4,
+        "cache_write": 0,
+        "cache_read": 1345,
+        "output": 145,
+        "stop": "end_turn",
+        "text": "According to the video, the scale caveat is that only the 27 billion parameter model (Qwen 3.5 27B) managed to improve itself, so the method appears to work only on big models, not small ones. The presenter says this suggests the ability to self-fix only shows up once a model is large enough, and that the threshold \"sits somewhere between 9 billion and 27 billion parameters.\" He adds that if the pattern holds, larger open models could be even better at it.",
+        "round": 2,
+        "cost": 0.0008635
+      }
+    ]
+  },
+  "order": "raw-first",
+  "ngs_ingest": {
+    "ingested": 1,
+    "sections": [
+      "YouTube Short VyzoltTI_NA \u2014 Int"
+    ]
+  },
+  "recalled_chars": 4166,
+  "recall": {
+    "source": "ngs",
+    "k": 5,
+    "token_budget": 4000,
+    "token_budget_unit": "engine tokens (chars/4 estimate); 4000 tokens is the same NUMBER as the fleet's 4000-char budget but ~4x the chars. R4: the budget binds, not k -- hits are returned in rank order until it is spent, past k when it allows; a fact that does not fit full is skipped for a smaller one that does, and a title-only stub is returned only for the highest-ranked deferred facts needed to reach k.",
+    "query": "What is the scale caveat \u2014 at what model size does self-improvement appear?",
+    "abstained": 0,
+    "arms_complete": 14,
+    "timed_out": 0,
+    "tokens_used": 1051,
+    "tokens_budget": 4000,
+    "best_confidence": 0.9,
+    "min_confidence": 0.35,
+    "confidence_calibrated": 0,
+    "hits": [
+      {
+        "title": "YouTube Short VyzoltTI_NA \u2014 Int",
+        "score": 4.08914,
+        "confidence": 0.9,
+        "tokens": 1051,
+        "stub": 0
+      }
+    ]
+  },
+  "totals": {
+    "ngs": 0.0042735,
+    "raw": 0.0042725,
+    "ratio": 0.9997659997659998,
+    "saved_pct": -0.0234055002925615
+  }
+}

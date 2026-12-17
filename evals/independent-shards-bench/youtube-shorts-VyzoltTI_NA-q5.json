@@ -1,0 +1,96 @@
+{
+  "doc": "youtube-shorts-VyzoltTI_NA.md",
+  "question": "What currently limits whether anyone can reproduce these results?",
+  "model": "claude-haiku-5-5",
+  "prices": {
+    "in": 1.0,
+    "out": 5.0,
+    "read": 0.1,
+    "write": 2.0
+  },
+  "rounds": 2,
+  "arms": {
+    "ngs": [
+      {
+        "input": 4,
+        "cache_write": 1351,
+        "cache_read": 0,
+        "output": 231,
+        "stop": "end_turn",
+        "text": "According to the recalled transcript, the main limitation on reproducibility is that the authors haven't published any code yet, so nobody outside the team can reproduce the results. The video calls this a promising research result whose reproducibility \"still remains to be seen\" until someone does.\n\nA related constraint is the setup itself. The experiments depend on a specific model, Qwen 3.5 at 27 billion parameters, because the self-rewriting only worked at that scale and not on smaller models. The video says the threshold falls somewhere between 9 billion and 27 billion parameters. Without the released code, though, outsiders would have to reconstruct the sandbox, the 3,000 practice math problems, and the specific editing procedure on their own.",
+        "round": 1,
+        "cost": 0.003861
+      },
+      {
+        "input": 4,
+        "cache_write": 0,
+        "cache_read": 1351,
+        "output": 210,
+        "stop": "end_turn",
+        "text": "Based on the recalled context, the main limitation is that the authors haven't published any code yet, so nobody can reproduce the results at this point. The video describes the work as a promising research result whose reproducibility \"still remains to be seen\" until someone can run it independently.\n\nSome related details from the context are relevant but don't themselves block reproduction. The experiments used Qwen 3.5 27B, and the video says the method only worked on models at that scale, with the threshold somewhere between 9 and 27 billion parameters. The video also notes that the method needs only an open model and a few hours on a single GPU, so compute is not the bottleneck. The missing piece is the released code.",
+        "round": 2,
+        "cost": 0.0011891
+      }
+    ],
+    "raw": [
+      {
+        "input": 4,
+        "cache_write": 1341,
+        "cache_read": 0,
+        "output": 215,
+        "stop": "end_turn",
+        "text": "According to the document, the main limitation is that the authors haven't published any code yet, so nobody can reproduce the results. The narrator says that until someone does, this is just a promising research result, and whether it is actually reproducible \"still remains to be seen.\"\n\nThe document also mentions a related constraint on the method itself: it only worked on the 27 billion parameter model (Qwen 3.5 27B), not smaller ones, with the threshold said to lie somewhere between 9 billion and 27 billion parameters. However, the document frames this as a limit on which models the method works on, not as what currently prevents reproduction. The explicit reproducibility barrier it gives is the lack of published code.",
+        "round": 1,
+        "cost": 0.003761
+      },
+      {
+        "input": 4,
+        "cache_write": 0,
+        "cache_read": 1341,
+        "output": 203,
+        "stop": "end_turn",
+        "text": "According to the document, the main limitation is that the authors haven't published any code yet, so nobody can reproduce the results. The video describes this as a caveat: until someone can run the method independently, the findings remain a promising research result whose reproducibility is still unproven.\n\nThe document also notes a related constraint on the method itself: it only worked on the 27-billion-parameter Qwen 3.5 model, not smaller ones, with the threshold said to lie somewhere between 9 billion and 27 billion parameters. However, the document does not present this scale limit as what prevents reproduction. The reproducibility barrier it identifies is the missing published code.",
+        "round": 2,
+        "cost": 0.0011531
+      }
+    ]
+  },
+  "order": "raw-first",
+  "ngs_ingest": {
+    "ingested": 1,
+    "sections": [
+      "YouTube Short VyzoltTI_NA \u2014 Int"
+    ]
+  },
+  "recalled_chars": 4166,
+  "recall": {
+    "source": "ngs",
+    "k": 5,
+    "token_budget": 4000,
+    "token_budget_unit": "engine tokens (chars/4 estimate); 4000 tokens is the same NUMBER as the fleet's 4000-char budget but ~4x the chars. R4: the budget binds, not k -- hits are returned in rank order until it is spent, past k when it allows; a fact that does not fit full is skipped for a smaller one that does, and a title-only stub is returned only for the highest-ranked deferred facts needed to reach k.",
+    "query": "What currently limits whether anyone can reproduce these results?",
+    "abstained": 0,
+    "arms_complete": 14,
+    "timed_out": 0,
+    "tokens_used": 1051,
+    "tokens_budget": 4000,
+    "best_confidence": 0.9,
+    "min_confidence": 0.35,
+    "confidence_calibrated": 0,
+    "hits": [
+      {
+        "title": "YouTube Short VyzoltTI_NA \u2014 Int",
+        "score": 3.22609,
+        "confidence": 0.9,
+        "tokens": 1051,
+        "stub": 0
+      }
+    ]
+  },
+  "totals": {
+    "ngs": 0.0050501,
+    "raw": 0.0049141,
+    "ratio": 0.9730698402011841,
+    "saved_pct": -2.7675464479762324
+  }
+}
