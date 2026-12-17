@@ -3990,6 +3990,18 @@ def cmd_agent_permissions(args):
 
 def cmd_doctor(args):
     """Verifies installation, database health, and service connectivity (NouGenMorph Engine)."""
+    import contextlib
+    if not getattr(args, 'json', False):
+        _doctor_run(args)
+        return
+    # With --json the diagnostics go to stderr so stdout stays one JSON document.
+    with contextlib.redirect_stdout(sys.stderr):
+        report = _doctor_run(args)
+    if report is not None:
+        print(json.dumps(report, indent=2))
+
+
+def _doctor_run(args):
     from . import agent_hooks
     try:
         hook_state = agent_hooks.status()
@@ -4013,11 +4025,7 @@ def cmd_doctor(args):
         diagnostic = f"Claude contract: {contract}; hooks: {hooks}"
     except Exception:
         diagnostic = "Claude contract: unavailable; hooks: unavailable"
-    def progress(message):
-        stream = sys.stderr if getattr(args, "json", False) else sys.stdout
-        stream.write(f"{message}\n")
-
-    progress(diagnostic)
+    print(diagnostic)
     if not getattr(args, 'json', False) and not getattr(args, 'plain', False):
         try:
             from .rich_hud import render_rich_doctor, is_rich_enabled
@@ -4038,69 +4046,67 @@ def cmd_doctor(args):
         except Exception:
             pass
 
-    progress("👨‍⚕️ NouGenShards Doctor (NouGenMorph): Running diagnostics...")
+    print("👨‍⚕️ NouGenShards Doctor (NouGenMorph): Running diagnostics...")
     
     # 1. Check Substrate
-    progress("\n[Substrate]")
+    print("\n[Substrate]")
     active = shards.get_active_db_index()
     found_db = False
     for i in range(1, shards.MAX_DB_COUNT + 1):
         p = shards.get_db_path(i)
         if p.exists():
             size = p.stat().st_size / (1024 * 1024)
-            progress(f" ✅ DB #{i}: {p} ({size:.2f} MB)")
+            print(f" ✅ DB #{i}: {p} ({size:.2f} MB)")
             found_db = True
     if not found_db:
-        progress(" ❌ No database shards found. Run 'nougen init' to bootstrap.")
+        print(" ❌ No database shards found. Run 'nougen init' to bootstrap.")
 
     # 2. Check the Keymaker secrets vault.
-    progress("\n[Keymaker Vault]")
+    print("\n[Keymaker Vault]")
     for line in keymaker_vault_report():
-        progress(line)
+        print(line)
 
     # 3. Check Providers
-    progress("\n[Service Connectivity]")
+    print("\n[Service Connectivity]")
     p_status = {}
     for name in ["openai", "anthropic", "google", "openrouter", "local"]:
         c = get_client(name)
         alive = c.is_alive() if c else False
         p_status[name] = alive
-        progress(f" {'✅' if alive else '❌'} {name.capitalize()}")
+        print(f" {'✅' if alive else '❌'} {name.capitalize()}")
 
     # 4. Check NouGenMorph Engine Modules
-    progress("\n[NouGenMorph Cognitive Engines]")
+    print("\n[NouGenMorph Cognitive Engines]")
     try:
         from . import dream, evolution  # noqa: F401 - imported to probe availability for `nougen doctor`
-        progress(" ✅ Dream State (TMEM): Ready")
-        progress(" ✅ Evolution Engine (OpenSkill): Ready")
+        print(" ✅ Dream State (TMEM): Ready")
+        print(" ✅ Evolution Engine (OpenSkill): Ready")
     except ImportError as e:
-        progress(f" ❌ Engine Modules missing: {e}")
+        print(f" ❌ Engine Modules missing: {e}")
 
     # 5. Check Cloudflare Edge Substrate & Fleet Gateway
-    progress("\n[Cloudflare Edge Substrate]")
+    print("\n[Cloudflare Edge Substrate]")
     cf_diag = {}
     try:
         from . import cloudflare
         cf_client = cloudflare.CloudflareClient()
         ping_res = cf_client.ping()
         cf_diag = ping_res
-        progress(f" ✅ Cloudflare Account: {ping_res['account_name']} ({ping_res['account_id'][:10]}...)")
-        progress(f" ✅ Active Workers: {ping_res['active_workers']} deployed in orbit")
-        progress(f" ✅ Fleet MCP Gateway: {ping_res['gateway_status']} ({ping_res.get('gateway_latency_ms', '?')} ms)")
-        progress(f" ✅ Workers AI Edge: Ready (API latency: {ping_res['api_latency_ms']} ms)")
+        print(f" ✅ Cloudflare Account: {ping_res['account_name']} ({ping_res['account_id'][:10]}...)")
+        print(f" ✅ Active Workers: {ping_res['active_workers']} deployed in orbit")
+        print(f" ✅ Fleet MCP Gateway: {ping_res['gateway_status']} ({ping_res.get('gateway_latency_ms', '?')} ms)")
+        print(f" ✅ Workers AI Edge: Ready (API latency: {ping_res['api_latency_ms']} ms)")
     except Exception as e:
         cf_diag = {"error": str(e)}
-        progress(f" ⚠️ Cloudflare Edge Substrate: {e}")
+        print(f" ⚠️ Cloudflare Edge Substrate: {e}")
 
     if getattr(args, 'json', False):
-        import json
-        report = {
+        return {
             "substrate": {"active_index": active, "found": found_db},
             "vault": _doctor_vault(),
             "connectivity": p_status,
             "cloudflare_edge": cf_diag
         }
-        print(json.dumps(report, indent=2))
 
 def _resolve_handoff_message(args):
     """Resolves --message-file into args.message, and warns on shell-mangled -m notes.
