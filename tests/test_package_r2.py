@@ -168,7 +168,7 @@ def test_publish_share_install_round_trip(tmp_path, monkeypatch):
         link = pr.share(days=1)
         assert "X-Amz-Expires=86400" in link["link"] and "nougen-install.py" in link["command"]
         got = pr.install_from(link["link"], str(tmp_path / "tester"))
-        assert {r["state"] for r in got["repos"].values()} == {"installed"}
+        assert got["ok"] and {r["state"] for r in got["repos"].values()} == {"installed"}
         assert (tmp_path / "tester" / mesh.REPOS["relay"] / "src" / "app.py").read_text() == "print('hi')\n"
         stale = tmp_path / "tester" / mesh.REPOS["relay"] / "src" / "gone.py"
         stale.write_text("deleted upstream\n")
@@ -290,4 +290,43 @@ def test_install_from_rejects_unsafe_folder(tmp_path, monkeypatch, bad_folder):
     with pytest.raises(pr.R2Error, match="unsafe folder"):
         pr.install_from("https://example.invalid/share.json", str(tmp_path / "tester"))
     assert calls == ["https://example.invalid/share.json"]
+
+
+@pytest.mark.parametrize("case", ["checksum_mismatch", "bad_archive"])
+def test_install_from_and_cli_fail_on_checksum_mismatch_or_bad_archive(tmp_path, monkeypatch, capsys, case):
+    import io
+    import tarfile
+
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tf:
+        info = tarfile.TarInfo("wrong-folder/README.md")
+        payload = b"hello\n"
+        info.size = len(payload)
+        tf.addfile(info, io.BytesIO(payload))
+    archive = buf.getvalue()
+    share_doc = {
+        "schema": pr.SCHEMA,
+        "expires": "2026-12-31T00:00:00Z",
+        "repos": {
+            "relay": {
+                "folder": "NouGenRelay",
+                "url": "https://example.invalid/relay.tar.gz",
+                "sha256": "0" * 64 if case == "checksum_mismatch" else pr._h(archive),
+                "commit": "a" * 40,
+                "committed": "2026-01-01T00:00:00Z",
+            }
+        },
+    }
+
+    def fake_fetch(url, timeout=600):
+        return json.dumps(share_doc).encode() if url.endswith("share.json") else archive
+
+    monkeypatch.setattr(pr, "_fetch", fake_fetch)
+    dest = tmp_path / "tester"
+    rc = pr.main(["install", "--from", "https://example.invalid/share.json", "--dir", str(dest)])
+    assert rc == 1
+    out = json.loads(capsys.readouterr().out)
+    assert out["ok"] is False
+    assert out["repos"]["relay"]["state"] == case
+
 

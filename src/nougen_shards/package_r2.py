@@ -528,7 +528,8 @@ def install_from(link: str, dest: str, *, only: Optional[List[str]] = None, forc
                 encoding="utf-8")
             _publish_install(fresh, folder)
         out[name] = {"state": "installed", "path": str(folder), "commit": row["commit"][:12]}
-    return {"expires": doc.get("expires"), "repos": out}
+    ok = all(row["state"] in ("installed", "present") for row in out.values())
+    return {"ok": ok, "expires": doc.get("expires"), "repos": out}
 
 
 # ------------------------------------------------------------------ sync (cron / launchd)
