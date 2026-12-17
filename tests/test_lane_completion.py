@@ -187,3 +187,26 @@ def test_cli_preview_matches_unique_deliveries(monkeypatch, names):
     args.dry_run = False
     cli.cmd_msg(args)
     assert [call.args[0] for call in send.call_args_list] == expected
+
+
+def test_done_relay_uses_registry_create_arguments(monkeypatch):
+    send = Mock(return_value=[{"delivered": True}])
+    spawn = Mock()
+    monkeypatch.setattr(lc, "send", send)
+    monkeypatch.setattr(lc.subprocess, "run", spawn)
+    expected = {"event": "lane.done", "task": "demo", "status": "ok",
+                "summary": "line one\nline two", "pr": ""}
+    args = (sys.executable, "-m", "nougen_shards.cli", "relay", "create")
+    result = lc.done("demo", "ok", summary=expected["summary"], to="codex", relay=True)
+    assert result == [{"delivered": True}]
+    argv, options = spawn.call_args
+    call = argv[0]
+    assert tuple(call[:5]) == args
+    assert call[5:8] == ["--goal", "Lane done: demo", "--message"]
+    assert json.loads(call[8]) == expected
+    assert "\n" not in call[8]
+    assert options == {"check": True}
+    send.assert_called_once_with(call[8], target="codex", broadcast=False)
+    spawn.reset_mock()
+    lc.done("demo", "ok", to="codex")
+    spawn.assert_not_called()
