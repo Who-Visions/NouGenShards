@@ -3995,13 +3995,12 @@ def cmd_doctor(args):
         _doctor_run(args)
         return
     # With --json the diagnostics go to stderr so stdout stays one JSON document.
+    real_stdout = sys.stdout
     with contextlib.redirect_stdout(sys.stderr):
-        report = _doctor_run(args)
-    if report is not None:
-        print(json.dumps(report, indent=2))
+        _doctor_run(args, real_stdout)
 
 
-def _doctor_run(args):
+def _doctor_run(args, json_stdout=None):
     from . import agent_hooks
     try:
         hook_state = agent_hooks.status()
@@ -4101,12 +4100,16 @@ def _doctor_run(args):
         print(f" ⚠️ Cloudflare Edge Substrate: {e}")
 
     if getattr(args, 'json', False):
-        return {
+        import json
+        if json_stdout is not None:
+            sys.stdout = json_stdout  # the JSON report alone goes to the real stdout
+        report = {
             "substrate": {"active_index": active, "found": found_db},
             "vault": _doctor_vault(),
             "connectivity": p_status,
             "cloudflare_edge": cf_diag
         }
+        print(json.dumps(report, indent=2))
 
 def _resolve_handoff_message(args):
     """Resolves --message-file into args.message, and warns on shell-mangled -m notes.
