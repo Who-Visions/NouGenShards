@@ -818,19 +818,37 @@ export function parseTimedTextXml(xml) {
   return deduped.map((c) => c.text).join("\n");
 }
 
-export function recursiveSplit(text, maxSize = DEFAULT_MAX_SHARD_CHARS, overlap = DEFAULT_SPLIT_OVERLAP) {
+const SPLIT_SEPS = ["\n\n", "\n", ". ", " ", ""];
+
+export function recursiveSplit(text, maxSize = DEFAULT_MAX_SHARD_CHARS, overlap = DEFAULT_SPLIT_OVERLAP, sepIdx = 0) {
   if (text.length <= maxSize) return [text];
-  const sep = ["\n\n", "\n", ". ", " "].find((s) => text.includes(s)) ?? "";
-  const splits = sep ? text.split(sep) : Array.from(text);
+  let idx = sepIdx;
+  while (idx < SPLIT_SEPS.length - 1 && !text.includes(SPLIT_SEPS[idx])) {
+    idx += 1;
+  }
+  const sep = SPLIT_SEPS[idx];
+  if (!sep) {
+    const step = Math.max(1, maxSize - overlap);
+    const chunks = [];
+    for (let i = 0; i < text.length; i += step) {
+      chunks.push(text.slice(i, i + maxSize));
+      if (i + maxSize >= text.length) break;
+    }
+    return chunks;
+  }
+  const splits = text.split(sep);
   const chunks = [];
   let current = "";
-  for (const piece of splits) {
-    if (current.length + piece.length + sep.length > maxSize) {
-      if (current) chunks.push(current.trim());
-      const tail = current.slice(Math.max(0, current.length - overlap));
-      current = tail ? tail + sep + piece : piece;
-    } else {
-      current = current ? current + sep + piece : piece;
+  for (const rawPiece of splits) {
+    const subPieces = rawPiece.length > maxSize ? recursiveSplit(rawPiece, maxSize, overlap, idx + 1) : [rawPiece];
+    for (const piece of subPieces) {
+      if (current.length + piece.length + (current ? sep.length : 0) > maxSize) {
+        if (current) chunks.push(current.trim());
+        const tail = overlap > 0 ? current.slice(Math.max(0, current.length - overlap)) : "";
+        current = tail && tail.length + sep.length + piece.length <= maxSize ? tail + sep + piece : piece;
+      } else {
+        current = current ? current + sep + piece : piece;
+      }
     }
   }
   if (current.trim()) chunks.push(current.trim());
@@ -1856,7 +1874,18 @@ export async function authenticateRequest(request, env, fetchFn = fetch) {
           body: JSON.stringify({ jsonrpc: "2.0", id: "auth-check", method: "ping" }),
         });
         if (verifyResp.ok) {
-          verifiedTokenCache.set(token, Math.min(payload.exp * 1000, Date.now() + 5 * 60 * 1000));
+          const now = Date.now();
+          if (verifiedTokenCache.size >= 500) {
+            for (const [k, exp] of verifiedTokenCache) {
+              if (exp <= now) verifiedTokenCache.delete(k);
+            }
+            while (verifiedTokenCache.size >= 500) {
+              const oldest = verifiedTokenCache.keys().next().value;
+              if (oldest === undefined) break;
+              verifiedTokenCache.delete(oldest);
+            }
+          }
+          verifiedTokenCache.set(token, Math.min(payload.exp * 1000, now + 5 * 60 * 1000));
           return { key: payload.key, email: payload.eml || null, lane: payload.ln || "oauth", oauth: true, token };
         }
       } catch {
@@ -2172,6 +2201,7 @@ async function handleTubeIngest(args, request, env, fetchFn) {
         title: p.title,
         content: p.content,
         tags: partTags,
+        ...(meta?.published ? { event_time: meta.published } : {}),
       },
       env,
       fetchFn

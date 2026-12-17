@@ -83,8 +83,8 @@ def _fetch_upstream_bindings(token: str) -> dict[str, str]:
         for b in res:
             if b.get("type") == "plain_text" and b.get("name") and b.get("text"):
                 out[b["name"]] = b["text"]
-    except Exception:
-        pass
+    except Exception as exc:
+        print(f"WARNING: failed to fetch upstream bindings from nougen-fleet-mcp: {exc}", file=sys.stderr)
     return out
 
 
@@ -102,6 +102,20 @@ def main() -> None:
     whoart_origin = upstream_vars.get("WHOART_ORIGIN") or os.environ.get("WHOART_ORIGIN", "")
     oauth_upstream = upstream_vars.get("GOOGLE_REDIRECT_ORIGIN") or os.environ.get("OAUTH_UPSTREAM", "")
     allowed_emails = upstream_vars.get("GOOGLE_ALLOWED_EMAILS") or os.environ.get("GOOGLE_ALLOWED_EMAILS", "")
+
+    missing = [
+        name
+        for name, val in (
+            ("WHOART_ORIGIN", whoart_origin),
+            ("OAUTH_UPSTREAM", oauth_upstream),
+            ("GOOGLE_ALLOWED_EMAILS", allowed_emails),
+        )
+        if not val
+    ]
+    if missing:
+        raise RuntimeError(
+            f"Refusing to deploy {SCRIPT_NAME} with empty required bindings: {', '.join(missing)}"
+        )
 
     worker_code = WORKER_JS.read_bytes()
 
