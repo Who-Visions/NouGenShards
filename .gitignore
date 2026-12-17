@@ -203,6 +203,7 @@ projects/
 
 # Local developer overrides and backups
 *.local.md
+.nougen-contract-denylist
 *.bak*
 bin/ngs-node.sh.bak*
 ~/

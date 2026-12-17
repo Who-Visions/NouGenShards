@@ -9,6 +9,12 @@ from nougen_shards import agent_hooks as ah
 
 @pytest.fixture
 def env(tmp_path, monkeypatch):
+    monkeypatch.setenv("NOUGEN_CLAUDE_MD_PATH", str(tmp_path / "CLAUDE.md"))
+    # Hook install also writes the codex/gemini contracts: keep them in tmp,
+    # never the developer's real ~/.codex or ~/.gemini.
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    for name in ("CLAUDE_CONFIG_DIR", "CODEX_HOME"):
+        monkeypatch.delenv(name, raising=False)
     vault = tmp_path / "vault"
     vault.mkdir()
     con = sqlite3.connect(vault / "nougen_shards_1.db")
@@ -205,4 +211,3 @@ def test_stop_nudge_fires_once_per_session_per_dirty_state(env, monkeypatch):
     monkeypatch.setattr(ah, "_git", lambda *args: " M dirty_a.py\n M dirty_b.py" if args == ("status", "--short") else "")
     out3 = ah.stop(evt)
     assert "Uncommitted work exists" in out3["hookSpecificOutput"]["additionalContext"]
-
