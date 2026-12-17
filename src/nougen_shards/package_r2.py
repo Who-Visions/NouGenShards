@@ -442,7 +442,8 @@ def _safe_extract(tf: tarfile.TarFile, dest: Path) -> None:
         if not str(target).startswith(str(root) + os.sep) and target != root:
             raise R2Error(f"unsafe path in tarball: {m.name}")
         if m.issym() or m.islnk():
-            link = (target.parent / m.linkname).resolve()
+            base = root if m.islnk() else target.parent
+            link = (base / m.linkname).resolve()
             if not str(link).startswith(str(root) + os.sep):
                 raise R2Error(f"unsafe link in tarball: {m.name}")
     try:
@@ -479,6 +480,20 @@ def _publish_install(fresh: Path, folder: Path) -> None:
     shutil.rmtree(recovery, ignore_errors=True)
 
 
+def _safe_folder_name(folder: Any) -> str:
+    if (
+        not isinstance(folder, str)
+        or not folder
+        or folder in (".", "..")
+        or "/" in folder
+        or "\\" in folder
+        or Path(folder).is_absolute()
+        or Path(folder).parts != (folder,)
+    ):
+        raise R2Error(f"unsafe folder name in share: {folder!r}")
+    return folder
+
+
 def install_from(link: str, dest: str, *, only: Optional[List[str]] = None, force: bool = False) -> Dict[str, Any]:
     """Download the share file at ``link``, then each tarball; verify sha256; unpack side by side."""
     doc = json.loads(_fetch(link, 60))
@@ -490,7 +505,8 @@ def install_from(link: str, dest: str, *, only: Optional[List[str]] = None, forc
     for name, row in sorted(doc["repos"].items()):
         if only and name not in only:
             continue
-        folder = root / row["folder"]
+        folder_name = _safe_folder_name(row.get("folder"))
+        folder = root / folder_name
         if folder.exists() and not force:
             out[name] = {"state": "present", "path": str(folder)}
             continue
@@ -503,7 +519,7 @@ def install_from(link: str, dest: str, *, only: Optional[List[str]] = None, forc
         with tempfile.TemporaryDirectory(prefix=".nougen-stage-", dir=root) as stage:
             with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as tf:
                 _safe_extract(tf, Path(stage))
-            fresh = Path(stage) / row["folder"]
+            fresh = Path(stage) / folder_name
             if not fresh.is_dir():
                 out[name] = {"state": "bad_archive"}
                 continue

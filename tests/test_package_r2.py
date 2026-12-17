@@ -248,3 +248,46 @@ def test_publish_validates_existing_archive_before_any_write(
             ["GET", "PUT", "PUT"] if remote_status == 200 else ["GET", "PUT", "PUT", "PUT"]
         )
         assert result["present"] == (["p/test.tar.gz"] if remote_status == 200 else [])
+
+
+def test_safe_extract_rejects_hard_link_escaping_dest(tmp_path):
+    import io
+    import tarfile
+
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tf:
+        info = tarfile.TarInfo("sub/x")
+        info.type = tarfile.LNKTYPE
+        info.linkname = "../outside"
+        tf.addfile(info)
+    buf.seek(0)
+    with tarfile.open(fileobj=buf, mode="r:gz") as tf:
+        with pytest.raises(pr.R2Error, match="unsafe link"):
+            pr._safe_extract(tf, tmp_path / "dest")
+
+
+@pytest.mark.parametrize("bad_folder", ["../other", "/tmp/evil", "a/b", "..", ""])
+def test_install_from_rejects_unsafe_folder(tmp_path, monkeypatch, bad_folder):
+    share_doc = {
+        "schema": pr.SCHEMA,
+        "repos": {
+            "relay": {
+                "folder": bad_folder,
+                "url": "https://example.invalid/relay.tar.gz",
+                "sha256": "0" * 64,
+                "commit": "a" * 40,
+                "committed": "2026-01-01T00:00:00Z",
+            }
+        },
+    }
+    calls = []
+
+    def fake_fetch(url, timeout=600):
+        calls.append(url)
+        return json.dumps(share_doc).encode()
+
+    monkeypatch.setattr(pr, "_fetch", fake_fetch)
+    with pytest.raises(pr.R2Error, match="unsafe folder"):
+        pr.install_from("https://example.invalid/share.json", str(tmp_path / "tester"))
+    assert calls == ["https://example.invalid/share.json"]
+
