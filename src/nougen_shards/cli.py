@@ -3991,7 +3991,10 @@ def cmd_doctor(args):
     try:
         hook_state = agent_hooks.status()
         hooks = "present" if not hook_state["missing"] else "stale" if hook_state["installed"] else "missing"
-        diagnostic = f"Claude contract: {hook_state['contract']}; hooks: {hooks}"
+        # Only a fixed state word is printed, never text derived from discovery.
+        known = ("present", "stale", "missing", "unreadable", "malformed", "unavailable")
+        contract = next((word for word in known if word == hook_state["contract"]), "unknown")
+        diagnostic = f"Claude contract: {contract}; hooks: {hooks}"
     except Exception:
         diagnostic = "Claude contract: unavailable; hooks: unavailable"
     def progress(message):
