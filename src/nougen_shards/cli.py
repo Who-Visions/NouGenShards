@@ -602,6 +602,7 @@ def cmd_setup(args):
     import subprocess
     from pathlib import Path
     from . import tenant_onboard
+    from . import claude_contract
 
     code = getattr(args, "code", None)
     if not code:
@@ -612,6 +613,11 @@ def cmd_setup(args):
     try:
         print("Setting up NouGen on this computer...")
         cmd_init(argparse.Namespace(defaults=True, no_onboarding=False, json=False))
+        for host_name, host_path in claude_contract.host_paths().items():
+            try:
+                claude_contract.update(path=host_path, host=host_name)
+            except (OSError, UnicodeError, ValueError):
+                print(f"Skipped the NouGen contract for {host_name}: its instruction file could not be updated.")
         print("Joining your NouGen node...")
         join_url = os.environ.get("NOUGEN_JOIN_URL", "")
         values = tenant_onboard.redeem_invite(code, join_url)
@@ -3199,8 +3205,9 @@ def get_parser():
 
     p_msg = subparsers.add_parser("msg", help="Live fleet IPC messaging & socket broadcast")
     p_msg.add_argument("message", nargs="?", default="", help="Message text to send")
-    p_msg.add_argument("--to", dest="target", default="all",
+    p_msg.add_argument("--to", dest="target", default=None,
                         help="Target node or agent family, e.g. fleet:agents")
+    p_msg.add_argument("--broadcast", action="store_true", help="Explicitly send to all lanes")
     p_msg.add_argument("--peers", action="store_true", help="List reachable fleet peers")
     p_msg.add_argument("--dry-run", action="store_true",
                         help="Resolve the target and print what would be sent, without sending it")
@@ -3770,6 +3777,17 @@ def cmd_algo(args):
 
 
 
+def _doctor_vault():
+    path = keymaker.DB_PATH
+    report = {"path": str(path.absolute()), "exists": path.exists(), "providers": []}
+    if report["exists"]:
+        try:
+            report["providers"] = keymaker.list_providers()
+        except Exception:
+            report["error"] = "provider discovery unavailable"
+    return report
+
+
 def keymaker_vault_report() -> list:
     """Doctor lines for the Keymaker secrets vault.
 
@@ -3780,7 +3798,10 @@ def keymaker_vault_report() -> list:
     """
     vault_path = keymaker.DB_PATH
     if vault_path.exists():
-        providers = keymaker.list_providers()
+        report = _doctor_vault()
+        if "error" in report:
+            return [f" Keymaker vault: {vault_path.absolute()} ({report['error']})"]
+        providers = report["providers"]
         return [
             f" ✅ Keymaker vault: {vault_path.absolute()}",
             f" ✅ Connected Providers: {', '.join(providers) if providers else 'None'}",
@@ -3969,6 +3990,41 @@ def cmd_agent_permissions(args):
 
 def cmd_doctor(args):
     """Verifies installation, database health, and service connectivity (NouGenMorph Engine)."""
+    import contextlib
+    if not getattr(args, 'json', False):
+        _doctor_run(args)
+        return
+    # With --json the diagnostics go to stderr so stdout stays one JSON document.
+    real_stdout = sys.stdout
+    with contextlib.redirect_stdout(sys.stderr):
+        _doctor_run(args, real_stdout)
+
+
+def _doctor_run(args, json_stdout=None):
+    from . import agent_hooks
+    try:
+        hook_state = agent_hooks.status()
+        hooks = "present" if not hook_state["missing"] else "stale" if hook_state["installed"] else "missing"
+        # Only a fixed state word is printed, never text derived from discovery.
+        state_word = hook_state["contract"]
+        if state_word == "present":
+            contract = "present"
+        elif state_word == "stale":
+            contract = "stale"
+        elif state_word == "missing":
+            contract = "missing"
+        elif state_word == "unreadable":
+            contract = "unreadable"
+        elif state_word == "malformed":
+            contract = "malformed"
+        elif state_word == "unavailable":
+            contract = "unavailable"
+        else:
+            contract = "unknown"
+        diagnostic = f"Claude contract: {contract}; hooks: {hooks}"
+    except Exception:
+        diagnostic = "Claude contract: unavailable; hooks: unavailable"
+    print(diagnostic)
     if not getattr(args, 'json', False) and not getattr(args, 'plain', False):
         try:
             from .rich_hud import render_rich_doctor, is_rich_enabled
@@ -3981,9 +4037,7 @@ def cmd_doctor(args):
                     p_status[name] = c.is_alive() if c else False
                 report = {
                     "substrate": {"active_index": active, "found": found_db},
-                    "vault": {"path": str(keymaker.DB_PATH.absolute()),
-                              "exists": keymaker.DB_PATH.exists(),
-                              "providers": keymaker.list_providers() if keymaker.DB_PATH.exists() else []},
+                    "vault": _doctor_vault(),
                     "connectivity": p_status
                 }
                 render_rich_doctor(report)
@@ -4047,12 +4101,11 @@ def cmd_doctor(args):
 
     if getattr(args, 'json', False):
         import json
-        print("\n[JSON Output]")
+        if json_stdout is not None:
+            sys.stdout = json_stdout  # the JSON report alone goes to the real stdout
         report = {
             "substrate": {"active_index": active, "found": found_db},
-            "vault": {"path": str(keymaker.DB_PATH.absolute()),
-                      "exists": keymaker.DB_PATH.exists(),
-                      "providers": keymaker.list_providers() if keymaker.DB_PATH.exists() else []},
+            "vault": _doctor_vault(),
             "connectivity": p_status,
             "cloudflare_edge": cf_diag
         }
@@ -4467,8 +4520,7 @@ def cmd_msg(args):
 
     bus = nougenmsg.NouGenMsgBus
     msg_text = getattr(args, "message", "")
-    target = getattr(args, "target", "all")
-
+    from . import lane_completion
     if not msg_text and not getattr(args, "peers", False):
         print("Usage: nougen msg '<message>' [--to <target>]")
         return
@@ -4480,32 +4532,41 @@ def cmd_msg(args):
         emit(peers if isinstance(peers, dict) else {"peers": peers}, plain=_plain_peers, args=args)
         return
 
-    from .nougenmsg import target_unknown
-    refusal = target_unknown(target)
-    if refusal:
-        def _plain_refusal(p, style):
-            yield f"Not sent: {p['error']}"
-            yield f"Resolvable now: {' '.join(p['resolvable'])}"
-        emit(refusal, plain=_plain_refusal, args=args)
-        return
-
+    # Route only once there is a message to send: --peers and the usage
+    # line must not call the local router.
+    target = getattr(args, "target", None)
+    chosen = None
+    if getattr(args, "broadcast", False):
+        target = "all"
+    elif target is None:
+        chosen = lane_completion.route(msg_text)["to"]
+        target = chosen[0]
+    from .nougenmsg import resolve_target, target_unknown
+    targets = chosen or [target]
+    for lane in targets:
+        lane_completion.require_broadcast(lane, getattr(args, "broadcast", False))
+        refusal = target_unknown(lane)
+        if refusal:
+            def _plain_refusal(p, style):
+                yield f"Not sent: {p['error']}"
+                yield f"Resolvable now: {' '.join(p['resolvable'])}"
+            emit(refusal, plain=_plain_refusal, args=args)
+            return
     if getattr(args, "dry_run", False):
-        from .nougenmsg import resolve_target
-        resolution = resolve_target(target).as_dict()
-        preview = {"target": target, "deliveries": resolution["deliveries"],
+        deliveries = [(lane, d) for lane in targets for d in resolve_target(lane).as_dict()["deliveries"]]
+        preview = {"target": target if len(targets) == 1 else targets,
+                   "deliveries": [d for _, d in deliveries],
                    "would_call": "send_resolved", "message": msg_text}
         def _plain_dry_run(p, style):
-            for d in p["deliveries"]:
-                yield f"[dry-run] --to {p['target']!r} -> node={d['node']!r} lane={d['lane']!r} ({d['how']})"
+            for lane, d in deliveries:
+                yield f"[dry-run] --to {lane!r} -> node={d['node']!r} lane={d['lane']!r} ({d['how']})"
             yield "[dry-run] nothing sent"
         emit(preview, plain=_plain_dry_run, args=args)
         return
-
-    # Send to exactly what the live resolver named (never the legacy parse, which read
-    # a lane it did not know as "every agent on this node").
-    res = bus.send_resolved(target, msg_text)
+    res = bus.send_resolved(target, msg_text) if not chosen else {
+        lane: bus.send_resolved(lane, msg_text) for lane in chosen}
     def _plain_send(p, style):
-        yield f"Message dispatched to {target}: {p}"
+        yield f"Message dispatched to {', '.join(targets)}: {p}"
     emit(res if isinstance(res, dict) else {"result": res}, plain=_plain_send, args=args)
 
 
@@ -5029,6 +5090,30 @@ def main():
         print()
         get_parser().print_help()
         sys.exit(0)
+    if sys.argv[1] == "lane":
+        from . import lane_completion
+        lane_parser = argparse.ArgumentParser(prog="nougen lane")
+        lane_sub = lane_parser.add_subparsers(dest="action", required=True)
+        d = lane_sub.add_parser("done")
+        d.add_argument("--task", required=True)
+        d.add_argument("--status", choices=["ok", "fail"], required=True)
+        d.add_argument("--pr", default="")
+        d.add_argument("--summary", default="")
+        d.add_argument("--to")
+        d.add_argument("--broadcast", action="store_true")
+        d.add_argument("--relay", action="store_true")
+        r = lane_sub.add_parser("run")
+        r.add_argument("--task", required=True)
+        r.add_argument("--to")
+        r.add_argument("--relay", action="store_true")
+        r.add_argument("--timeout", type=float)
+        r.add_argument("job", nargs=argparse.REMAINDER)
+        lane_args = lane_parser.parse_args(sys.argv[2:])
+        if lane_args.action == "done":
+            print(lane_completion.done(lane_args.task, lane_args.status, lane_args.pr, lane_args.summary, lane_args.to, lane_args.relay, lane_args.broadcast))
+        else:
+            sys.exit(lane_completion.run(lane_args.task, lane_args.job, timeout=lane_args.timeout, to=lane_args.to, relay=lane_args.relay))
+        return
     if sys.argv[1] == "cf":
         cmd_cf(argparse.Namespace(command="cf", cf_args=sys.argv[2:]))
         return
