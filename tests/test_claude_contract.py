@@ -194,6 +194,11 @@ def test_discovery_failure_preserves_diagnostics_and_handoff(monkeypatch, tmp_pa
 
 def test_hook_contract_tracks_explicit_profile_or_override(tmp_path, monkeypatch):
     from nougen_shards import agent_hooks
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    monkeypatch.setenv("CODEX_HOME", str(home / ".codex"))
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "unrelated"))
     monkeypatch.setattr(cc.shutil, "which", lambda _name: None)
     monkeypatch.setattr(cc, "machine_id", lambda: "fixture-machine")
@@ -209,3 +214,18 @@ def test_hook_contract_tracks_explicit_profile_or_override(tmp_path, monkeypatch
     assert override.is_file()
     assert not settings.with_name("CLAUDE.md").exists()
     assert agent_hooks.status(settings)["contract"] == "present"
+
+
+def test_text_after_the_opening_marker_is_never_deleted(tmp_path, monkeypatch):
+    import pytest
+    monkeypatch.setattr(cc, "machine_id", lambda: "fixture-machine")
+    monkeypatch.setattr(cc, "available_lanes", lambda: [])
+    target = tmp_path / "CLAUDE.md"
+    cc.update(path=target)
+    text = target.read_text(encoding="utf-8")
+    first, rest = text.split("\n", 1)
+    target.write_text(first + " <!-- personal reminder -->\n" + rest, encoding="utf-8")
+    with pytest.raises(ValueError):
+        cc.update(path=target)
+    assert "personal reminder" in target.read_text(encoding="utf-8")
+    assert cc.state(target) == "malformed"

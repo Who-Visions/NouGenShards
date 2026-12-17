@@ -210,3 +210,12 @@ def test_done_relay_uses_registry_create_arguments(monkeypatch):
     spawn.reset_mock()
     lc.done("demo", "ok", to="codex")
     spawn.assert_not_called()
+
+
+def test_run_survives_completion_failure(monkeypatch, capsys):
+    monkeypatch.setattr(lc, "done", Mock(side_effect=RuntimeError("bus down")))
+    code = lc.run("demo", [sys.executable, "-c", "print('hello'); raise SystemExit(3)"])
+    captured = capsys.readouterr()
+    assert code == 3
+    assert "hello" in captured.out
+    assert "completion message failed (RuntimeError)" in captured.err

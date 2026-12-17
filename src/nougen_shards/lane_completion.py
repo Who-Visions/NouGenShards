@@ -71,6 +71,13 @@ def done(task: str, status: str, pr: str = "", summary: str = "", to: str | None
     return result
 
 
+def _warn(text: str) -> None:
+    try:
+        sys.stderr.write(f"NouGen lane: {text}\n")
+    except (OSError, ValueError):
+        pass
+
+
 def run(task: str, command: list[str], *, timeout: float | None = None, to: str | None = None, relay: bool = False):
     if command[:1] == ["--"]:
         command = command[1:]
@@ -95,7 +102,13 @@ def run(task: str, command: list[str], *, timeout: float | None = None, to: str 
         code = 127
     finally:
         urls = PR.findall(output)
-        done(task, status, urls[-1] if urls else "", "completed" if status == "ok" else "failed or timed out", to, relay)
+        try:
+            delivered = done(task, status, urls[-1] if urls else "",
+                             "completed" if status == "ok" else "failed or timed out", to, relay)
+            if not any(isinstance(item, dict) and item.get("delivered") for item in delivered or []):
+                _warn("the completion message was not delivered.")
+        except Exception as exc:  # The job's own exit status and output must survive a notify failure.
+            _warn(f"completion message failed ({type(exc).__name__}).")
     try:
         print(output, end="")
     except BrokenPipeError:

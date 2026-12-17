@@ -79,7 +79,7 @@ def block(host="claude", portable=False):
     digest = hashlib.sha256(content.encode()).hexdigest()[:16]
     return f"{BEGIN} sha256={digest} -->\n{content}{END}"
 
-_BLOCK = re.compile(r"<!-- BEGIN NOUGEN CONTRACT[^\n]*-->\n.*?<!-- END NOUGEN CONTRACT -->\n?", re.S)
+_BLOCK = re.compile(r"<!-- BEGIN NOUGEN CONTRACT(?: sha256=[0-9a-f]+)? -->\n.*?<!-- END NOUGEN CONTRACT -->\n?", re.S)
 
 
 def _validated_blocks(content, path):

@@ -614,7 +614,10 @@ def cmd_setup(args):
         print("Setting up NouGen on this computer...")
         cmd_init(argparse.Namespace(defaults=True, no_onboarding=False, json=False))
         for host_name, host_path in claude_contract.host_paths().items():
-            claude_contract.update(path=host_path, host=host_name)
+            try:
+                claude_contract.update(path=host_path, host=host_name)
+            except (OSError, UnicodeError, ValueError):
+                print(f"Skipped the NouGen contract for {host_name}: its instruction file could not be updated.")
         print("Joining your NouGen node...")
         join_url = os.environ.get("NOUGEN_JOIN_URL", "")
         values = tenant_onboard.redeem_invite(code, join_url)
@@ -3992,8 +3995,21 @@ def cmd_doctor(args):
         hook_state = agent_hooks.status()
         hooks = "present" if not hook_state["missing"] else "stale" if hook_state["installed"] else "missing"
         # Only a fixed state word is printed, never text derived from discovery.
-        known = ("present", "stale", "missing", "unreadable", "malformed", "unavailable")
-        contract = next((word for word in known if word == hook_state["contract"]), "unknown")
+        state_word = hook_state["contract"]
+        if state_word == "present":
+            contract = "present"
+        elif state_word == "stale":
+            contract = "stale"
+        elif state_word == "missing":
+            contract = "missing"
+        elif state_word == "unreadable":
+            contract = "unreadable"
+        elif state_word == "malformed":
+            contract = "malformed"
+        elif state_word == "unavailable":
+            contract = "unavailable"
+        else:
+            contract = "unknown"
         diagnostic = f"Claude contract: {contract}; hooks: {hooks}"
     except Exception:
         diagnostic = "Claude contract: unavailable; hooks: unavailable"
