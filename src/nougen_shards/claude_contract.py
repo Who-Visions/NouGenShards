@@ -37,6 +37,14 @@ def host_paths():
     return {name: path for name, (binary, path) in candidates.items()
             if shutil.which(binary) or path.parent.exists() or (name == "gemini" and shutil.which("agy"))}
 
+def hook_contract_paths(settings_path: Path) -> dict[str, Path]:
+    """Select the Claude contract even before the hook profile exists."""
+    paths = host_paths()
+    paths["claude"] = (contract_path() if os.environ.get("NOUGEN_CLAUDE_MD_PATH")
+                       else settings_path.with_name("CLAUDE.md"))
+    return paths
+
+
 def machine_id():
     raw = os.environ.get("NOUGEN_NODE_ID") or os.environ.get("NOUGEN_MACHINE_ID")
     if not raw:
