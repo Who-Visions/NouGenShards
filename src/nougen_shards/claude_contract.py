@@ -64,10 +64,10 @@ def available_lanes():
                                   ("ollama", "Ollama", "ollama run <installed-model> '<draft>'")):
         if shutil.which(binary):
             lanes.append(f"{name}: {command}")
-    for key, name, command in (("NVIDIA_API_KEY", "NVIDIA NIM", "python3 -c \"from nougen_shards.nvidia_nim import NvidiaNimClient; print(NvidiaNimClient().chat(None, [{'role':'user','content':'<draft>'}]))\""),
-                               ("OPENROUTER_API_KEY", "OpenRouter", "nougen router chat '<draft>'"),
-                               ("HF_TOKEN", "Hugging Face", "nougen chat '<draft>' --provider huggingface")):
-        if key in keys:
+    for key_names, name, command in ((("NVIDIA_API_KEY",), "NVIDIA NIM", "python3 -c \"from nougen_shards.nvidia_nim import NvidiaNimClient; print(NvidiaNimClient().chat(None, [{'role':'user','content':'<draft>'}]))\""),
+                                     (("OPENROUTER_API_KEY",), "OpenRouter", "nougen router chat '<draft>'"),
+                                     (("HF_TOKEN", "HUGGINGFACE_API_KEY", "HUGGINGFACE_TOKEN"), "Hugging Face", "nougen chat '<draft>' --provider huggingface")):
+        if any(k in keys for k in key_names):
             lanes.append(f"{name}: {command}")
     return sorted(lanes)
 

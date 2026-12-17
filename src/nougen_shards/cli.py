@@ -3995,7 +3995,8 @@ def cmd_doctor(args):
     except Exception:
         diagnostic = "Claude contract: unavailable; hooks: unavailable"
     def progress(message):
-        print(message, file=sys.stderr if getattr(args, "json", False) else sys.stdout)
+        stream = sys.stderr if getattr(args, "json", False) else sys.stdout
+        stream.write(f"{message}\n")
 
     progress(diagnostic)
     if not getattr(args, 'json', False) and not getattr(args, 'plain', False):
