@@ -28,6 +28,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tarfile
 import tempfile
 import urllib.error
@@ -578,7 +579,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             out = publish(ns.dist, dry_run=ns.dry_run)
         elif ns.cmd == "share":
             done = share(days=ns.days)
-            print(f"Expires {done['expires']}. Send the tester this one command:\n{done['command']}")
+            sys.stdout.write(f"Expires {done['expires']}. Send the tester this one command:\n{done['command']}\n")
             return 0
         elif ns.cmd == "sync":
             out = sync(ns.repos, pull=not ns.no_fetch, dry_run=ns.dry_run)
