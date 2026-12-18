@@ -58,3 +58,52 @@ def test_errors_are_reported_not_raised(monkeypatch):
 
 def test_unknown_job():
     assert app.nougentube_job("tube-nope")["status"] == "unknown"
+
+
+def test_preview_min_views_filtering_everything_out_is_zero_results_not_error(monkeypatch):
+    """App-level regression: a valid search whose rows all fall below min_views
+    returns the normal preview shape with zero results; it must not raise the
+    empty-playlist error (that is only for a source with no videos at all)."""
+    import importlib.util
+    import sys
+    from pathlib import Path
+
+    tool_path = Path(__file__).resolve().parents[1] / "tools" / "nougentube.py"
+    spec = importlib.util.spec_from_file_location("nougentube_app_regression", tool_path)
+    tube = importlib.util.module_from_spec(spec)
+    sys.modules["nougentube_app_regression"] = tube
+    spec.loader.exec_module(tube)
+
+    entries = [
+        {"id": "aaaaaaaaaaa", "title": "small", "view_count": 10},
+        {"id": "bbbbbbbbbbb", "title": "also small", "view_count": 20},
+    ]
+
+    class FakeYDL:
+        def __init__(self, opts):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def extract_info(self, url, download=False):
+            return {"entries": entries}
+
+    fake = type(sys)("yt_dlp")
+    fake.YoutubeDL = FakeYDL
+    monkeypatch.setitem(sys.modules, "yt_dlp", fake)
+    monkeypatch.setattr(app, "_load_nougentube", lambda: tube)
+    monkeypatch.setattr(
+        tube, "process_video",
+        lambda *a, **k: (_ for _ in ()).throw(AssertionError("nothing matched, nothing to process")),
+    )
+
+    out = app._run_nougentube(
+        "https://www.youtube.com/results?search_query=xqc",
+        dry_run=True, limit=5, sort="views", min_views=10**9,
+    )
+    assert out["results"] == [] and out["processed"] == 0
+    assert out["matched"] == 0 and out["total"] == 2 and out["counts"] == {}
