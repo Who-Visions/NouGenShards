@@ -1,6 +1,7 @@
 """Create reviewable, unregistered data-tool scaffolds."""
 
 import argparse
+import ast
 import json
 import keyword
 import re
@@ -47,6 +48,42 @@ def validate_spec(spec: object, root: Path = Path(".nougen-tools")) -> dict:
             raise ValueError(f"required must be boolean for {field_name}")
     if (root / name).exists():
         raise ValueError(f"tool name already exists: {name}")
+    source_root = Path(__file__).parent
+    for path in source_root.rglob("*.py"):
+        if path == Path(__file__):
+            continue
+        try:
+            tree = ast.parse(path.read_text())
+        except (OSError, SyntaxError, UnicodeError):
+            continue
+        for node in ast.walk(tree):
+            if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            for decorator in node.decorator_list:
+                if (
+                    isinstance(decorator, ast.Call)
+                    and isinstance(decorator.func, ast.Attribute)
+                    and decorator.func.attr == "tool"
+                ):
+                    registered = next(
+                        (
+                            kw.value.value
+                            for kw in decorator.keywords
+                            if kw.arg == "name" and isinstance(kw.value, ast.Constant)
+                        ),
+                        node.name,
+                    )
+                    if name == registered or any(
+                        f"{name}_{action}" == registered
+                        for action in (
+                            "create",
+                            "get",
+                            "list_items",
+                            "update",
+                            "delete",
+                        )
+                    ):
+                        raise ValueError(f"tool name already registered: {registered}")
     return spec
 
 
@@ -87,6 +124,7 @@ def propose_spec(description: str, name: str) -> dict:
 
 def generate(spec: dict, destination: Path) -> list[Path]:
     """Write standalone collection, MCP wrapper, tests and spec."""
+    validate_spec(spec, destination.parent)
     if destination.exists():
         raise ValueError(f"output already exists: {destination}")
     destination.mkdir(parents=True)
@@ -167,31 +205,34 @@ class Collection:
         data = self._encode(values)
         keys = list(data)
         with self._connect() as db:
-            cursor = db.execute(f"INSERT INTO items ({', '.join(keys)}) VALUES ({', '.join('?' for _ in keys)})", list(data.values()))
+            if keys:
+                cursor = db.execute(f'INSERT INTO "items" ({", ".join(chr(34) + k + chr(34) for k in keys)}) VALUES ({", ".join("?" for _ in keys)})', list(data.values()))
+            else:
+                cursor = db.execute('INSERT INTO "items" DEFAULT VALUES')
             item_id = cursor.lastrowid
         return self.get(item_id)
 
     def get(self, item_id: int) -> dict | None:
         with self._connect() as db:
-            return self._decode(db.execute("SELECT * FROM items WHERE id = ?", (item_id,)).fetchone())
+            return self._decode(db.execute('SELECT * FROM "items" WHERE "id" = ?', (item_id,)).fetchone())
 
     def list(self, limit: int = 50, offset: int = 0) -> list[dict]:
         if not 1 <= limit <= 100 or offset < 0:
             raise ValueError("limit must be 1..100 and offset >= 0")
         with self._connect() as db:
-            return [self._decode(row) for row in db.execute("SELECT * FROM items ORDER BY id LIMIT ? OFFSET ?", (limit, offset))]
+            return [self._decode(row) for row in db.execute('SELECT * FROM "items" ORDER BY "id" LIMIT ? OFFSET ?', (limit, offset))]
 
     def update(self, item_id: int, values: dict[str, Any]) -> dict | None:
         data = self._encode(values, partial=True)
         if not data:
             raise ValueError("update requires fields")
         with self._connect() as db:
-            db.execute(f"UPDATE items SET {', '.join(k + ' = ?' for k in data)} WHERE id = ?", [*data.values(), item_id])
+            db.execute(f'UPDATE "items" SET {", ".join(chr(34) + k + chr(34) + " = ?" for k in data)} WHERE "id" = ?', [*data.values(), item_id])
         return self.get(item_id)
 
     def delete(self, item_id: int) -> bool:
         with self._connect() as db:
-            return db.execute("DELETE FROM items WHERE id = ?", (item_id,)).rowcount > 0
+            return db.execute('DELETE FROM "items" WHERE "id" = ?', (item_id,)).rowcount > 0
 '''
     source = (
         source.replace("__FIELDS__", repr(fields))
@@ -199,7 +240,7 @@ class Collection:
         .replace(
             "__SCHEMA__",
             repr(
-                "CREATE TABLE IF NOT EXISTS items (id INTEGER PRIMARY KEY, "
+                'CREATE TABLE IF NOT EXISTS "items" ("id" INTEGER PRIMARY KEY, '
                 + columns
                 + ")"
             ),
@@ -214,23 +255,23 @@ def register(mcp, path):
     store = Collection(path)
 
     @mcp.tool()
-    def create(values: dict) -> dict:
+    def __NAME___create(values: dict) -> dict:
         return store.create(values)
 
     @mcp.tool()
-    def get(item_id: int) -> dict | None:
+    def __NAME___get(item_id: int) -> dict | None:
         return store.get(item_id)
 
     @mcp.tool()
-    def list_items(limit: int = 50, offset: int = 0) -> list[dict]:
+    def __NAME___list_items(limit: int = 50, offset: int = 0) -> list[dict]:
         return store.list(limit, offset)
 
     @mcp.tool()
-    def update(item_id: int, values: dict) -> dict | None:
+    def __NAME___update(item_id: int, values: dict) -> dict | None:
         return store.update(item_id, values)
 
     @mcp.tool()
-    def delete(item_id: int) -> bool:
+    def __NAME___delete(item_id: int) -> bool:
         return store.delete(item_id)
 '''
     test = '''"""Generated collection smoke test."""
@@ -261,7 +302,7 @@ def test_crud(tmp_path):
     }
     files = {
         "collection.py": source,
-        "mcp_tool.py": mcp,
+        "mcp_tool.py": mcp.replace("__NAME__", spec["name"]),
         "test_collection.py": test.replace("__VALUES__", repr(examples)),
         "spec.json": json.dumps(spec, indent=2) + "\n",
     }
@@ -312,7 +353,11 @@ def main(argv: list[str] | None = None) -> int:
         if args.name:
             spec["name"] = args.name
         validate_spec(spec, root)
-        output = args.out or root / spec["name"]
+        if args.out and (args.out.is_absolute() or ".." in args.out.parts):
+            raise ValueError("--out must be a relative path within .nougen-tools")
+        output = root / (args.out or spec["name"])
+        if not output.resolve().is_relative_to(root.resolve()):
+            raise ValueError("--out must remain within .nougen-tools")
         if output.exists():
             raise ValueError(f"output already exists: {output}")
         files = generate(spec, output)

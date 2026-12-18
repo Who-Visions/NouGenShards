@@ -5,7 +5,7 @@ import sys
 
 import pytest
 
-from nougen_shards.tool_new import generate, validate_spec
+from nougen_shards.tool_new import generate, main, validate_spec
 
 
 def spec(name="notes", fields=None):
@@ -59,3 +59,50 @@ def test_generated_tests_run(tmp_path):
         check=False,
     )
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_keyword_columns_and_empty_create(tmp_path):
+    import importlib.util
+
+    destination = tmp_path / "notes"
+    generate(
+        spec(fields=[{"name": "select", "type": "str", "required": False}]), destination
+    )
+    module_spec = importlib.util.spec_from_file_location(
+        "collection", destination / "collection.py"
+    )
+    module = importlib.util.module_from_spec(module_spec)
+    module_spec.loader.exec_module(module)
+    store = module.Collection(tmp_path / "data.sqlite")
+    assert store.create({})["select"] is None
+    assert store.update(1, {"select": "yes"})["select"] == "yes"
+    assert store.create({"select": "new"})["select"] == "new"
+
+
+def test_mcp_names_are_prefixed(tmp_path):
+    destination = tmp_path / "notes"
+    generate(spec(), destination)
+    source = (destination / "mcp_tool.py").read_text()
+    for action in ("create", "get", "list_items", "update", "delete"):
+        assert f"def notes_{action}(" in source
+
+
+def test_registered_name_collision(tmp_path):
+    with pytest.raises(ValueError, match="already registered"):
+        validate_spec(spec("capture_experience"), tmp_path)
+
+
+@pytest.mark.parametrize("out", ["../escape", "/tmp/escape"])
+def test_out_rejects_escape(tmp_path, monkeypatch, out):
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(SystemExit):
+        main(["new", "Store notes", "--name", "notes", "--no-llm", "--out", out])
+
+
+def test_generate_validates_spec(tmp_path):
+    with pytest.raises(ValueError, match="invalid field name"):
+        generate(
+            spec(fields=[{"name": "bad-name", "type": "str", "required": True}]),
+            tmp_path / "notes",
+        )
+    assert not (tmp_path / "notes").exists()
