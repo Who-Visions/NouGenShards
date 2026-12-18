@@ -75,6 +75,20 @@ async function connect(env, objects, id = "alice") {
 }
 
 // --- tests -------------------------------------------------------------------
+test("large node responses survive route and forwarding intact", async () => {
+  const { env, objects } = await seeded();
+  await connect(env, objects);
+  const sock = objects.get("alice").state.socks.at(-1);
+  let body;
+  autoAnswer(sock, () => ({ status: 200, headers: [["content-type", "application/json"]], body: Buffer.from(body).toString("base64") }));
+  for (const size of [55_000, 70_000, 300_000, 1_000_000]) {
+    body = "x".repeat(size);
+    const response = await worker.fetch(new Request("https://relay.example/n/alice/mcp"), env);
+    assert.equal(response.status, 200);
+    assert.equal((await response.text()).length, size);
+  }
+});
+
 test("routes host and preview-path forms; rejects junk ids", () => {
   const env = { RELAY_HOST_SUFFIX: ".nougenai.com" };
   assert.deepEqual(route(new URL("https://alice.nougenai.com/mcp?x=1"), env), { id: "alice", path: "/mcp?x=1" });
@@ -240,7 +254,7 @@ test("a browser opening the relay host gets a help page, other clients keep the 
   const html = await page.text();
   assert.match(html, /NouGen Relay/);
   assert.match(html, /\/mcp/);
-  assert.doesNotMatch(html, /nougenai\.com/);
+  assert.doesNotMatch(html, /\/n\/[a-z0-9-]+\/mcp/);
   const api = await worker.fetch(new Request("https://relay.example.test/"), env);
   assert.equal(api.status, 404);
 });

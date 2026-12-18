@@ -40,6 +40,22 @@ const envWith = (fleet, extra = {}) => ({ FLEET: fleet, RELAY_HOST_SUFFIX: "", R
 const post = (body, headers = { authorization: GOOD }, url = "https://relay.nougenai.com/mcp") =>
   new Request(url, { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream", ...headers }, body: JSON.stringify(body) });
 
+test("bare MCP GET provides a node route and relay tools pointer", async () => {
+  const env = envWith(fakeFleet());
+  for (const path of ["/mcp", "/MCP"]) {
+    const url = `https://relay.nougenai.com${path}`;
+    const response = await worker.fetch(new Request(url, { headers: { accept: "application/json" } }), env);
+    assert.equal(response.status, 200);
+    const body = await response.json();
+    assert.equal(body.node_mcp_url, "https://relay.nougenai.com/n/<node-id>/mcp");
+    assert.match(body.message, /relay_\*/);
+    const html = await worker.fetch(new Request(url, { headers: { accept: "text/html" } }), env);
+    assert.equal(html.status, 200);
+    assert.match(html.headers.get("content-type"), /text\/html/);
+  }
+  assert.equal((await worker.fetch(post({ jsonrpc: "2.0", id: 1, method: "ping" }, { authorization: GOOD }, "https://relay.nougenai.com/MCP"), env)).status, 200);
+});
+
 test("initialize negotiates a version and names the server", async () => {
   const env = envWith(fakeFleet());
   const r = await worker.fetch(post({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "t", version: "0" } } }), env);
@@ -95,7 +111,7 @@ test("x-api-key app keys pass through", async () => {
   assert.equal(fleet.calls[0].key, "ngk_good");
 });
 
-test("notifications get 202, batches answer per id, ping works, GET is 405", async () => {
+test("notifications get 202, batches answer per id, ping works, GET gives help", async () => {
   const env = envWith(fakeFleet());
   const n = await worker.fetch(post({ jsonrpc: "2.0", method: "notifications/initialized" }), env);
   assert.equal(n.status, 202);
@@ -104,7 +120,7 @@ test("notifications get 202, batches answer per id, ping works, GET is 405", asy
   assert.deepEqual(batch[0].result, {});
   assert.equal(batch[1].error.code, -32601);
   const g = await worker.fetch(new Request("https://relay.nougenai.com/mcp"), env);
-  assert.equal(g.status, 405);
+  assert.equal(g.status, 200);
   const bad = await worker.fetch(new Request("https://relay.nougenai.com/mcp", { method: "POST", headers: { authorization: GOOD }, body: "{" }), env);
   assert.equal(bad.status, 400);
 });

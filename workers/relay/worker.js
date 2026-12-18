@@ -212,8 +212,8 @@ background:linear-gradient(160deg,rgba(178,107,255,.10),rgba(10,6,16,.72) 40%,rg
 h1{margin:0 0 12px;font-size:22px;font-weight:600;text-align:center}p{margin:0 0 14px;color:#a99bbd}b{color:#f3eaff}
 </style></head><body><main><h1>NouGen Relay</h1>
 <p>This is the fleet's fallback tunnel. It carries traffic for nodes whose network blocks the usual tunnel, so there is nothing to sign in to here.</p>
-<p><b>To connect an AI agent</b>, add the node's own connector address (it ends in <b>/mcp</b>) in Claude, ChatGPT, Codex, Gemini CLI, Cursor or VS Code and sign in with Google when it asks.</p>
-<p><b>Relay batons</b> (handoffs between lanes) are tools on the NouGen Shards connector.</p>
+<p><b>To connect an AI agent</b>, use <code>https://relay.nougenai.com/n/&lt;node-id&gt;/mcp</code> (lowercase) for that node and sign in with Google when asked.</p>
+<p><b>Relay batons</b> are served as relay_* tools at <code>/mcp</code>.</p>
 </main></body></html>`;
   return new Response(body, { status: 200, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
 }
@@ -234,6 +234,14 @@ export default {
     const r = route(url, env);
     // relay.nougenai.com/mcp is a real MCP server for the relay_* tools (see mcp.js).
     // A node's own host (<id>.<suffix>/mcp) still tunnels to that node.
+    if (!r && url.pathname.toLowerCase() === "/mcp" && req.method === "GET") {
+      if ((req.headers.get("accept") || "").includes("text/html")) return helpPage();
+      return json({
+        message: "This path serves the relay_* MCP tools. Connect to a node at https://relay.nougenai.com/n/<node-id>/mcp (lowercase).",
+        node_mcp_url: "https://relay.nougenai.com/n/<node-id>/mcp",
+        help: "https://relay.nougenai.com/",
+      });
+    }
     if (!r) { const m = await mcpRoutes(req, env); if (m) return m; }
     if (!r && url.pathname === "/" && (req.headers.get("accept") || "").includes("text/html")) return helpPage();
     if (!r) return new Response("Not found", { status: 404 });
