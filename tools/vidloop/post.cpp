@@ -27,14 +27,15 @@ int main(int argc,char**argv){
   map<string,string> o={{"w","640"},{"h","360"},{"fps","24"},{"op","recolor"},{"hue_from","28"},{"hue_tol","22"},{"hue_to","215"},{"sat_min","0.35"},{"val_min","0.2"},{"feather","15"},{"t0","0"},{"t1","1e9"},{"box",""},{"cx","320"},{"cy","180"},{"r","60"},{"color","2a7bff"}};
   for(int i=1;i<argc;i++){string a=argv[i];auto p=a.find('=');if(p!=string::npos)o[a.substr(0,p)]=a.substr(p+1);}
   int W=atoi(o["w"].c_str()),H=atoi(o["h"].c_str());float fps=atof(o["fps"].c_str());
+  if(W<1||W>8192||H<1||H>8192||!(fps>0)||fps>1000){fprintf(stderr,"post: bad w/h/fps (w,h 1..8192)\n");return 2;}
   float hf=atof(o["hue_from"].c_str()),ht=atof(o["hue_tol"].c_str()),hto=atof(o["hue_to"].c_str()),smin=atof(o["sat_min"].c_str()),vmin=atof(o["val_min"].c_str()),fe=atof(o["feather"].c_str());
   float t0=atof(o["t0"].c_str()),t1=atof(o["t1"].c_str()),cx=atof(o["cx"].c_str()),cy=atof(o["cy"].c_str()),R=atof(o["r"].c_str());
   int bx0=0,by0=0,bx1=W,by1=H;if(!o["box"].empty())sscanf(o["box"].c_str(),"%d,%d,%d,%d",&bx0,&by0,&bx1,&by1);
   unsigned cc=strtoul(o["color"].c_str(),0,16);float pr=((cc>>16)&255)/255.f,pg=((cc>>8)&255)/255.f,pb=(cc&255)/255.f;
-  bool portal=o["op"]=="portal";vector<unsigned char> fb(W*H*3);long n=0;
+  bool portal=o["op"]=="portal";vector<unsigned char> fb((size_t)W*(size_t)H*3);long n=0;
   while(fread(fb.data(),1,fb.size(),stdin)==fb.size()){float t=n/fps;n++;
     if(t>=t0&&t<=t1){
-      for(int y=max(0,by0);y<min(H,by1);y++)for(int x=max(0,bx0);x<min(W,bx1);x++){unsigned char*p=&fb[(y*W+x)*3];float r=p[0]/255.f,g=p[1]/255.f,b=p[2]/255.f;
+      for(int y=max(0,by0);y<min(H,by1);y++)for(int x=max(0,bx0);x<min(W,bx1);x++){unsigned char*p=&fb[((size_t)y*W+x)*3];float r=p[0]/255.f,g=p[1]/255.f,b=p[2]/255.f;
         if(!portal){float h,s,v;rgb2hsv(r,g,b,h,s,v);float dh=hd(h,hf);
           float mh=1.f-max(0.f,min(1.f,(dh-ht)/fe*1.f*(ht>0?1.f:1.f)/1.f)); if(dh<=ht)mh=1.f; else mh=max(0.f,1.f-(dh-ht)/fe);
           float ms=max(0.f,min(1.f,(s-smin)/0.1f)),mv=max(0.f,min(1.f,(v-vmin)/0.1f));float m=mh*ms*mv;

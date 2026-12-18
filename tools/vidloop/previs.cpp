@@ -28,10 +28,12 @@ int main(int argc,char**argv){
   map<string,string> o={{"w","640"},{"h","360"},{"fps","24"},{"secs","6"},{"robot","ff7a1a"},{"sky","1b1030"},{"ground","6b3a2a"},{"dishes","7"},{"dolly","40"},{"lasers_at","0"},{"seed","7"}};
   for(int i=1;i<argc;i++){string a=argv[i];auto p=a.find('=');if(p!=string::npos)o[a.substr(0,p)]=a.substr(p+1);}
   int W=atoi(o["w"].c_str()),H=atoi(o["h"].c_str()),FPS=atoi(o["fps"].c_str());float S=atof(o["secs"].c_str());
-  int N=(int)(S*FPS),nd=atoi(o["dishes"].c_str());float dolly=atof(o["dolly"].c_str()),las=atof(o["lasers_at"].c_str());
+  if(W<1||W>8192||H<1||H>8192||FPS<1||FPS>240||!(S>0)||S>3600){fprintf(stderr,"previs: bad w/h/fps/secs (w,h 1..8192, fps 1..240, secs 0..3600)\n");return 2;}
+  int N=(int)(S*FPS),nd=atoi(o["dishes"].c_str());
+  if(nd<0||nd>1000){fprintf(stderr,"previs: dishes 0..1000\n");return 2;}float dolly=atof(o["dolly"].c_str()),las=atof(o["lasers_at"].c_str());
   V cR=hex(o["robot"]),cS=hex(o["sky"]),cG=hex(o["ground"]);srand(atoi(o["seed"].c_str()));
   vector<float> dx(nd),dh(nd);for(int i=0;i<nd;i++){dx[i]=150.f+i*210.f;dh[i]=34.f+rand()%24;}
-  float horizon=H*0.62f;vector<unsigned char> fb(W*H*3);
+  float horizon=H*0.62f;vector<unsigned char> fb((size_t)W*(size_t)H*3);
   fprintf(stderr,"previs: %dx%d @%d, %d frames\n",W,H,FPS,N);
   for(int f=0;f<N;f++){
     float t=(float)f/FPS,cam=dolly*t;
@@ -59,7 +61,7 @@ int main(int argc,char**argv){
       c=mix(c,{0.1f,0.9f,1.f},cov(sdCirc(x,y,rx+7.f,ry-39.f,2.8f)));
       c=mix(c,{0.2f,0.2f,0.22f},cov(sdBox(x,y,rx-7.f+sinf(t*9.f)*3.f,ry+3.f,3.f,5.f,1.f)));
       c=mix(c,{0.2f,0.2f,0.22f},cov(sdBox(x,y,rx+7.f-sinf(t*9.f)*3.f,ry+3.f,3.f,5.f,1.f)));
-      unsigned char*p=&fb[(y*W+x)*3];p[0]=(unsigned char)(max(0.f,min(1.f,c.r))*255);p[1]=(unsigned char)(max(0.f,min(1.f,c.g))*255);p[2]=(unsigned char)(max(0.f,min(1.f,c.b))*255);
+      unsigned char*p=&fb[((size_t)y*W+x)*3];p[0]=(unsigned char)(max(0.f,min(1.f,c.r))*255);p[1]=(unsigned char)(max(0.f,min(1.f,c.g))*255);p[2]=(unsigned char)(max(0.f,min(1.f,c.b))*255);
     }
     fwrite(fb.data(),1,fb.size(),stdout);
   }
