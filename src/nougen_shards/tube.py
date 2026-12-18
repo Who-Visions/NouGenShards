@@ -101,8 +101,33 @@ def extract_video_id(url: str) -> Optional[str]:
     return m.group(1) if m else None
 
 
+def is_search(url: str) -> bool:
+    """True for a YouTube search-results page (/results?search_query=...)."""
+    try:
+        u = urllib.parse.urlparse(url or "")
+    except ValueError:
+        return False
+    host = (u.hostname or "").lower()
+    if not (host == "youtube.com" or host.endswith(".youtube.com")):
+        return False
+    return u.path.rstrip("/") == "/results" and bool(
+        urllib.parse.parse_qs(u.query).get("search_query"))
+
+
+def canonical_search_url(url: str) -> str:
+    """Normalize any accepted search URL (m./music. hosts, trailing slash) to the form yt-dlp's extractor matches."""
+    q = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)
+    keep = {k: v[0] for k, v in q.items() if k in ("search_query", "sp") and v}
+    return "https://www.youtube.com/results?" + urllib.parse.urlencode(keep)
+
+
 def is_playlist(url: str) -> bool:
-    """A URL is a playlist job when it carries a list= and no single video id."""
+    """A multi-video job: a playlist (list= and no single video id) or a search-results page.
+
+    Search pages are expanded by expand_playlist() exactly like playlists, so every
+    caller (CLI, manifest, MCP preview/ingest) gets search support through this one gate."""
+    if is_search(url):
+        return True
     return "list=" in (url or "") and extract_video_id(url) is None
 
 
@@ -111,6 +136,10 @@ def expand_playlist(url: str) -> List[str]:
     import yt_dlp  # lazy: optional [tube] extra
     opts = {"extract_flat": "in_playlist", "quiet": True, "no_warnings": True,
             "skip_download": True}
+    if is_search(url):
+        # Searches are unbounded; cap the expansion (env NOUGEN_TUBE_SEARCH_MAX, resolved at call time).
+        opts["playlistend"] = max(1, _env("NOUGEN_TUBE_SEARCH_MAX", 25, int))
+        url = canonical_search_url(url)
     with yt_dlp.YoutubeDL(opts) as ydl:
         info = ydl.extract_info(url, download=False)
     entries = (info or {}).get("entries") or []
@@ -586,7 +615,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap = argparse.ArgumentParser(
         prog="nougentube", description=__doc__.splitlines()[0])
     ap.add_argument("source", nargs="?",
-                    help="video URL, playlist URL, or path to a manifest .json")
+                    help="video URL, playlist URL, search-results URL (/results?search_query=), or path to a manifest .json")
     ap.add_argument("--manifest", help="manifest json path (sources list)")
     ap.add_argument("--dry-run", action="store_true",
                     help="report what would be captured; performs ZERO writes")
