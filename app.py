@@ -3976,7 +3976,7 @@ def _load_nougentube():
     return module
 
 
-def _run_nougentube(url: str, *, dry_run: bool, limit: int) -> dict:
+def _run_nougentube(url: str, *, dry_run: bool, limit: int, sort: str = "relevance", min_views: int = 0) -> dict:
     if not url or not url.strip():
         raise ValueError("a YouTube video or playlist URL is required")
     from urllib.parse import urlsplit
@@ -3990,14 +3990,18 @@ def _run_nougentube(url: str, *, dry_run: bool, limit: int) -> dict:
     if parsed.scheme not in {"https", "http"} or (parsed.hostname or "").lower() not in allowed_hosts:
         raise ValueError("NouGenTube accepts YouTube video and playlist URLs only")
     tube = _load_nougentube()
-    urls = tube.expand_playlist(url) if tube.is_playlist(url) else [url]
-    if not urls:
+    if tube.is_playlist(url):
+        rows = tube.rank_entries(tube.expand_entries(url), sort=sort, min_views=max(0, int(min_views)))
+    else:
+        rows = [{"url": url}]
+    if not rows:
         raise ValueError("the YouTube playlist did not contain any videos")
+    urls = rows
     limit = max(1, min(int(limit), 20))
-    selected = urls[:limit]
+    selected = rows[:limit]
     results = [
-        {"url": item, "status": tube.process_video(item, dry_run=dry_run)}
-        for item in selected
+        {**row, "status": tube.process_video(row["url"], dry_run=dry_run)}
+        for row in selected
     ]
     counts: dict[str, int] = {}
     for result in results:
@@ -4014,9 +4018,12 @@ def _run_nougentube(url: str, *, dry_run: bool, limit: int) -> dict:
 
 @node_mcp.tool()
 @_offloaded
-def nougentube_preview(url: str, limit: int = 1) -> dict:
-    """Fetch and preview NouGenTube results without writing shards or state."""
-    return _run_nougentube(url, dry_run=True, limit=limit)
+def nougentube_preview(url: str, limit: int = 1, sort: str = "relevance", min_views: int = 0) -> dict:
+    """Fetch and preview NouGenTube results without writing shards or state.
+
+    Each result carries title, channel, views, duration_s and live when known. ``sort`` is relevance
+    (default), views, duration or title; ``min_views`` filters search/playlist rows."""
+    return _run_nougentube(url, dry_run=True, limit=limit, sort=sort, min_views=min_views)
 
 
 @node_mcp.tool()
