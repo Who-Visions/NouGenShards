@@ -31,7 +31,8 @@ int main(int argc,char**argv){
   for(int i=1;i<argc;i++){string a=argv[i];auto p=a.find('=');if(p!=string::npos)o[a.substr(0,p)]=a.substr(p+1);}
   int W=ckint(o["w"].c_str()),H=ckint(o["h"].c_str()),FPS=ckint(o["fps"].c_str());float S=atof(o["secs"].c_str());
   if(W<1||W>8192||H<1||H>8192||FPS<1||FPS>240||!(S>0)||S>3600){fprintf(stderr,"previs: bad w/h/fps/secs (w,h 1..8192, fps 1..240, secs 0..3600)\n");return 2;}
-  int N=(int)(S*FPS),nd=ckint(o["dishes"].c_str());
+  int N=(int)(S*FPS);if(N<1){fprintf(stderr,"previs: secs*fps must give at least 1 frame\n");return 2;}
+  int nd=ckint(o["dishes"].c_str());
   if(nd<0||nd>1000){fprintf(stderr,"previs: dishes 0..1000\n");return 2;}float dolly=atof(o["dolly"].c_str()),las=atof(o["lasers_at"].c_str());
   V cR=hex(o["robot"]),cS=hex(o["sky"]),cG=hex(o["ground"]);{char*se=nullptr;errno=0;long sv=strtol(o["seed"].c_str(),&se,10);if(se==o["seed"].c_str()||*se||errno==ERANGE||sv<0||sv>INT_MAX){fprintf(stderr,"previs: bad seed\n");return 2;}srand((unsigned)sv);}
   vector<float> dx(nd),dh(nd);for(int i=0;i<nd;i++){dx[i]=150.f+i*210.f;dh[i]=34.f+rand()%24;}

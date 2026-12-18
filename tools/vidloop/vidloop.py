@@ -39,7 +39,9 @@ def cmd_post(a,kvs):
         return subprocess.run(["ffmpeg","-y","-v","error","-i",tmp,"-i",a.inp,"-map","0:v","-map","1:a?","-c","copy","-shortest",a.o],creationflags=NW).returncode
     finally:
         for pr in (e,p,d):
-            if pr is not None and pr.poll() is None: pr.kill()
+            try:
+                if pr is not None and pr.poll() is None: pr.kill()
+            except OSError: pass
         for pr in (e,p,d):
             if pr is not None:
                 try: pr.wait(timeout=10)
