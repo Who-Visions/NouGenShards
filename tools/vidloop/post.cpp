@@ -14,6 +14,7 @@
 #include <map>
 #include <vector>
 #include <algorithm>
+static int ckint(const char*s){char*e=nullptr;long v=strtol(s,&e,10);if(e==s||*e||v<INT_MIN||v>INT_MAX)return -1;return (int)v;}
 using namespace std;
 static void rgb2hsv(float r,float g,float b,float&h,float&s,float&v){float mx=max(r,max(g,b)),mn=min(r,min(g,b)),d=mx-mn;v=mx;s=mx>0?d/mx:0;if(d<1e-6f){h=0;return;}
  if(mx==r)h=60.f*fmodf((g-b)/d+6.f,6.f);else if(mx==g)h=60.f*((b-r)/d+2.f);else h=60.f*((r-g)/d+4.f);}
@@ -26,7 +27,7 @@ int main(int argc,char**argv){
 #endif
   map<string,string> o={{"w","640"},{"h","360"},{"fps","24"},{"op","recolor"},{"hue_from","28"},{"hue_tol","22"},{"hue_to","215"},{"sat_min","0.35"},{"val_min","0.2"},{"feather","15"},{"t0","0"},{"t1","1e9"},{"box",""},{"cx","320"},{"cy","180"},{"r","60"},{"color","2a7bff"}};
   for(int i=1;i<argc;i++){string a=argv[i];auto p=a.find('=');if(p!=string::npos)o[a.substr(0,p)]=a.substr(p+1);}
-  int W=atoi(o["w"].c_str()),H=atoi(o["h"].c_str());float fps=atof(o["fps"].c_str());
+  int W=ckint(o["w"].c_str()),H=ckint(o["h"].c_str());float fps=atof(o["fps"].c_str());
   if(W<1||W>8192||H<1||H>8192||!(fps>0)||fps>1000){fprintf(stderr,"post: bad w/h/fps (w,h 1..8192)\n");return 2;}
   float hf=atof(o["hue_from"].c_str()),ht=atof(o["hue_tol"].c_str()),hto=atof(o["hue_to"].c_str()),smin=atof(o["sat_min"].c_str()),vmin=atof(o["val_min"].c_str()),fe=atof(o["feather"].c_str());
   float t0=atof(o["t0"].c_str()),t1=atof(o["t1"].c_str()),cx=atof(o["cx"].c_str()),cy=atof(o["cy"].c_str()),R=atof(o["r"].c_str());

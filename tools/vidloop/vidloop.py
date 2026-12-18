@@ -6,7 +6,7 @@
   gen     previs.mp4 --ref still.png --prompt "..." -o out.mp4   send to video provider (env-configured, see below)
 Gen provider is env-driven, never hardcoded: VIDLOOP_GEN_URL (submit endpoint), VIDLOOP_GEN_STATUS_URL ({id} placeholder),
 VIDLOOP_GEN_KEY_NAME (keymaker slot; resolved via ~/.nougen/bin/keyfor.py --exec at call time). UNVERIFIED against a live provider."""
-import sys, os, subprocess, shutil, json, time, argparse, pathlib, re, tempfile, urllib.parse
+import sys, os, subprocess, shutil, json, time, argparse, pathlib, re, tempfile
 HERE = pathlib.Path(os.environ.get("VIDLOOP_HOME") or pathlib.Path(__file__).resolve().parent)
 ROOT = pathlib.Path(os.environ.get("NOUGEN_ROOT") or pathlib.Path.home()/".nougen")
 KEYFOR = ROOT/"bin"/"keyfor.py"
@@ -28,14 +28,18 @@ def cmd_sheet(a,_):
     return subprocess.run(["ffmpeg","-y","-v","error","-i",a.inp,"-vf",f"select='not(mod(n,{step}))',scale=320:-1,tile={min(n,4)}x{(n+3)//4}","-frames:v","1",a.o],creationflags=NW).returncode
 def cmd_post(a,kvs):
     w,h,fps = probe(a.inp); kvs = {"w":str(w),"h":str(h),"fps":str(fps),**kvs}
-    d = subprocess.Popen(["ffmpeg","-v","error","-i",a.inp,"-f","rawvideo","-pix_fmt","rgb24","-"],stdout=subprocess.PIPE,creationflags=NW)
-    p = subprocess.Popen([str(HERE/("post"+EXE)),*[f"{k}={v}" for k,v in kvs.items()]],stdin=d.stdout,stdout=subprocess.PIPE,creationflags=NW); d.stdout.close()
-    td = tempfile.mkdtemp(prefix="vidloop_", dir=os.path.dirname(os.path.abspath(a.o)) or None); tmp = os.path.join(td,"v.mp4"); e = subprocess.Popen(enc(w,h,fps,tmp),stdin=p.stdout,creationflags=NW); p.stdout.close(); e.wait(); p.wait(); d.wait()
+    td = tempfile.mkdtemp(prefix="vidloop_", dir=os.path.dirname(os.path.abspath(a.o)) or None); tmp = os.path.join(td,"v.mp4")
+    d = p = e = None
     try:
+        d = subprocess.Popen(["ffmpeg","-v","error","-i",a.inp,"-f","rawvideo","-pix_fmt","rgb24","-"],stdout=subprocess.PIPE,creationflags=NW)
+        p = subprocess.Popen([str(HERE/("post"+EXE)),*[f"{k}={v}" for k,v in kvs.items()]],stdin=d.stdout,stdout=subprocess.PIPE,creationflags=NW); d.stdout.close()
+        e = subprocess.Popen(enc(w,h,fps,tmp),stdin=p.stdout,creationflags=NW); p.stdout.close(); e.wait(); p.wait(); d.wait()
         if e.returncode: return e.returncode
         # carry original audio if any
         return subprocess.run(["ffmpeg","-y","-v","error","-i",tmp,"-i",a.inp,"-map","0:v","-map","1:a?","-c","copy","-shortest",a.o],creationflags=NW).returncode
     finally:
+        for pr in (e,p,d):
+            if pr is not None and pr.poll() is None: pr.kill()
         shutil.rmtree(td,ignore_errors=True)
 def cmd_plate(a,kvs):
     """Degrade a too-clean reference still toward a filmic plate (video's finding: clean refs -> plastic). Params: grain soft sat vig contrast."""
@@ -51,20 +55,32 @@ def cmd_cost(a,kvs):
     if cps!=cps: print("UNKNOWN: pass cps=<credits/sec> or set VIDLOOP_CREDITS_PER_SEC (source video claimed ~1/sec for one provider; verify live)"); return 2
     c=sec*cps*n; print(f"{sec:g}s x {n} takes = {c:g} credits"+(f" = ${c*upc:.2f}" if upc==upc else "")); return 0
 def cmd_gen(a,_):
-    import urllib.request, base64
+    import urllib.request, urllib.parse, base64, ipaddress, socket
     url = os.environ.get("VIDLOOP_GEN_URL"); st = os.environ.get("VIDLOOP_GEN_STATUS_URL"); slot = os.environ.get("VIDLOOP_GEN_KEY_NAME")
     if not (url and st and slot): print("UNCONFIGURED: set VIDLOOP_GEN_URL, VIDLOOP_GEN_STATUS_URL, VIDLOOP_GEN_KEY_NAME",file=sys.stderr); return 2
     kenv = os.environ.get("VIDLOOP_GEN_KEY_ENV","VIDLOOP_GEN_KEY")
     if not os.environ.get(kenv):  # re-exec self under keymaker so the secret only lives in the child env, never printed
         return subprocess.run([sys.executable,str(KEYFOR),slot,"--as",kenv,"--exec","--",sys.executable,*sys.argv],creationflags=NW).returncode
     key = os.environ[kenv]
-    b64 = lambda p: base64.b64encode(open(p,"rb").read()).decode()
+    def b64(p):
+        with open(p,"rb") as f: return base64.b64encode(f.read()).decode()
     body = json.dumps({"prompt":a.prompt,"reference_video_b64":b64(a.inp),"reference_image_b64":b64(a.ref) if a.ref else None}).encode()
     class _NoRedirect(urllib.request.HTTPRedirectHandler):  # never forward the bearer token to another origin
         def redirect_request(self, *x, **k): return None
     opener = urllib.request.build_opener(_NoRedirect)
-    for u in (url, st):
-        if urllib.parse.urlparse(u).scheme != "https": print("refusing non-https provider URL",file=sys.stderr); return 2
+    def _ok_host(u, hosts=None):
+        p = urllib.parse.urlparse(u)
+        if p.scheme != "https" or p.port not in (None, 443) or not p.hostname: return False
+        if hosts is not None and p.hostname.lower() not in hosts: return False
+        try:
+            for ai in socket.getaddrinfo(p.hostname, 443, proto=socket.IPPROTO_TCP):
+                ip = ipaddress.ip_address(ai[4][0])
+                if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast: return False
+        except (OSError, ValueError): return False
+        return True
+    if "{id}" in urllib.parse.urlparse(st)._replace(path="",params="",query="",fragment="").geturl(): print("{id} must be in the status path or query",file=sys.stderr); return 2
+    for u in (url, st.replace("{id}","x")):
+        if not _ok_host(u): print("refusing provider URL (need https, port 443, public host)",file=sys.stderr); return 2
     req = urllib.request.Request(url,body,{"Content-Type":"application/json","Authorization":f"Bearer {key}"}); jid = json.load(opener.open(req))["id"]
     allowed = {h.strip().lower() for h in os.environ.get("VIDLOOP_GEN_DL_HOSTS","").split(",") if h.strip()}
     allowed |= {urllib.parse.urlparse(url).hostname, urllib.parse.urlparse(st).hostname}
@@ -72,7 +88,7 @@ def cmd_gen(a,_):
         s = json.load(opener.open(urllib.request.Request(st.replace("{id}",urllib.parse.quote(str(jid),safe="")),headers={"Authorization":f"Bearer {key}"})))
         if s.get("status") in ("done","succeeded","completed"):
             vu = urllib.parse.urlparse(str(s.get("video_url","")))
-            if vu.scheme != "https" or (vu.hostname or "").lower() not in allowed:
+            if not _ok_host(vu.geturl(), allowed):
                 print("refusing video_url outside allowed https hosts (set VIDLOOP_GEN_DL_HOSTS)",file=sys.stderr); return 2
             with urllib.request.build_opener(_NoRedirect).open(vu.geturl()) as r, open(a.o,"wb") as f: shutil.copyfileobj(r,f)  # no auth header, no redirects
             return 0

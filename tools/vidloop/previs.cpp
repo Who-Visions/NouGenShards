@@ -14,6 +14,7 @@
 #include <map>
 #include <vector>
 #include <algorithm>
+static int ckint(const char*s){char*e=nullptr;long v=strtol(s,&e,10);if(e==s||*e||v<INT_MIN||v>INT_MAX)return -1;return (int)v;}
 using namespace std;
 struct V{float r,g,b;};
 static V hex(const string&s){unsigned v=strtoul(s.c_str(),0,16);return{((v>>16)&255)/255.f,((v>>8)&255)/255.f,(v&255)/255.f};}
@@ -27,11 +28,11 @@ int main(int argc,char**argv){
 #endif
   map<string,string> o={{"w","640"},{"h","360"},{"fps","24"},{"secs","6"},{"robot","ff7a1a"},{"sky","1b1030"},{"ground","6b3a2a"},{"dishes","7"},{"dolly","40"},{"lasers_at","0"},{"seed","7"}};
   for(int i=1;i<argc;i++){string a=argv[i];auto p=a.find('=');if(p!=string::npos)o[a.substr(0,p)]=a.substr(p+1);}
-  int W=atoi(o["w"].c_str()),H=atoi(o["h"].c_str()),FPS=atoi(o["fps"].c_str());float S=atof(o["secs"].c_str());
+  int W=ckint(o["w"].c_str()),H=ckint(o["h"].c_str()),FPS=ckint(o["fps"].c_str());float S=atof(o["secs"].c_str());
   if(W<1||W>8192||H<1||H>8192||FPS<1||FPS>240||!(S>0)||S>3600){fprintf(stderr,"previs: bad w/h/fps/secs (w,h 1..8192, fps 1..240, secs 0..3600)\n");return 2;}
-  int N=(int)(S*FPS),nd=atoi(o["dishes"].c_str());
+  int N=(int)(S*FPS),nd=ckint(o["dishes"].c_str());
   if(nd<0||nd>1000){fprintf(stderr,"previs: dishes 0..1000\n");return 2;}float dolly=atof(o["dolly"].c_str()),las=atof(o["lasers_at"].c_str());
-  V cR=hex(o["robot"]),cS=hex(o["sky"]),cG=hex(o["ground"]);srand(atoi(o["seed"].c_str()));
+  V cR=hex(o["robot"]),cS=hex(o["sky"]),cG=hex(o["ground"]);srand(ckint(o["seed"].c_str()));
   vector<float> dx(nd),dh(nd);for(int i=0;i<nd;i++){dx[i]=150.f+i*210.f;dh[i]=34.f+rand()%24;}
   float horizon=H*0.62f;vector<unsigned char> fb((size_t)W*(size_t)H*3);
   fprintf(stderr,"previs: %dx%d @%d, %d frames\n",W,H,FPS,N);
