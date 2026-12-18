@@ -136,8 +136,22 @@ def is_playlist(url: str) -> bool:
     return "list=" in (url or "") and extract_video_id(url) is None
 
 
-def expand_playlist(url: str) -> List[str]:
-    """Playlist URL -> ordered list of video URLs (flat extraction, no media)."""
+def _entry_meta(e: Dict[str, Any], vid: str) -> Dict[str, Any]:
+    """Flat-extraction entry -> compact result row; empty/None fields are dropped, never emitted as noise."""
+    row = {
+        "url": f"https://www.youtube.com/watch?v={vid}",
+        "id": vid,
+        "title": e.get("title"),
+        "channel": e.get("channel") or e.get("uploader"),
+        "views": e.get("view_count"),
+        "duration_s": e.get("duration"),
+        "live": True if e.get("live_status") == "is_live" else None,
+    }
+    return {k: v for k, v in row.items() if v not in (None, "")}
+
+
+def expand_entries(url: str) -> List[Dict[str, Any]]:
+    """Playlist or search URL -> ordered rows with url/id plus title, channel, views, duration_s, live when known."""
     import yt_dlp  # lazy: optional [tube] extra
     opts = {"extract_flat": "in_playlist", "quiet": True, "no_warnings": True,
             "skip_download": True}
@@ -147,14 +161,47 @@ def expand_playlist(url: str) -> List[str]:
         url = canonical_search_url(url)
     with yt_dlp.YoutubeDL(opts) as ydl:
         info = ydl.extract_info(url, download=False)
-    entries = (info or {}).get("entries") or []
-    urls = []
-    for e in entries:
+    rows = []
+    for e in (info or {}).get("entries") or []:
         vid = e.get("id") if isinstance(e, dict) else None
         # Channel tabs nest playlists here; their ids are not video ids.
         if vid and _STRICT_ID_RE.match(vid):
-            urls.append(f"https://www.youtube.com/watch?v={vid}")
-    return urls
+            rows.append(_entry_meta(e, vid))
+    return rows
+
+
+def rank_entries(rows: List[Dict[str, Any]], sort: str = "relevance", min_views: int = 0) -> List[Dict[str, Any]]:
+    """Filter by min_views and order by relevance (source order, default), views, duration or title.
+
+    Rows missing the sort key keep their relative order after the ones that have it."""
+    out = [r for r in rows if not min_views or (r.get("views") or 0) >= min_views]
+    keys = {"views": ("views", True), "duration": ("duration_s", True), "title": ("title", False)}
+    if sort in keys:
+        field, desc = keys[sort]
+        have = sorted((r for r in out if r.get(field) is not None),
+                      key=lambda r: (str(r[field]).lower() if field == "title" else r[field]), reverse=desc)
+        out = have + [r for r in out if r.get(field) is None]
+    elif sort not in ("", "relevance"):
+        raise ValueError(f"unknown sort {sort!r}; use relevance, views, duration or title")
+    return out
+
+
+def prepare_rows(url: str, sort: str = "relevance", min_views: int = 0) -> Tuple[List[Dict[str, Any]], int]:
+    """Rows to process for a URL plus the pre-filter total.
+
+    A playlist/search with no videos at all raises ValueError; rows removed by min_views are NOT an error
+    (returns ([], total) so callers can report an empty, successful result)."""
+    if not is_playlist(url):
+        return [{"url": url}], 1
+    raw = expand_entries(url)
+    if not raw:
+        raise ValueError("the YouTube playlist did not contain any videos")
+    return rank_entries(raw, sort=sort, min_views=max(0, int(min_views))), len(raw)
+
+
+def expand_playlist(url: str) -> List[str]:
+    """Playlist or search URL -> ordered list of video URLs (flat extraction, no media)."""
+    return [r["url"] for r in expand_entries(url)]
 
 
 # ------------------------------------------------------------------- fetching
