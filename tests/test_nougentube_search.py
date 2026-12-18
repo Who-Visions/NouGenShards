@@ -77,3 +77,21 @@ def test_playlist_expansion_not_capped(m, monkeypatch):
     monkeypatch.setitem(sys.modules, "yt_dlp", fake)
     m.expand_playlist("https://www.youtube.com/playlist?list=PLxxxxxxxx")
     assert "playlistend" not in seen
+
+
+@pytest.mark.parametrize("m", MODS)
+def test_expand_passes_canonical_url_to_ytdlp(m, monkeypatch):
+    got = {}
+
+    class FakeYDL:
+        def __init__(self, opts): pass
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def extract_info(self, url, download=False):
+            got["url"] = url
+            return {"entries": []}
+
+    fake = type(sys)("yt_dlp"); fake.YoutubeDL = FakeYDL
+    monkeypatch.setitem(sys.modules, "yt_dlp", fake)
+    m.expand_playlist("https://m.youtube.com/results/?search_query=xqc&sp=EgIIBQ%3D%3D&junk=1")
+    assert got["url"] == "https://www.youtube.com/results?search_query=xqc&sp=EgIIBQ%3D%3D"
