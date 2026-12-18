@@ -195,7 +195,7 @@ export async function handleMcp(req, env) {
 export async function mcpRoutes(req, env) {
   const url = new URL(req.url);
   const p = url.pathname.replace(/\/+$/, "") || "/";
-  if (p === MCP_PATH) return handleMcp(req, env);
+  if (p.toLowerCase() === MCP_PATH) return handleMcp(req, env);
   if (p === "/.well-known/oauth-protected-resource" || p === "/.well-known/oauth-protected-resource" + MCP_PATH) {
     if (req.method === "OPTIONS") return send(null, 204);
     return send(protectedResource(url.origin, env));
