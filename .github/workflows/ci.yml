@@ -105,3 +105,39 @@ jobs:
         # Reuses the compiler ts/ just installed so the version lives in one place.
         working-directory: .
         run: ts/node_modules/.bin/tsc --noEmit -p tsconfig.json
+
+  wiring-gate:
+    name: Wiring gate (new modules must be reachable)
+    # The 2026-12-18 bloat audit found 58 source modules, 14,306 lines, that
+    # nothing calls. A local pre-push check alone would not have stopped them,
+    # because a lane that skips it looks exactly like a lane that ran it, so
+    # the same script runs here on pull requests. It looks only at what a
+    # branch adds, so the orphans already in the tree do not block anyone, and
+    # a PR opened before this job existed keeps its own workflow until it is
+    # updated from main. Declarations (library-only, replaces, data,
+    # generated) come from commit messages and the PR body; the body and title
+    # arrive through the environment, never interpolated into the script.
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: New modules are wired, replacements name their dead, dumps are labelled
+        env:
+          GATE_BASE: ${{ github.event.pull_request.base.sha }}
+          GATE_BRANCH: ${{ github.head_ref }}
+          GATE_TITLE: ${{ github.event.pull_request.title }}
+          GATE_BODY: ${{ github.event.pull_request.body }}
+        run: |
+          printf '%s' "$GATE_BODY" > "$RUNNER_TEMP/pr-body.md"
+          python tools/pre_push_gate.py --base "$GATE_BASE" --branch "$GATE_BRANCH" \
+            --pr-title "$GATE_TITLE" --pr-body-file "$RUNNER_TEMP/pr-body.md" \
+            --no-pytest --no-gh
