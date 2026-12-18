@@ -61,3 +61,26 @@ def test_rank_views_duration_title_and_filter(m, monkeypatch):
     assert [r["id"][0] for r in m.rank_entries(rows, "views", min_views=1000)] == ["b"]
     with pytest.raises(ValueError):
         m.rank_entries(rows, "bogus")
+
+
+@pytest.mark.parametrize("m", MODS)
+def test_prepare_rows_filtered_to_zero_is_not_an_error(m, monkeypatch):
+    _fake_ytdlp(monkeypatch)
+    rows, total = m.prepare_rows("https://www.youtube.com/results?search_query=xqc", "views", 10**9)
+    assert rows == [] and total == 3
+
+
+@pytest.mark.parametrize("m", MODS)
+def test_prepare_rows_empty_source_raises_and_single_video_passthrough(m, monkeypatch):
+    class FakeYDL:
+        def __init__(self, opts): pass
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def extract_info(self, url, download=False): return {"entries": []}
+
+    fake = type(sys)("yt_dlp"); fake.YoutubeDL = FakeYDL
+    monkeypatch.setitem(sys.modules, "yt_dlp", fake)
+    with pytest.raises(ValueError):
+        m.prepare_rows("https://www.youtube.com/playlist?list=PLxxxxxxxx")
+    v = "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+    assert m.prepare_rows(v) == ([{"url": v}], 1)

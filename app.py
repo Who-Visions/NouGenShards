@@ -3990,12 +3990,7 @@ def _run_nougentube(url: str, *, dry_run: bool, limit: int, sort: str = "relevan
     if parsed.scheme not in {"https", "http"} or (parsed.hostname or "").lower() not in allowed_hosts:
         raise ValueError("NouGenTube accepts YouTube video and playlist URLs only")
     tube = _load_nougentube()
-    if tube.is_playlist(url):
-        rows = tube.rank_entries(tube.expand_entries(url), sort=sort, min_views=max(0, int(min_views)))
-    else:
-        rows = [{"url": url}]
-    if not rows:
-        raise ValueError("the YouTube playlist did not contain any videos")
+    rows, total = tube.prepare_rows(url, sort=sort, min_views=min_views)
     urls = rows
     limit = max(1, min(int(limit), 20))
     selected = rows[:limit]
@@ -4011,6 +4006,8 @@ def _run_nougentube(url: str, *, dry_run: bool, limit: int, sort: str = "relevan
         "source": url,
         "processed": len(results),
         "remaining": max(0, len(urls) - len(results)),
+        "matched": len(rows),
+        "total": total,
         "counts": counts,
         "results": results,
     }

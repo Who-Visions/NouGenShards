@@ -181,6 +181,19 @@ def rank_entries(rows: List[Dict[str, Any]], sort: str = "relevance", min_views:
     return out
 
 
+def prepare_rows(url: str, sort: str = "relevance", min_views: int = 0) -> Tuple[List[Dict[str, Any]], int]:
+    """Rows to process for a URL plus the pre-filter total.
+
+    A playlist/search with no videos at all raises ValueError; rows removed by min_views are NOT an error
+    (returns ([], total) so callers can report an empty, successful result)."""
+    if not is_playlist(url):
+        return [{"url": url}], 1
+    raw = expand_entries(url)
+    if not raw:
+        raise ValueError("the YouTube playlist did not contain any videos")
+    return rank_entries(raw, sort=sort, min_views=max(0, int(min_views))), len(raw)
+
+
 def expand_playlist(url: str) -> List[str]:
     """Playlist or search URL -> ordered list of video URLs (flat extraction, no media)."""
     return [r["url"] for r in expand_entries(url)]
