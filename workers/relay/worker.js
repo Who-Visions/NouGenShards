@@ -239,6 +239,8 @@ export default {
     // A node's own host (<id>.<suffix>/mcp) still tunnels to that node.
     if (!r && url.pathname.toLowerCase() === "/mcp" && req.method === "GET") {
       if ((req.headers.get("accept") || "").includes("text/html")) return helpPage();
+      // An MCP client probing for a server-sent-events stream expects 405, not a JSON page.
+      if ((req.headers.get("accept") || "").includes("text/event-stream")) return new Response("POST only", { status: 405, headers: { allow: "POST" } });
       return json({
         message: "This path serves the relay_* MCP tools. Connect to a node at https://relay.nougenai.com/n/<node-id>/mcp (lowercase).",
         node_mcp_url: "https://relay.nougenai.com/n/<node-id>/mcp",

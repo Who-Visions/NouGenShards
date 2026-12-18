@@ -54,6 +54,10 @@ test("bare MCP GET provides a node route and relay tools pointer", async () => {
     assert.match(html.headers.get("content-type"), /text\/html/);
   }
   assert.equal((await worker.fetch(post({ jsonrpc: "2.0", id: 1, method: "ping" }, { authorization: GOOD }, "https://relay.nougenai.com/MCP"), env)).status, 200);
+  // A client probing for an SSE stream on the bare path gets 405 (POST only), not the JSON pointer.
+  const sse = await worker.fetch(new Request("https://relay.nougenai.com/mcp", { headers: { accept: "text/event-stream" } }), env);
+  assert.equal(sse.status, 405);
+  assert.equal(sse.headers.get("allow"), "POST");
 });
 
 test("initialize negotiates a version and names the server", async () => {
