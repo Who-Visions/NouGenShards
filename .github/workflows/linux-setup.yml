@@ -1,14 +1,14 @@
 name: linux-setup
 
-# Runs the Join setup script tests (the real generated setup.sh against
+# Runs the Join setup script tests and the relay Worker tests (tests/js) (the real generated setup.sh against
 # stand-ins for the network) on Ubuntu, Debian, and a container with no
 # systemd and no cron. Free GitHub-hosted runners only.
 on:
   push:
     branches: [main]
-    paths: ["workers/join/**", "tests/js/**", "tools/nougen-supervisor/**", ".github/workflows/linux-setup.yml"]
+    paths: ["workers/join/**", "workers/relay/**", "tests/js/**", "tools/nougen-supervisor/**", ".github/workflows/linux-setup.yml"]
   pull_request:
-    paths: ["workers/join/**", "tests/js/**", "tools/nougen-supervisor/**", ".github/workflows/linux-setup.yml"]
+    paths: ["workers/join/**", "workers/relay/**", "tests/js/**", "tools/nougen-supervisor/**", ".github/workflows/linux-setup.yml"]
 
 permissions:
   contents: read

@@ -10,12 +10,15 @@
 //   GET  /_relay/status?id=<id>    (Bearer <node token>) {"live":bool,"transport":"relay","since":ms|null}
 //   *    <id>.<suffix>/<path>       proxied to the node
 //   *    /n/<id>/<path>             same, for workers.dev / preview routes
+//   POST /mcp                        MCP (streamable HTTP) serving the relay_* tools; see mcp.js
 //
 // Auth: KV RELAY_AUTH key "relay:<id>" holds the sha256 hex of the node's existing join
 // token (written at provisioning; see relayAuthRecord). The token itself is never stored.
 //
 // One SQLite-backed Durable Object per node (Workers Paid since 2026-11-22), hibernatable WebSockets,
 // auto-responded heartbeats so an idle node costs no DO wall time.
+
+import { mcpRoutes } from "./mcp.js";
 
 const ENC = new TextEncoder();
 export const PROTOCOL = 1;
@@ -229,6 +232,9 @@ export default {
       return stub(id).fetch(new Request(u, req));
     }
     const r = route(url, env);
+    // relay.nougenai.com/mcp is a real MCP server for the relay_* tools (see mcp.js).
+    // A node's own host (<id>.<suffix>/mcp) still tunnels to that node.
+    if (!r) { const m = await mcpRoutes(req, env); if (m) return m; }
     if (!r && url.pathname === "/" && (req.headers.get("accept") || "").includes("text/html")) return helpPage();
     if (!r) return new Response("Not found", { status: 404 });
     const u = new URL("https://relay.internal/forward");
