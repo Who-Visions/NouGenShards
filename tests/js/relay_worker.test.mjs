@@ -17,6 +17,7 @@ globalThis.Response = class extends RealResponse {
   constructor(body, init = {}) {
     if (init.status === 101) { super(null, { status: 200 }); this.upgraded = true; this.webSocket = init.webSocket; return; }
     super(body, init);
+    this.encodeBody = init.encodeBody;
   }
 };
 
@@ -87,6 +88,17 @@ test("large node responses survive route and forwarding intact", async () => {
     assert.equal(response.status, 200);
     assert.equal((await response.text()).length, size);
   }
+});
+
+test("already encoded node bodies request manual workerd encoding", async () => {
+  const { env, objects } = await seeded();
+  const { server } = await connect(env, objects);
+  const compressed = Buffer.from([0x1f, 0x8b, 0x08, 0x00]);
+  autoAnswer(server, () => ({ status: 200, headers: [["content-encoding", "gzip"]], body: compressed.toString("base64") }));
+  const response = await worker.fetch(new Request("https://relay.example/n/alice/mcp", { headers: { "accept-encoding": "gzip" } }), env);
+  assert.equal(response.encodeBody, "manual");
+  assert.deepEqual(Buffer.from(await response.arrayBuffer()), compressed);
+  assert.equal(response.headers.get("content-encoding"), "gzip");
 });
 
 test("routes host and preview-path forms; rejects junk ids", () => {

@@ -175,7 +175,10 @@ export class RelaySession {
     try { out = nullBody ? null : unb64(res.body); } catch { return new Response("node sent an invalid body", { status: 502 }); }
     // The encoded-length check above is a cheap pre-filter; this is the exact decoded limit.
     if (out && out.byteLength > maxBody) return new Response("node response too large for relay", { status: 502 });
-    return new Response(out, { status, headers: h });
+    // The node's body is already encoded when it supplies Content-Encoding.
+    // Without manual encoding, workerd gzip-compresses it again for callers that
+    // advertise gzip while leaving only one Content-Encoding header.
+    return new Response(out, { status, headers: h, encodeBody: h.has("content-encoding") ? "manual" : "automatic" });
   }
 
   webSocketMessage(ws, msg) {
