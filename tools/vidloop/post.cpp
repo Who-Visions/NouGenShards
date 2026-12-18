@@ -9,12 +9,13 @@
 #include <fcntl.h>
 #endif
 #include <cstdlib>
+#include <cerrno>
 #include <cmath>
 #include <string>
 #include <map>
 #include <vector>
 #include <algorithm>
-static int ckint(const char*s){char*e=nullptr;long v=strtol(s,&e,10);if(e==s||*e||v<INT_MIN||v>INT_MAX)return -1;return (int)v;}
+static int ckint(const char*s){char*e=nullptr;errno=0;long v=strtol(s,&e,10);if(e==s||*e||errno==ERANGE||v<INT_MIN||v>INT_MAX)return -1;return (int)v;}
 using namespace std;
 static void rgb2hsv(float r,float g,float b,float&h,float&s,float&v){float mx=max(r,max(g,b)),mn=min(r,min(g,b)),d=mx-mn;v=mx;s=mx>0?d/mx:0;if(d<1e-6f){h=0;return;}
  if(mx==r)h=60.f*fmodf((g-b)/d+6.f,6.f);else if(mx==g)h=60.f*((b-r)/d+2.f);else h=60.f*((r-g)/d+4.f);}

@@ -40,6 +40,10 @@ def cmd_post(a,kvs):
     finally:
         for pr in (e,p,d):
             if pr is not None and pr.poll() is None: pr.kill()
+        for pr in (e,p,d):
+            if pr is not None:
+                try: pr.wait(timeout=10)
+                except Exception: pass
         shutil.rmtree(td,ignore_errors=True)
 def cmd_plate(a,kvs):
     """Degrade a too-clean reference still toward a filmic plate (video's finding: clean refs -> plastic). Params: grain soft sat vig contrast."""
@@ -55,45 +59,9 @@ def cmd_cost(a,kvs):
     if cps!=cps: print("UNKNOWN: pass cps=<credits/sec> or set VIDLOOP_CREDITS_PER_SEC (source video claimed ~1/sec for one provider; verify live)"); return 2
     c=sec*cps*n; print(f"{sec:g}s x {n} takes = {c:g} credits"+(f" = ${c*upc:.2f}" if upc==upc else "")); return 0
 def cmd_gen(a,_):
-    import urllib.request, urllib.parse, base64, ipaddress, socket
-    url = os.environ.get("VIDLOOP_GEN_URL"); st = os.environ.get("VIDLOOP_GEN_STATUS_URL"); slot = os.environ.get("VIDLOOP_GEN_KEY_NAME")
-    if not (url and st and slot): print("UNCONFIGURED: set VIDLOOP_GEN_URL, VIDLOOP_GEN_STATUS_URL, VIDLOOP_GEN_KEY_NAME",file=sys.stderr); return 2
-    kenv = os.environ.get("VIDLOOP_GEN_KEY_ENV","VIDLOOP_GEN_KEY")
-    if not os.environ.get(kenv):  # re-exec self under keymaker so the secret only lives in the child env, never printed
-        return subprocess.run([sys.executable,str(KEYFOR),slot,"--as",kenv,"--exec","--",sys.executable,*sys.argv],creationflags=NW).returncode
-    key = os.environ[kenv]
-    def b64(p):
-        with open(p,"rb") as f: return base64.b64encode(f.read()).decode()
-    body = json.dumps({"prompt":a.prompt,"reference_video_b64":b64(a.inp),"reference_image_b64":b64(a.ref) if a.ref else None}).encode()
-    class _NoRedirect(urllib.request.HTTPRedirectHandler):  # never forward the bearer token to another origin
-        def redirect_request(self, *x, **k): return None
-    opener = urllib.request.build_opener(_NoRedirect)
-    def _ok_host(u, hosts=None):
-        p = urllib.parse.urlparse(u)
-        if p.scheme != "https" or p.port not in (None, 443) or not p.hostname: return False
-        if hosts is not None and p.hostname.lower() not in hosts: return False
-        try:
-            for ai in socket.getaddrinfo(p.hostname, 443, proto=socket.IPPROTO_TCP):
-                ip = ipaddress.ip_address(ai[4][0])
-                if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast: return False
-        except (OSError, ValueError): return False
-        return True
-    if "{id}" in urllib.parse.urlparse(st)._replace(path="",params="",query="",fragment="").geturl(): print("{id} must be in the status path or query",file=sys.stderr); return 2
-    for u in (url, st.replace("{id}","x")):
-        if not _ok_host(u): print("refusing provider URL (need https, port 443, public host)",file=sys.stderr); return 2
-    req = urllib.request.Request(url,body,{"Content-Type":"application/json","Authorization":f"Bearer {key}"}); jid = json.load(opener.open(req))["id"]
-    allowed = {h.strip().lower() for h in os.environ.get("VIDLOOP_GEN_DL_HOSTS","").split(",") if h.strip()}
-    allowed |= {urllib.parse.urlparse(url).hostname, urllib.parse.urlparse(st).hostname}
-    while True:
-        s = json.load(opener.open(urllib.request.Request(st.replace("{id}",urllib.parse.quote(str(jid),safe="")),headers={"Authorization":f"Bearer {key}"})))
-        if s.get("status") in ("done","succeeded","completed"):
-            vu = urllib.parse.urlparse(str(s.get("video_url","")))
-            if not _ok_host(vu.geturl(), allowed):
-                print("refusing video_url outside allowed https hosts (set VIDLOOP_GEN_DL_HOSTS)",file=sys.stderr); return 2
-            with urllib.request.build_opener(_NoRedirect).open(vu.geturl()) as r, open(a.o,"wb") as f: shutil.copyfileobj(r,f)  # no auth header, no redirects
-            return 0
-        if s.get("status") in ("failed","error"): print(s,file=sys.stderr); return 1
-        time.sleep(10)
+    """Not shipped in the repo copy: the provider-calling stage is unverified against any live provider and
+    carries network/credential surface (DNS-rebinding-safe pinning not implemented). Kept in the operator's local toolkit only."""
+    print("gen: not included in the repo copy of vidloop (unverified, network surface); use the local toolkit",file=sys.stderr); return 2
 def receipt(stage,out,rc,kvs):
     """NouGen-native: every stage leaves a local ledger line (Truth Anchor: exit code + output size) and, if VIDLOOP_SHARD=1, a vault shard."""
     ok = rc==0 and os.path.exists(out); line = {"ts":time.strftime("%Y-%m-%dT%H:%M:%S%z"),"stage":stage,"out":out,"rc":rc,"bytes":os.path.getsize(out) if os.path.exists(out) else 0,"params":kvs}

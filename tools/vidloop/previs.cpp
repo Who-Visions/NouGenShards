@@ -8,13 +8,14 @@
 #include <fcntl.h>
 #endif
 #include <cstdlib>
+#include <cerrno>
 #include <cmath>
 #include <cstring>
 #include <string>
 #include <map>
 #include <vector>
 #include <algorithm>
-static int ckint(const char*s){char*e=nullptr;long v=strtol(s,&e,10);if(e==s||*e||v<INT_MIN||v>INT_MAX)return -1;return (int)v;}
+static int ckint(const char*s){char*e=nullptr;errno=0;long v=strtol(s,&e,10);if(e==s||*e||errno==ERANGE||v<INT_MIN||v>INT_MAX)return -1;return (int)v;}
 using namespace std;
 struct V{float r,g,b;};
 static V hex(const string&s){unsigned v=strtoul(s.c_str(),0,16);return{((v>>16)&255)/255.f,((v>>8)&255)/255.f,(v&255)/255.f};}
@@ -32,7 +33,7 @@ int main(int argc,char**argv){
   if(W<1||W>8192||H<1||H>8192||FPS<1||FPS>240||!(S>0)||S>3600){fprintf(stderr,"previs: bad w/h/fps/secs (w,h 1..8192, fps 1..240, secs 0..3600)\n");return 2;}
   int N=(int)(S*FPS),nd=ckint(o["dishes"].c_str());
   if(nd<0||nd>1000){fprintf(stderr,"previs: dishes 0..1000\n");return 2;}float dolly=atof(o["dolly"].c_str()),las=atof(o["lasers_at"].c_str());
-  V cR=hex(o["robot"]),cS=hex(o["sky"]),cG=hex(o["ground"]);srand(ckint(o["seed"].c_str()));
+  V cR=hex(o["robot"]),cS=hex(o["sky"]),cG=hex(o["ground"]);{char*se=nullptr;errno=0;long sv=strtol(o["seed"].c_str(),&se,10);if(se==o["seed"].c_str()||*se||errno==ERANGE||sv<0||sv>INT_MAX){fprintf(stderr,"previs: bad seed\n");return 2;}srand((unsigned)sv);}
   vector<float> dx(nd),dh(nd);for(int i=0;i<nd;i++){dx[i]=150.f+i*210.f;dh[i]=34.f+rand()%24;}
   float horizon=H*0.62f;vector<unsigned char> fb((size_t)W*(size_t)H*3);
   fprintf(stderr,"previs: %dx%d @%d, %d frames\n",W,H,FPS,N);
