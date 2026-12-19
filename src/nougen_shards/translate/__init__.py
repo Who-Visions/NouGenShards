@@ -1,0 +1,425 @@
+"""Glossary-first translation of rough prompts into game development language."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+FIELDS = {"rewritten_prompt", "terms", "open_questions", "show_dont_tell"}
+TERM_FIELDS = {"rough_phrase", "term", "meaning"}
+STREAMER_SLANG = {
+    "mega cook": {
+        "kind": "interpretation",
+        "confidence": 0.25,
+        "question": "what should 'mega cook' feel like: pacing, visuals or difficulty?",
+    },
+}
+
+FEEL_WORDS = {
+    "crunchy": (
+        "combat impact",
+        [
+            ("hit-stop", 0.75, "brief pause gives impact weight"),
+            ("screen shake", 0.65, "camera motion emphasizes hits"),
+            ("impact audio", 0.7, "layered hit sounds add weight"),
+        ],
+    ),
+    "floaty": (
+        "jump arc",
+        [
+            ("gravity scale", 0.7, "fall speed may feel too slow"),
+            ("fall multiplier", 0.7, "faster descent can tighten the arc"),
+            ("jump buffering", 0.5, "early input can feel more forgiving"),
+            ("coyote time", 0.5, "late jumps can feel more forgiving"),
+        ],
+    ),
+    "snappy": (
+        "response",
+        [
+            ("input latency", 0.7, "input delay can slow response"),
+            ("acceleration curve", 0.65, "speed ramp controls responsiveness"),
+        ],
+    ),
+    "camera not suck": (
+        "camera",
+        [
+            ("camera smoothing", 0.6, "following may feel jerky"),
+            ("camera collision", 0.6, "walls may block the view"),
+            ("field of view", 0.5, "framing may be too tight"),
+        ],
+    ),
+    "movie": (
+        "lighting",
+        [
+            ("cinematic lighting", 0.7, "shot-like light direction shapes mood"),
+            ("color grading", 0.65, "palette can unify the image"),
+            ("depth of field", 0.5, "focus can guide attention"),
+            ("global illumination", 0.5, "bounce light can add realism"),
+        ],
+    ),
+    "smarter but not cheat": (
+        "enemy AI",
+        [
+            ("perception limits", 0.75, "enemies should only use sensed information"),
+            ("behavior tree", 0.6, "decision rules can be made legible"),
+            ("reaction time", 0.7, "human-readable delay avoids instant responses"),
+        ],
+    ),
+    "run smooth": (
+        "performance",
+        [
+            ("frame-rate target", 0.75, "define the desired speed"),
+            ("level of detail", 0.55, "distant objects can cost less"),
+            ("draw calls", 0.55, "render submissions may be a bottleneck"),
+            ("profiling", 0.8, "measure the actual bottleneck"),
+        ],
+    ),
+}
+
+
+class TranslationError(ValueError):
+    pass
+
+
+def load_glossary(domain: str) -> dict:
+    if not re.fullmatch(r"[a-z][a-z0-9-]*", domain):
+        raise TranslationError("invalid domain")
+    path = ROOT / "glossary" / f"{domain}.v1.json"
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise TranslationError(f"glossary unavailable: {domain}") from exc
+    if (
+        set(data) != {"domain", "version", "terms"}
+        or data["domain"] != domain
+        or data["version"] != 1
+        or not isinstance(data["terms"], list)
+    ):
+        raise TranslationError("invalid glossary metadata")
+    seen = set()
+    for entry in data["terms"]:
+        if (
+            not isinstance(entry, dict)
+            or set(entry)
+            not in (
+                {"term", "meaning", "triggers"},
+                {"term", "meaning", "triggers", "exclusions"},
+            )
+            or not all(
+                isinstance(entry[k], str) and entry[k].strip()
+                for k in ("term", "meaning")
+            )
+            or not isinstance(entry["triggers"], list)
+            or not entry["triggers"]
+            or not all(isinstance(t, str) and t.strip() for t in entry["triggers"])
+            or not isinstance(entry.get("exclusions", []), list)
+            or not all(
+                isinstance(t, str) and t.strip() for t in entry.get("exclusions", [])
+            )
+        ):
+            raise TranslationError("invalid glossary entry")
+        if entry["term"].casefold() in seen:
+            raise TranslationError("duplicate glossary term")
+        seen.add(entry["term"].casefold())
+    return data
+
+
+def glossary_hits(prompt: str, glossary: dict) -> list[dict]:
+    matches = []
+    occupied = []
+    candidates = []
+    for entry in glossary["terms"]:
+        exclusions = [
+            m.span()
+            for phrase in entry.get("exclusions", [])
+            for m in re.finditer(
+                r"(?<!\w)" + re.escape(phrase) + r"(?!\w)", prompt, re.IGNORECASE
+            )
+        ]
+        for trigger in entry["triggers"]:
+            pattern = r"(?<!\w)" + re.escape(trigger) + r"(?!\w)"
+            for match in re.finditer(pattern, prompt, re.IGNORECASE):
+                if any(match.start() < b and match.end() > a for a, b in exclusions):
+                    continue
+                if entry["term"] == "dodge roll" and trigger.casefold() == "dodge":
+                    nearby = prompt[
+                        max(0, match.start() - 24) : min(len(prompt), match.end() + 24)
+                    ].casefold()
+                    if re.search(r"\b(charger|car|brand|vehicle|traffic)\b", nearby):
+                        continue
+                candidates.append(
+                    (match.start(), -(match.end() - match.start()), match.end(), entry)
+                )
+    for start, _, end, entry in sorted(candidates, key=lambda c: (c[1], c[0])):
+        if any(start < b and end > a for a, b in occupied):
+            continue
+        if any(item["term"] == entry["term"] for item in matches):
+            continue
+        occupied.append((start, end))
+        matches.append(
+            {
+                "rough_phrase": prompt[start:end],
+                "term": entry["term"],
+                "meaning": entry["meaning"],
+            }
+        )
+    return sorted(
+        matches, key=lambda hit: prompt.casefold().find(hit["rough_phrase"].casefold())
+    )
+
+
+def _guidance(prompt: str, hits: list[dict]) -> tuple[list[str], list[str]]:
+    questions = [
+        item["question"]
+        for phrase, item in STREAMER_SLANG.items()
+        if re.search(r"(?<!\w)" + re.escape(phrase) + r"(?!\w)", prompt, re.IGNORECASE)
+    ]
+    vague = re.search(
+        r"\b(like this|you know what I mean|I do shift key|kind of like this)\b",
+        prompt,
+        re.IGNORECASE,
+    )
+    motion = re.search(
+        r"\b(describing the motion|moves? like|motion like)\b", prompt, re.IGNORECASE
+    )
+    references = []
+    if vague or motion:
+        subject = (
+            "roll and Shift-key timing"
+            if re.search(r"\b(roll|shift key)\b", prompt, re.IGNORECASE)
+            else "intended motion or appearance"
+        )
+        references.append(
+            f"Share a 5-second reference clip or image showing the {subject}, including the start and end of the action."
+        )
+    lower = prompt.casefold()
+    for phrase, (topic, options) in FEEL_WORDS.items():
+        match = (
+            phrase in lower
+            or (phrase == "camera not suck" and "camera" in lower and "suck" in lower)
+            or (phrase == "run smooth" and "runs smooth" in lower)
+            or (phrase == "movie" and "lighting" in lower and "movie" in lower)
+        )
+        if not match:
+            continue
+        choices = "; ".join(
+            f"{term} (confidence {confidence:.2f}: {reason})"
+            for term, confidence, reason in options
+        )
+        questions.append(f"For {topic}, which fits: {choices}?")
+    if not hits and not questions and not references:
+        questions = [
+            "What genre is the game, what should this feel like, and is there a reference game or clip?"
+        ]
+    return questions[:5], references[:3]
+
+
+def _rewrite(prompt: str, hits: list[dict], questions: list[str]) -> str:
+    mechanics = [
+        f"- {hit['term']}: {hit['meaning']} (from '{hit['rough_phrase']}')"
+        for hit in hits
+    ]
+    checks = []
+    for hit in hits:
+        term = hit["term"]
+        if term == "invincibility frames":
+            checks.append(
+                "- During the requested roll window, the player cannot be hit; hits outside it still register."
+            )
+        elif term == "dodge roll":
+            checks.append(
+                "- The character performs a roll when the requested input is used."
+            )
+        elif term == "hit-stop":
+            checks.append(
+                "- On impact, the hit briefly pauses and then resumes; compare the impact with a hit that has no pause."
+            )
+        elif term == "fictional vehicle design":
+            checks.append(
+                "- The design reads as an original vehicle and does not reproduce Dodge Charger branding or a direct copy."
+            )
+        else:
+            checks.append(
+                f"- Verify the requested {term} behavior against the user's described situation."
+            )
+    return "\n".join(
+        [
+            f'Goal: "{prompt}"',
+            "Mechanics:",
+            *(mechanics or ["- None confirmed."]),
+            "Acceptance checks:",
+            *(checks or ["- Confirm the intended behavior before implementation."]),
+            "Open questions:",
+            *([f"- {q}" for q in questions] or ["- None."]),
+        ]
+    )
+
+
+def _validate(
+    value: object, prompt: str, glossary: dict, required_hits: list[dict]
+) -> dict:
+    if not isinstance(value, dict) or set(value) != FIELDS:
+        raise TranslationError("response has wrong fields")
+    rewritten = value["rewritten_prompt"]
+    if (
+        not isinstance(rewritten, str)
+        or not rewritten.strip()
+        or f'"{prompt}"' not in rewritten
+    ):
+        raise TranslationError("rewritten prompt must quote the exact user intent")
+    for key in ("terms", "open_questions", "show_dont_tell"):
+        if not isinstance(value[key], list):
+            raise TranslationError(f"{key} must be a list")
+    if (
+        len(value["terms"]) > 20
+        or len(value["open_questions"]) > 5
+        or len(value["show_dont_tell"]) > 3
+    ):
+        raise TranslationError("response exceeds limits")
+    for key in ("open_questions", "show_dont_tell"):
+        if not all(
+            isinstance(s, str) and s.strip() and len(s) <= 700 for s in value[key]
+        ):
+            raise TranslationError(f"invalid {key} item")
+    allowed = {e["term"]: e["meaning"] for e in glossary["terms"]}
+    for item in value["terms"]:
+        if (
+            not isinstance(item, dict)
+            or set(item) != TERM_FIELDS
+            or not all(
+                isinstance(item[k], str) and item[k].strip() for k in TERM_FIELDS
+            )
+        ):
+            raise TranslationError("invalid term item")
+        if item["term"] == "unverified":
+            if item["meaning"] != "Unverified term; confirm before use.":
+                raise TranslationError("invalid unverified marker")
+        elif item["term"] not in allowed or item["meaning"] != allowed[item["term"]]:
+            raise TranslationError("term absent from glossary or meaning changed")
+        if item["rough_phrase"].casefold() not in prompt.casefold():
+            raise TranslationError("rough phrase absent from input")
+    for hit in required_hits:
+        if hit not in value["terms"]:
+            raise TranslationError("deterministic glossary hit missing")
+    # Own the final wording: model text is validated but cannot expand user scope.
+    questions, references = _guidance(prompt, value["terms"])
+    value["open_questions"] = list(dict.fromkeys(questions + value["open_questions"]))[
+        :5
+    ]
+    value["show_dont_tell"] = list(dict.fromkeys(references + value["show_dont_tell"]))[
+        :3
+    ]
+    value["rewritten_prompt"] = _rewrite(
+        prompt, value["terms"], value["open_questions"]
+    )
+    return value
+
+
+def _mock(prompt: str, hits: list[dict]) -> dict:
+    questions, references = _guidance(prompt, hits)
+    return {
+        "rewritten_prompt": _rewrite(prompt, hits, questions),
+        "terms": hits,
+        "open_questions": questions,
+        "show_dont_tell": references,
+    }
+
+
+def _model(
+    prompt: str, glossary: dict, hits: list[dict], provider: str, timeout: float
+) -> dict:
+    instruction = (
+        "Return only a JSON object with exactly rewritten_prompt, terms, open_questions, "
+        "show_dont_tell. Quote the exact original prompt inside rewritten_prompt. "
+        "Preserve scope and intent; do not add requested features or technical requirements. "
+        "Keep all deterministic hits unchanged. Use only listed glossary terms and exact meanings; "
+        "for other proposed terms use term 'unverified' and meaning 'Unverified term; confirm before use.'. "
+        "Use short reference clip/image suggestions only when visual words are weak. "
+        "Do not invent facts.\n"
+        + json.dumps({"prompt": prompt, "glossary": glossary["terms"], "hits": hits})
+    )
+    from nougen_shards.models_client import OllamaClient, OpenAIClient
+
+    messages = [{"role": "user", "content": instruction}]
+    if provider == "ollama":
+        url = os.environ.get("PTRANSLATE_OLLAMA_URL", "http://127.0.0.1:11434")
+        if not url.startswith(("http://127.0.0.1:", "http://localhost:")):
+            raise TranslationError("Ollama URL must be loopback")
+        client = OllamaClient(base_url=url.removesuffix("/api/chat"))
+        model = os.environ.get("PTRANSLATE_OLLAMA_MODEL", "llama3.2")
+    else:
+        url = os.environ.get("PTRANSLATE_API_URL", "")
+        if not url.startswith("https://"):
+            raise TranslationError("PTRANSLATE_API_URL must be HTTPS")
+        model = os.environ.get("PTRANSLATE_API_MODEL", "")
+        if not model:
+            raise TranslationError("PTRANSLATE_API_MODEL is required")
+        client = OpenAIClient(api_key=os.environ.get("PTRANSLATE_API_KEY"))
+        client.base_url = url.removesuffix("/chat/completions").rstrip("/")
+    try:
+        content = client.chat(model, messages)
+        if not isinstance(content, str) or len(content) > 1_000_000:
+            raise TranslationError("model response too large")
+        return json.loads(content)
+    except (OSError, ValueError, TypeError, KeyError) as exc:
+        raise TranslationError("provider request or response failed") from exc
+
+
+def translate(
+    prompt: str,
+    domain: str = "game-dev",
+    provider: str | None = None,
+    timeout: float = 8,
+) -> dict:
+    """Translate one prompt; returns a strictly validated schema object."""
+    if not isinstance(prompt, str) or not prompt.strip() or len(prompt) > 4000:
+        raise TranslationError("prompt must contain 1 to 4000 characters")
+    if not isinstance(timeout, (int, float)) or not 0 < timeout <= 60:
+        raise TranslationError("timeout must be between 0 and 60 seconds")
+    glossary = load_glossary(domain)
+    hits = glossary_hits(prompt, glossary)
+    if provider is None:
+        provider = "mock"
+    if provider not in {"mock", "ollama", "openai-compatible"}:
+        raise TranslationError("unknown provider")
+    result = (
+        _mock(prompt, hits)
+        if provider == "mock"
+        else _model(prompt, glossary, hits, provider, timeout)
+    )
+    return _validate(result, prompt, glossary, hits)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="ptranslate")
+    parser.add_argument("prompt")
+    parser.add_argument("--domain", default="game-dev")
+    parser.add_argument("--json", action="store_true")
+    parser.add_argument("--provider", choices=["mock", "ollama", "openai-compatible"])
+    parser.add_argument("--timeout", type=float, default=8)
+    args = parser.parse_args(argv)
+    try:
+        result = translate(args.prompt, args.domain, args.provider, args.timeout)
+    except TranslationError as exc:
+        print(f"ptranslate: {exc}", file=sys.stderr)
+        return 2
+    if args.json:
+        print(json.dumps(result, ensure_ascii=False))
+    else:
+        print(result["rewritten_prompt"])
+        for item in result["terms"]:
+            print(f"- {item['rough_phrase']} → {item['term']}: {item['meaning']}")
+        for item in result["open_questions"]:
+            print(f"Question: {item}")
+        for item in result["show_dont_tell"]:
+            print(f"Reference: {item}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,0 +1,153 @@
+import json
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from nougen_shards import translate as ptranslate
+
+
+class GoldenTests(unittest.TestCase):
+    def test_golden_precision_recall(self):
+        cases = json.loads(
+            (Path(__file__).parent / "translate_golden.json").read_text()
+        )
+        tp = fp = fn = 0
+        for case in cases:
+            actual = {
+                x["term"]
+                for x in ptranslate.translate(case["prompt"], provider="mock")["terms"]
+            }
+            expected = set(case["terms"])
+            tp += len(actual & expected)
+            fp += len(actual - expected)
+            fn += len(expected - actual)
+        precision = tp / (tp + fp) if tp + fp else 1.0
+        recall = tp / (tp + fn) if tp + fn else 1.0
+        print(
+            f"golden: {len(cases)} cases, TP={tp} FP={fp} FN={fn}, precision={precision:.3f}, recall={recall:.3f}"
+        )
+        self.assertGreaterEqual(precision, 0.9)
+        self.assertGreaterEqual(recall, 0.9)
+
+    def test_round3_heldout_precision_recall_and_no_silence(self):
+        cases = json.loads(
+            (Path(__file__).parent / "translate_heldout_round3.json").read_text()
+        )
+        self.assertGreaterEqual(len(cases), 30)
+        self.assertGreaterEqual(len(ptranslate.load_glossary("game-dev")["terms"]), 150)
+        tp = fp = fn = 0
+        for case in cases:
+            result = ptranslate.translate(case["prompt"], provider="mock")
+            actual = {x["term"] for x in result["terms"]}
+            expected = set(case["terms"])
+            tp += len(actual & expected)
+            fp += len(actual - expected)
+            fn += len(expected - actual)
+            self.assertTrue(
+                result["terms"] or result["open_questions"] or result["show_dont_tell"]
+            )
+        precision = tp / (tp + fp) if tp + fp else 1
+        recall = tp / (tp + fn) if tp + fn else 1
+        print(
+            f"heldout: TP={tp} FP={fp} FN={fn}, precision={precision:.3f}, recall={recall:.3f}"
+        )
+        self.assertGreaterEqual(precision, 0.9)
+        self.assertGreaterEqual(recall, 0.7)
+
+    def test_feel_options_and_fallback(self):
+        for prompt in [
+            "make the combat feel crunchy and the camera not suck",
+            "the jump feels floaty, make it snappy but forgiving",
+            "make the lighting look like a movie",
+            "enemies should be smarter but not cheat",
+            "I want the game to run smooth on my laptop",
+        ]:
+            result = ptranslate.translate(prompt, provider="mock")
+            self.assertTrue(result["open_questions"])
+            self.assertIn("confidence", " ".join(result["open_questions"]))
+        result = ptranslate.translate("make it fun somehow", provider="mock")
+        self.assertTrue(result["open_questions"])
+
+    def test_working_prompt_and_uncertainty(self):
+        result = ptranslate.translate(
+            "make the map feel more mega cook; hits feel heavy", provider="mock"
+        )
+        for heading in ("Goal:", "Mechanics:", "Acceptance checks:", "Open questions:"):
+            self.assertIn(heading, result["rewritten_prompt"])
+        self.assertIn(
+            "what should 'mega cook' feel like: pacing, visuals or difficulty?",
+            result["open_questions"],
+        )
+        self.assertEqual([x["term"] for x in result["terms"]], ["hit-stop"])
+
+    def test_show_dont_tell(self):
+        result = ptranslate.translate(
+            "I want him to roll, you know what I mean, I do shift key, like this",
+            provider="mock",
+        )
+        self.assertTrue(
+            any("5-second" in x and "roll" in x for x in result["show_dont_tell"])
+        )
+
+    def test_golden(self):
+        cases = json.loads(
+            (Path(__file__).parent / "translate_golden.json").read_text()
+        )
+        self.assertGreaterEqual(len(cases), 12)
+        for case in cases:
+            with self.subTest(prompt=case["prompt"]):
+                result = ptranslate.translate(case["prompt"], provider="mock")
+                self.assertEqual(set(result), ptranslate.FIELDS)
+                self.assertEqual(
+                    {item["term"] for item in result["terms"]}, set(case["terms"])
+                )
+                self.assertIn(f'"{case["prompt"]}"', result["rewritten_prompt"])
+
+    def test_rejects_off_schema_and_missing_hit(self):
+        glossary = ptranslate.load_glossary("game-dev")
+        hits = ptranslate.glossary_hits("roll", glossary)
+        valid = ptranslate._mock("roll", hits)
+        with self.assertRaises(ptranslate.TranslationError):
+            ptranslate._validate({**valid, "extra": 1}, "roll", glossary, hits)
+        with self.assertRaises(ptranslate.TranslationError):
+            ptranslate._validate({**valid, "terms": []}, "roll", glossary, hits)
+
+    def test_longest_phrase_and_slang_is_uncertain(self):
+        glossary = ptranslate.load_glossary("game-dev")
+        hits = ptranslate.glossary_hits(
+            "Dodge Charger but make it not a Dodge Charger", glossary
+        )
+        self.assertEqual([x["term"] for x in hits], ["fictional vehicle design"])
+        self.assertEqual(
+            hits[0]["rough_phrase"], "Dodge Charger but make it not a Dodge Charger"
+        )
+        self.assertEqual(
+            ptranslate.STREAMER_SLANG["mega cook"]["kind"], "interpretation"
+        )
+        self.assertLess(ptranslate.STREAMER_SLANG["mega cook"]["confidence"], 0.5)
+
+    def test_rejects_invented_term(self):
+        glossary = ptranslate.load_glossary("game-dev")
+        valid = ptranslate._mock("something", [])
+        valid["terms"] = [
+            {"rough_phrase": "something", "term": "magic buzzword", "meaning": "fake"}
+        ]
+        with self.assertRaises(ptranslate.TranslationError):
+            ptranslate._validate(valid, "something", glossary, [])
+
+    def test_rewrite_cannot_add_scope(self):
+        glossary = ptranslate.load_glossary("game-dev")
+        valid = ptranslate._mock("roll", ptranslate.glossary_hits("roll", glossary))
+        valid["rewritten_prompt"] += " Also build multiplayer."
+        result = ptranslate._validate(valid, "roll", glossary, valid["terms"])
+        self.assertNotIn("multiplayer", result["rewritten_prompt"])
+
+    def test_no_network_with_mock(self):
+        with patch(
+            "urllib.request.urlopen", side_effect=AssertionError("network used")
+        ):
+            ptranslate.translate("mega cook", provider="mock")
+
+
+if __name__ == "__main__":
+    unittest.main()
