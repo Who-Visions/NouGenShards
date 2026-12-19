@@ -6,6 +6,7 @@ import importlib.util
 import json
 import subprocess
 import sys
+from datetime import date, timedelta
 from pathlib import Path
 
 import pytest
@@ -180,8 +181,9 @@ def test_other_users_of_a_changed_function_are_listed(gate, repo, capsys):
 
 
 def test_symbols_of_a_brand_new_file_are_not_listed(gate, repo, capsys):
-    _write(repo, "src/brand_new.py", "def shared_name():\n    return 2\n")
-    _write(repo, "src/other.py", "from mod import old_fn\n\nVALUE = old_fn()\nSECOND = shared_name()\n")
+    _write(repo, "src/fresh_module.py", "def shared_name():\n    return 2\n")
+    _write(repo, "src/other.py",
+           "from fresh_module import shared_name\nfrom mod import old_fn\n\nVALUE = old_fn()\nSECOND = shared_name()\n")
     _commit(repo)
     assert gate.main(["--base", "main", "--no-gh", "--no-pytest"], cwd=repo) == 0
     assert "shared_name" not in capsys.readouterr().out
@@ -191,10 +193,13 @@ def test_a_name_used_everywhere_is_summarised_not_listed(gate, repo, capsys):
     for i in range(31):
         _write(repo, f"src/user_{i}.py", "from mod import common\n\nVALUE = common()\n")
     _write(repo, "src/mod.py", "def old_fn():\n    return 1\n\n\ndef common():\n    return 0\n")
+    # the 31 users are new modules, so an existing module has to reach them
+    _write(repo, "src/other.py", "import " + ", ".join(f"user_{i}" for i in range(31)) + "\n")
     _commit(repo)
     assert gate.main(["--base", "main", "--no-gh", "--no-pytest"], cwd=repo) == 0
     out = capsys.readouterr().out
-    assert "common: referenced from 31 files, too generic to list" in out and "user_3.py" not in out
+    assert "common: referenced from 31 files, too generic to list" in out
+    assert "common: also used in" not in out      # callers summarises, it does not list 31 files
 
 
 def test_a_body_only_change_still_lists_its_callers(gate, repo, capsys):
@@ -338,3 +343,213 @@ def test_a_git_failure_anywhere_in_the_setup_exits_2(gate, repo, monkeypatch, ca
     _commit(repo)
     assert gate.main(["--base", "main", "--no-gh", "--no-pytest"], cwd=repo) == 2
     assert "simulated" in capsys.readouterr().err
+
+
+# --- wiring, replacement and budget ---------------------------------------
+
+def _day(days):
+    return (date.today() + timedelta(days=days)).isoformat()
+
+
+def _levels(report, check):
+    return {i["detail"].split(" ")[0].rstrip(":"): i["level"]
+            for i in report.items if i["check"] == check}
+
+
+def test_the_video_compiler_fails_and_wired_modules_in_this_repo_pass(gate):
+    """The audit's negative control, against the real tree rather than a copy of it.
+
+    nougen_news_video_compiler.py is 1,694 lines whose only references are
+    itself and its test. If somebody wires it up this test starts failing,
+    which is the good kind of failure: pick the next orphan from the audit
+    and make that the control.
+    """
+    root = Path(__file__).resolve().parents[1]
+    compiler = "src/nougen_shards/nougen_news_video_compiler.py"
+    if not (root / compiler).exists():
+        pytest.skip("the compiler left the tree; pick the next orphan as the control")
+    report = gate.Report()
+    gate.check_wiring(root, [compiler,
+                             "src/nougen_shards/cli.py",              # console script and callers
+                             "src/nougen_shards/vault_unify.py",      # imported by the package
+                             "src/nougen_shards/tenant_policy.py",    # imported by app.py
+                             "tools/pre_push_gate.py"], "", report)   # this gate, a real script
+    levels = _levels(report, "wiring")
+    assert levels[compiler] == "FAIL"
+    assert all(v == "PASS" for k, v in levels.items() if k != compiler), report.items
+    detail = next(i["detail"] for i in report.items if i["level"] == "FAIL")
+    assert "1694 lines" in detail and "library-only:" in detail and "owner=" in detail
+
+
+def test_wiring_counts_real_entry_points_and_not_prose(gate, repo):
+    new = []
+    for name in ("imported", "relative_target", "lazy_export", "dynamic", "by_path",
+                 "console", "scheduled", "via_tool", "orphan", "guard_only"):
+        _write(repo, f"src/pkg/{name}.py", "def run():\n    return 1\n")
+        new.append(f"src/pkg/{name}.py")
+    _write(repo, "src/pkg/guard_only.py",
+           'def run():\n    return 1\n\n\nif __name__ == "__main__":\n    run()\n')
+    _write(repo, "src/pkg/__init__.py", '_EXPORTS = {"run": ("lazy_export", "run")}\n')
+    _write(repo, "src/pkg/existing.py", '"""Mentions pkg.orphan and orphan.py in prose."""\n'
+           "from . import relative_target\n\nVALUE = relative_target.run()\n")
+    _write(repo, "src/other.py", "import importlib\nfrom pkg import imported\n\n"
+           'A = importlib.import_module("pkg.dynamic")\n'
+           'B = importlib.util.spec_from_file_location("bp", "src/pkg/by_path.py")\n'
+           "VALUE = imported.run()\n")
+    _write(repo, "pyproject.toml", '[project.scripts]\ndemo = "pkg.console:main"\n')
+    _write(repo, ".github/workflows/nightly.yml", "jobs:\n  x:\n    steps:\n      - run: python -m pkg.scheduled\n")
+    _write(repo, "tools/runner.py", "from pkg import via_tool\n\n\n"
+           'if __name__ == "__main__":\n    via_tool.run()\n')
+    _write(repo, "src/pkg2/__main__.py", "from . import helper\n\nhelper.run()\n")
+    _write(repo, "src/pkg2/helper.py", "def run():\n    return 1\n")
+    _write(repo, "src/pkg2/__init__.py", "")
+    _write(repo, "tests/test_orphan.py", "from pkg import orphan\n\n\ndef test_o():\n    assert orphan.run()\n")
+    _write(repo, "docs/orphan.md", "# pkg.orphan is wonderful and orphan.py exists\n")
+    new += [".github/workflows/nightly.yml", "tools/runner.py",
+            "src/pkg2/__main__.py", "src/pkg2/helper.py", "src/pkg2/__init__.py"]
+    _commit(repo, "everything")
+
+    report = gate.Report()
+    gate.check_wiring(repo, new, "", report)
+    levels = _levels(report, "wiring")
+    # a new workflow counts, a tools script carries what it imports, and a
+    # __main__.py carries its package
+    for path in new:
+        if path.endswith((".py",)) and "orphan" not in path and "guard_only" not in path \
+                and not path.endswith("__init__.py"):
+            assert levels[path] == "PASS", (path, report.items)
+    assert levels["src/pkg/orphan.py"] == "FAIL"          # tests, docs and docstrings only
+    assert levels["src/pkg/guard_only.py"] == "FAIL"      # three lines in src/ is not an entry point
+    assert levels["src/pkg2/__init__.py"] in ("PASS", "INFO")
+
+
+def test_new_modules_that_import_only_each_other_are_an_island(gate, repo):
+    """The AMV shape: a renderer whose only caller is a converter nobody calls."""
+    _write(repo, "src/pkg/renderer.py", "def render():\n    return 1\n")
+    _write(repo, "src/pkg/converter.py", "from pkg import renderer\n\n\ndef convert():\n    return renderer.render()\n")
+    _write(repo, "src/pkg/__init__.py", "")
+    _write(repo, "tests/test_converter.py", "from pkg import converter\n\n\ndef test_c():\n    assert converter.convert()\n")
+    _commit(repo, "island")
+    report = gate.Report()
+    gate.check_wiring(repo, ["src/pkg/renderer.py", "src/pkg/converter.py"], "", report)
+    assert _levels(report, "wiring") == {"src/pkg/renderer.py": "FAIL",
+                                          "src/pkg/converter.py": "FAIL"}
+    # one real caller for the converter reaches the renderer through it
+    _write(repo, "src/other.py", "from pkg import converter\n\nVALUE = converter.convert()\n")
+    _commit(repo, "wire it")
+    report = gate.Report()
+    gate.check_wiring(repo, ["src/pkg/renderer.py", "src/pkg/converter.py"], "", report)
+    assert set(_levels(report, "wiring").values()) == {"PASS"}
+
+
+def test_a_library_only_waiver_needs_an_owner_and_a_real_review_date(gate, repo):
+    _write(repo, "src/pkg/lib.py", "from pkg import inner\n\nVALUE = inner.run()\n")
+    _write(repo, "src/pkg/inner.py", "def run():\n    return 1\n")
+    _write(repo, "src/pkg/__init__.py", "")
+    _commit(repo, "library")
+    paths = ["src/pkg/lib.py", "src/pkg/inner.py"]
+
+    def run(declarations):
+        report = gate.Report()
+        gate.check_wiring(repo, paths, declarations, report)
+        return report
+
+    ok = run(f"- library-only: src/pkg/lib.py owner=nou review={_day(60)}")
+    # the waived library carries its own helper; one waiver per library, not per file
+    assert set(_levels(ok, "wiring").values()) == {"PASS"}
+    assert "owner nou" in " ".join(i["detail"] for i in ok.items)
+    assert run(f"library-only: pkg.lib owner: nou review: {_day(30)}").failed is False
+    for bad, why in [
+            ("library-only: src/pkg/lib.py review=" + _day(60), "names no owner"),
+            ("library-only: src/pkg/lib.py owner=nou", "no readable review date"),
+            (f"library-only: src/pkg/lib.py owner=nou review={_day(-1)}", "already passed"),
+            (f"library-only: src/pkg/lib.py owner=nou review={_day(3000)}", "more than 180 days"),
+            (f"library-only: src/pkg/other.py owner=nou review={_day(60)}", "reachable from nothing")]:
+        report = run(bad)
+        assert report.failed and why in " ".join(i["detail"] for i in report.items), bad
+
+
+def test_an_orphan_blocks_the_push_and_a_commit_or_pr_declaration_clears_it(gate, repo, capsys, tmp_path):
+    _write(repo, "src/pkg/orphan.py", "def run():\n    return 1\n")
+    _write(repo, "src/pkg/__init__.py", "")
+    _write(repo, "tests/test_orphan.py", "def test_o():\n    assert True\n")
+    _commit(repo, "add a compiler nobody calls")
+    assert gate.main(["--base", "main", "--no-gh", "--no-pytest"], cwd=repo) == 1
+    assert "[FAIL] wiring: src/pkg/orphan.py" in capsys.readouterr().out
+
+    body = tmp_path / "body.md"
+    body.write_text(f"Why this exists.\n\nlibrary-only: src/pkg/orphan.py owner=nou review={_day(45)}\n",
+                    encoding="utf-8")
+    assert gate.main(["--base", "main", "--no-gh", "--no-pytest",
+                      "--pr-body-file", str(body)], cwd=repo) == 0
+    _write(repo, "README.md", "note\n")
+    _commit(repo, f"note\n\nlibrary-only: src/pkg/orphan.py owner=nou review={_day(45)}")
+    assert gate.main(["--base", "main", "--no-gh", "--no-pytest"], cwd=repo) == 0
+
+
+def test_elevated_code_says_what_it_replaces_and_when_the_old_path_dies(gate, repo):
+    _write(repo, "src/pkg/foo.py", "def run():\n    return 1\n")
+    _write(repo, "src/pkg/foo_elevated.py", "def run():\n    return 2\n")
+    _commit(repo, "elevated")
+    path = "src/pkg/foo_elevated.py"
+
+    def run(declarations="", deleted=(), branch="", title="", paths=None):
+        report = gate.Report()
+        gate.check_replacement(repo, paths or [path], deleted, declarations, report,
+                               branch=branch, title=title)
+        return report
+
+    assert run().failed and "dies=" in run().items[0]["detail"]
+    assert not run(f"replaces: {path} -> src/pkg/foo.py dies={_day(90)}").failed
+    assert run(f"replaces: {path} -> src/pkg/foo.py").failed                 # no death date
+    assert run(f"replaces: {path} -> src/pkg/foo.py dies={_day(4000)}").failed
+    assert run(f"replaces: {path} -> src/pkg/typo.py dies={_day(90)}").failed
+    # deleting the old path in the same branch is the death date
+    assert not run(f"replaces: {path} -> src/pkg/foo.py", deleted=["src/pkg/foo.py"]).failed
+    assert not run(f"replaces: {path} -> nothing, because the donor had no counterpart here").failed
+    assert run(f"replaces: {path} -> nothing").failed                        # a reason, not a shrug
+    # plain "new" in a title must not fire, or lanes learn to ignore the gate
+    plain = ["src/pkg/plain.py"]
+    assert run(title="Add a new flag and a new test", paths=plain).items == []
+    assert run(branch="feat/rewrite-recall", paths=plain).failed
+    assert run(paths=["src/pkg/news.py", "src/pkg/renewal.py"]).items == []
+
+
+def test_budget_counts_by_kind_and_blocks_only_dumps_and_generatorless_output(gate, repo):
+    assert gate.file_kind("src/a.py") == "code" and gate.file_kind("tests/test_a.py") == "tests"
+    assert gate.file_kind("tests/fixtures/x.json") == "data" and gate.file_kind("docs/a.md") == "docs"
+    assert gate.file_kind("uv.lock") == "other" and gate.file_kind("package-lock.json") == "other"
+
+    def run(numstat, new=(), declarations=""):
+        report = gate.Report()
+        gate.check_budget(repo, numstat, list(new), declarations, report)
+        return report
+
+    # tests and docs growing alongside code is not taxed, and no ratio is computed
+    healthy = run([(300, 0, "src/a.py"), (900, 0, "tests/test_a.py"), (200, 0, "docs/a.md")])
+    assert not healthy.failed and "code +300/-0" in healthy.items[0]["detail"]
+    assert "tests +900/-0" in healthy.items[0]["detail"]
+    growth = run([(1694, 0, "src/compiler.py")])
+    assert not growth.failed and any(i["level"] == "WARN" for i in growth.items)
+    assert not any(i["level"] == "WARN" for i in run([(1694, 400, "src/compiler.py")]).items)
+
+    corpus = [(600, 0, "evals/bench/q1.json"), (600, 0, "evals/bench/q2.json"),
+              (600, 0, "evals/bench/source.txt")]
+    assert run(corpus).failed                                                # many small files still add up
+    assert not run(corpus, declarations="data: evals/bench source=arxiv because the bench is pinned").failed
+    assert not run([(900, 0, "evals/bench/q1.json")]).failed                 # a fixture, not a dump
+    assert not run([(9000, 9000, "uv.lock")]).failed                         # a dependency bump
+
+    _write(repo, "tools/manifest.json", '{"note": "generated by tools/gen_manifest.py"}\n')
+    _write(repo, "tools/other_manifest.json", "# @generated\n{}\n")
+    _commit(repo, "manifests")
+    both = ["tools/manifest.json", "tools/other_manifest.json"]
+    assert run([(1, 0, p) for p in both], new=both).failed                   # no generator in the tree
+    _write(repo, "tools/gen_manifest.py", "def main():\n    return 1\n")
+    _commit(repo, "generator")
+    # the header naming a generator that now exists is enough for the first file
+    assert not run([(1, 0, both[0])], new=[both[0]]).failed
+    assert not run([(1, 0, both[1])], new=[both[1]],
+                   declarations=f"generated: {both[1]} generator=tools/gen_manifest.py").failed
+    assert run([(1, 0, both[1])], new=[both[1]],
+               declarations=f"generated: {both[1]} generator=tools/missing.py").failed
