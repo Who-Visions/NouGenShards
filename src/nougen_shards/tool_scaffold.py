@@ -34,14 +34,15 @@ def validate_spec(spec: object, root: Path = Path(".nougen-tools")) -> dict:
     fields = spec["fields"]
     if not isinstance(fields, list) or not 1 <= len(fields) <= 20:
         raise ValueError("fields must contain 1 to 20 entries")
-    seen = set()
+    seen = {"id"}  # The generated SQLite primary key already owns this name.
     for field in fields:
         if not isinstance(field, dict) or set(field) != {"name", "type", "required"}:
             raise ValueError("each field must contain only name, type, required")
         field_name = _identifier(field["name"], "field name")
-        if field_name in seen or field_name == "id":
+        normalized_name = field_name.casefold()
+        if normalized_name in seen:
             raise ValueError(f"duplicate or reserved field name: {field_name}")
-        seen.add(field_name)
+        seen.add(normalized_name)
         if field["type"] not in TYPES:
             raise ValueError(f"unsupported type for {field_name}: {field['type']!r}")
         if type(field["required"]) is not bool:

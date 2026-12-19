@@ -5,7 +5,7 @@ import sys
 
 import pytest
 
-from nougen_shards.tool_new import generate, main, validate_spec
+from nougen_shards.tool_scaffold import generate, main, validate_spec
 
 
 def spec(name="notes", fields=None):
@@ -46,6 +46,16 @@ def test_bad_type(tmp_path):
         validate_spec(
             spec(fields=[{"name": "x", "type": "blob", "required": True}]), tmp_path
         )
+
+
+@pytest.mark.parametrize(
+    "names",
+    [["ID"], ["Id"], ["Title", "title"], ["title", "TITLE"]],
+)
+def test_sqlite_case_insensitive_field_collision(tmp_path, names):
+    fields = [{"name": name, "type": "str", "required": True} for name in names]
+    with pytest.raises(ValueError, match="duplicate or reserved field name"):
+        validate_spec(spec(fields=fields), tmp_path)
 
 
 def test_generated_tests_run(tmp_path):

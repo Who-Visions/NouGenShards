@@ -5142,8 +5142,8 @@ def main():
             sys.exit(lane_completion.run(lane_args.task, lane_args.job, timeout=lane_args.timeout, to=lane_args.to, relay=lane_args.relay))
         return
     if sys.argv[1] == "tool":
-        from . import tool_new
-        sys.exit(tool_new.main(sys.argv[2:]))
+        from . import tool_scaffold
+        sys.exit(tool_scaffold.main(sys.argv[2:]))
     if sys.argv[1] == "cf":
         cmd_cf(argparse.Namespace(command="cf", cf_args=sys.argv[2:]))
         return
