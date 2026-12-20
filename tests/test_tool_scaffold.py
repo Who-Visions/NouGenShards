@@ -102,7 +102,7 @@ def test_registered_name_collision(tmp_path):
         validate_spec(spec("capture_experience"), tmp_path)
 
 
-@pytest.mark.parametrize("out", ["../escape", "/tmp/escape"])
+@pytest.mark.parametrize("out", ["../escape", "/tmp/escape", ".", "./"])
 def test_out_rejects_escape(tmp_path, monkeypatch, out):
     monkeypatch.chdir(tmp_path)
     with pytest.raises(SystemExit):

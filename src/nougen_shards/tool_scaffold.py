@@ -357,7 +357,9 @@ def main(argv: list[str] | None = None) -> int:
         if args.out and (args.out.is_absolute() or ".." in args.out.parts):
             raise ValueError("--out must be a relative path within .nougen-tools")
         output = root / (args.out or spec["name"])
-        if not output.resolve().is_relative_to(root.resolve()):
+        if output.resolve() == root.resolve() or not output.resolve().is_relative_to(
+            root.resolve()
+        ):
             raise ValueError("--out must remain within .nougen-tools")
         if output.exists():
             raise ValueError(f"output already exists: {output}")
