@@ -78,10 +78,9 @@ class GoldenTests(unittest.TestCase):
             ),
             patch("urllib.request.urlopen", side_effect=AssertionError("network used")),
         ):
-            with self.assertRaisesRegex(
-                ptranslate.TranslationError, "PTRANSLATE_API_KEY is required"
-            ):
-                ptranslate.translate("roll to dodge", provider="openai-compatible")
+            result = ptranslate.translate("roll to dodge", provider="openai-compatible")
+            self.assertTrue(result["fallback"])
+            self.assertIn("PTRANSLATE_API_KEY", result["fallback_reason"])
 
         class Response:
             def __enter__(self):
@@ -91,13 +90,17 @@ class GoldenTests(unittest.TestCase):
                 return False
 
             def read(self, _limit):
-                result = ptranslate.translate("roll to dodge")
+                result = {
+                    "matched_terms": [],
+                    "rewrite": "roll to dodge",
+                    "questions": [],
+                }
                 return json.dumps(
                     {"choices": [{"message": {"content": json.dumps(result)}}]}
                 ).encode()
 
         def inspect(request, timeout):
-            self.assertEqual(timeout, 3.5)
+            self.assertAlmostEqual(timeout, 3.5, places=2)
             self.assertEqual(
                 request.get_header("Authorization"), "Bearer translator-only"
             )
@@ -259,6 +262,79 @@ class GoldenTests(unittest.TestCase):
             "urllib.request.urlopen", side_effect=AssertionError("network used")
         ):
             ptranslate.translate("mega cook", provider="mock")
+
+    def test_model_success_and_invalid_fallbacks(self):
+        class Response:
+            def __init__(self, value):
+                self.value = value
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_):
+                return False
+
+            def read(self, _limit):
+                return json.dumps({"message": {"content": self.value}}).encode()
+
+        prompt = "the character should briefly ignore damage after rolling"
+        cases = [
+            (
+                {
+                    "matched_terms": ["invincibility frames"],
+                    "rewrite": "Brief damage protection after a roll",
+                    "questions": [],
+                },
+                False,
+            ),
+            ("{bad json", True),
+            (
+                {
+                    "matched_terms": ["invented mechanic"],
+                    "rewrite": "roll",
+                    "questions": [],
+                },
+                True,
+            ),
+        ]
+        with patch.dict(
+            "os.environ",
+            {
+                "PTRANSLATE_OLLAMA_MODEL": "test",
+                "PTRANSLATE_OLLAMA_URL": "http://127.0.0.1:11434",
+            },
+        ):
+            for value, fallback in cases:
+                content = value if isinstance(value, str) else json.dumps(value)
+                with patch(
+                    "urllib.request.urlopen", return_value=Response(content)
+                ) as network:
+                    result = ptranslate.translate(prompt, provider="ollama")
+                    self.assertEqual(result.get("fallback", False), fallback)
+                    self.assertTrue(network.called)
+                    if not fallback:
+                        self.assertIn(
+                            "invincibility frames", [x["term"] for x in result["terms"]]
+                        )
+
+    def test_model_timeout_falls_back(self):
+        with (
+            patch.dict("os.environ", {"PTRANSLATE_OLLAMA_MODEL": "test"}),
+            patch(
+                "urllib.request.urlopen", side_effect=TimeoutError("timed out")
+            ) as network,
+        ):
+            result = ptranslate.translate(
+                "roll to dodge", provider="ollama", timeout=0.01
+            )
+        self.assertTrue(result["fallback"])
+        self.assertLessEqual(network.call_count, 2)
+
+    def test_default_provider_has_no_network(self):
+        with patch(
+            "urllib.request.urlopen", side_effect=AssertionError("network used")
+        ):
+            self.assertNotIn("fallback", ptranslate.translate("roll to dodge"))
 
 
 if __name__ == "__main__":

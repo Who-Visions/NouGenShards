@@ -4,14 +4,17 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import re
 import sys
+import time
 import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 FIELDS = {"rewritten_prompt", "terms", "open_questions", "show_dont_tell"}
+MODEL_FIELDS = {"matched_terms", "rewrite", "questions"}
 TERM_FIELDS = {"rough_phrase", "term", "meaning"}
 STREAMER_SLANG = {
     "mega cook": {
@@ -448,24 +451,46 @@ def _mock(prompt: str, hits: list[dict]) -> dict:
 def _model(
     prompt: str, glossary: dict, hits: list[dict], provider: str, timeout: float
 ) -> dict:
+    ranked = sorted(
+        glossary["terms"],
+        key=lambda entry: len(
+            set(_content(prompt))
+            & set(_content(" ".join([entry["term"], *entry["triggers"]])))
+        ),
+        reverse=True,
+    )
+    hit_names = {hit["term"] for hit in hits}
+    candidates = [entry for entry in glossary["terms"] if entry["term"] in hit_names]
+    candidates += [entry for entry in ranked if entry["term"] not in hit_names][:20]
     instruction = (
-        "Return only a JSON object with exactly rewritten_prompt, terms, open_questions, "
-        "show_dont_tell. Quote the exact original prompt inside rewritten_prompt. "
-        "Preserve scope and intent; do not add requested features or technical requirements. "
-        "Keep all deterministic hits unchanged. Use only listed glossary terms and exact meanings; "
-        "for other proposed terms use term 'unverified' and meaning 'Unverified term; confirm before use.'. "
-        "Use short reference clip/image suggestions only when visual words are weak. "
-        "Do not invent facts.\n"
-        + json.dumps({"prompt": prompt, "glossary": glossary["terms"], "hits": hits})
+        "Return only JSON with matched_terms (glossary term names), rewrite (short paraphrase), "
+        "and questions (short clarifying questions). Select only terms supported by the "
+        "user's prompt. Never invent a term or feature.\n"
+        + json.dumps(
+            {
+                "prompt": prompt,
+                "top_entries": [
+                    {"term": e["term"], "meaning": e["meaning"]} for e in candidates
+                ],
+                "all_terms": [e["term"] for e in glossary["terms"]],
+            }
+        )
     )
     messages = [{"role": "user", "content": instruction}]
     if provider == "ollama":
-        url = os.environ.get("PTRANSLATE_OLLAMA_URL", "http://127.0.0.1:11434")
+        url = os.environ.get("PTRANSLATE_OLLAMA_URL", "")
         if not url.startswith(("http://127.0.0.1:", "http://localhost:")):
             raise TranslationError("Ollama URL must be loopback")
         url = url.rstrip("/").removesuffix("/api/chat") + "/api/chat"
-        model = os.environ.get("PTRANSLATE_OLLAMA_MODEL", "llama3.2")
-        payload = {"model": model, "messages": messages, "stream": False}
+        model = os.environ.get("PTRANSLATE_OLLAMA_MODEL", "")
+        if not model:
+            raise TranslationError("PTRANSLATE_OLLAMA_MODEL is required")
+        payload = {
+            "model": model,
+            "messages": messages,
+            "stream": False,
+            "format": "json",
+        }
     else:
         url = os.environ.get("PTRANSLATE_API_URL", "")
         if not url.startswith("https://"):
@@ -478,18 +503,32 @@ def _model(
             raise TranslationError("PTRANSLATE_API_KEY is required")
         url = url.rstrip("/").removesuffix("/chat/completions") + "/chat/completions"
         payload = {"model": model, "messages": messages, "stream": False}
+    request = urllib.request.Request(
+        url,
+        data=json.dumps(payload).encode(),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    if provider != "ollama":
+        request.add_header("Authorization", f"Bearer {api_key}")
+    deadline = time.monotonic() + timeout
+    for attempt in range(2):
+        try:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError("model timeout")
+            with urllib.request.urlopen(
+                request, timeout=remaining
+            ) as response:
+                body = response.read(65_537)
+            if time.monotonic() >= deadline:
+                raise TranslationError("provider timed out")
+            break
+        except OSError as exc:
+            if attempt or time.monotonic() >= deadline:
+                raise TranslationError("provider request failed") from exc
     try:
-        request = urllib.request.Request(
-            url,
-            data=json.dumps(payload).encode(),
-            headers={"Content-Type": "application/json"},
-            method="POST",
-        )
-        if provider != "ollama":
-            request.add_header("Authorization", f"Bearer {api_key}")
-        with urllib.request.urlopen(request, timeout=timeout) as response:
-            body = response.read(1_000_001)
-        if len(body) > 1_000_000:
+        if len(body) > 65_536:
             raise TranslationError("model response too large")
         data = json.loads(body)
         content = (
@@ -497,11 +536,50 @@ def _model(
             if provider == "ollama"
             else data["choices"][0]["message"]["content"]
         )
-        if not isinstance(content, str) or len(content) > 1_000_000:
+        if not isinstance(content, str) or len(content) > 65_536:
             raise TranslationError("model response too large")
-        return json.loads(content)
-    except (OSError, ValueError, TypeError, KeyError) as exc:
+        answer = json.loads(content)
+    except (OSError, ValueError, TypeError, KeyError, IndexError) as exc:
         raise TranslationError("provider request or response failed") from exc
+    if not isinstance(answer, dict) or set(answer) != MODEL_FIELDS:
+        raise TranslationError("model response has wrong fields")
+    names, rewrite, questions = (
+        answer["matched_terms"],
+        answer["rewrite"],
+        answer["questions"],
+    )
+    if (
+        not isinstance(names, list)
+        or len(names) > 20
+        or not all(isinstance(name, str) for name in names)
+        or not isinstance(rewrite, str)
+        or not rewrite.strip()
+        or len(rewrite) > 4000
+        or not isinstance(questions, list)
+        or len(questions) > 5
+        or not all(
+            isinstance(q, str) and q.strip() and len(q) <= 700 for q in questions
+        )
+    ):
+        raise TranslationError("invalid model response")
+    allowed = {entry["term"]: entry for entry in glossary["terms"]}
+    if any(name not in allowed for name in names):
+        raise TranslationError("model term absent from glossary")
+    terms = list(hits)
+    present = {hit["term"] for hit in hits}
+    for name in names:
+        if name not in present:
+            entry = allowed[name]
+            terms.append(
+                {"rough_phrase": prompt, "term": name, "meaning": entry["meaning"]}
+            )
+            present.add(name)
+    result = _mock(prompt, terms)
+    result["open_questions"] = list(
+        dict.fromkeys(result["open_questions"] + questions)
+    )[:5]
+    result["rewritten_prompt"] = f'Goal: "{prompt}"\nModel interpretation: {rewrite}'
+    return result
 
 
 def translate(
@@ -513,7 +591,11 @@ def translate(
     """Translate one prompt; returns a strictly validated schema object."""
     if not isinstance(prompt, str) or not prompt.strip() or len(prompt) > 4000:
         raise TranslationError("prompt must contain 1 to 4000 characters")
-    if not isinstance(timeout, (int, float)) or not 0 < timeout <= 60:
+    if (
+        not isinstance(timeout, (int, float))
+        or not math.isfinite(timeout)
+        or not 0 < timeout <= 60
+    ):
         raise TranslationError("timeout must be between 0 and 60 seconds")
     glossary = load_glossary(domain)
     hits = glossary_hits(prompt, glossary)
@@ -521,12 +603,15 @@ def translate(
         provider = "mock"
     if provider not in {"mock", "ollama", "openai-compatible"}:
         raise TranslationError("unknown provider")
-    result = (
-        _mock(prompt, hits)
-        if provider == "mock"
-        else _model(prompt, glossary, hits, provider, timeout)
-    )
-    return _validate(result, prompt, glossary, hits)
+    deterministic = _validate(_mock(prompt, hits), prompt, glossary, hits)
+    if provider == "mock":
+        return deterministic
+    try:
+        return _validate(
+            _model(prompt, glossary, hits, provider, timeout), prompt, glossary, hits
+        )
+    except TranslationError as exc:
+        return {**deterministic, "fallback": True, "fallback_reason": str(exc)}
 
 
 def main(argv: list[str] | None = None) -> int:
