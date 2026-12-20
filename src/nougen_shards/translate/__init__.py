@@ -280,7 +280,7 @@ def glossary_hits(prompt: str, glossary: dict) -> list[dict]:
                 r"(?<!\w)" + re.escape(phrase) + r"(?!\w)", prompt, re.IGNORECASE
             )
         ]
-        for trigger in entry["triggers"]:
+        for trigger in [entry["term"], *entry["triggers"]]:
             pattern = r"(?<!\w)" + re.escape(trigger) + r"(?!\w)"
             for match in re.finditer(pattern, prompt, re.IGNORECASE):
                 if any(match.start() < b and match.end() > a for a, b in exclusions):
@@ -298,7 +298,7 @@ def glossary_hits(prompt: str, glossary: dict) -> list[dict]:
                 ):
                     continue
                 candidates.append(
-                    (match.start(), -(match.end() - match.start()), match.end(), entry)
+                    (match.start(), -(match.end() - match.start()), match.end(), entry, 0)
                 )
         # A concept is a bag of content-token groups from its name or a
         # glossary phrase. All groups must fit in one short sentence window.
@@ -319,11 +319,16 @@ def glossary_hits(prompt: str, glossary: dict) -> list[dict]:
                 for i in range(len(local)):
                     for j in range(i, min(i + 8, len(local))):
                         if required <= {w for _, _, w in local[i : j + 1]}:
-                            a, b = local[i][0], local[j][1]
+                            first = i
+                            while first < j and required <= {
+                                w for _, _, w in local[first + 1 : j + 1]
+                            }:
+                                first += 1
+                            a, b = local[first][0], local[j][1]
                             if not any(a < x and b > y for y, x in exclusions):
-                                candidates.append((a, -(b - a), b, entry))
+                                candidates.append((a, -(b - a), b, entry, 1))
                             break
-    for start, _, end, entry in sorted(candidates, key=lambda c: (c[1], c[0])):
+    for start, _, end, entry, _ in sorted(candidates, key=lambda c: (c[4], c[1], c[0])):
         if any(start < b and end > a for a, b in occupied):
             continue
         if any(item["term"] == entry["term"] for item in matches):
@@ -566,7 +571,20 @@ def _model(
             if remaining <= 0:
                 raise TimeoutError("model timeout")
             with opener.open(request, timeout=remaining) as response:
-                body = response.read(65_537)
+                body = bytearray()
+                socket = getattr(getattr(getattr(response, "fp", None), "raw", None), "_sock", None)
+                while True:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise TimeoutError("model timeout")
+                    if socket is not None:
+                        socket.settimeout(remaining)
+                    chunk = response.read(1)
+                    if not chunk:
+                        break
+                    body.extend(chunk)
+                    if len(body) > 65_536:
+                        raise TranslationError("model response too large")
             if time.monotonic() >= deadline:
                 raise TranslationError("provider timed out")
             break

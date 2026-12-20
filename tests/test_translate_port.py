@@ -1,6 +1,10 @@
 import json
 import http.client
+import io
+import threading
+import time
 import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import patch
 
@@ -8,6 +12,45 @@ from nougen_shards import translate as ptranslate
 
 
 class GoldenTests(unittest.TestCase):
+    def test_multiple_mechanics_keep_distinct_token_spans(self):
+        for prompt, expected in (
+            ("Add hit-stop and screen shake to combat.", {"hit-stop": "hit-stop", "screen shake": "screen shake"}),
+            ("Add jump buffering and coyote time.", {"jump buffering": "jump buffering", "coyote time": "coyote time"}),
+        ):
+            hits = ptranslate.translate(prompt)["terms"]
+            self.assertEqual({hit["term"]: hit["rough_phrase"] for hit in hits}, expected)
+
+    def test_trickling_response_obeys_total_deadline(self):
+        class Handler(BaseHTTPRequestHandler):
+            def do_POST(self):
+                self.send_response(200)
+                self.send_header("Content-Length", "20")
+                self.end_headers()
+                for _ in range(20):
+                    try:
+                        self.wfile.write(b"x")
+                        self.wfile.flush()
+                    except BrokenPipeError:
+                        break
+                    time.sleep(0.02)
+
+            def log_message(self, *_):
+                pass
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            with patch.dict("os.environ", {"PTRANSLATE_OLLAMA_MODEL": "test", "PTRANSLATE_OLLAMA_URL": f"http://127.0.0.1:{server.server_port}"}, clear=True):
+                start = time.monotonic()
+                result = ptranslate.translate("Add hit-stop.", provider="ollama", timeout=0.05)
+                elapsed = time.monotonic() - start
+            self.assertTrue(result["fallback"])
+            self.assertLess(elapsed, 0.2)
+        finally:
+            server.shutdown()
+            server.server_close()
+
     def test_fresh_heldout_recall_and_non_game_precision(self):
         cases = json.loads(
             (Path(__file__).parent / "translate_heldout_fresh.json").read_text()
@@ -87,6 +130,10 @@ class GoldenTests(unittest.TestCase):
             self.assertIn("PTRANSLATE_API_KEY", result["fallback_reason"])
 
         class Response:
+            def __init__(self):
+                result = {"matched_terms": [], "rewrite": "roll to dodge", "questions": []}
+                self.body = io.BytesIO(json.dumps({"choices": [{"message": {"content": json.dumps(result)}}]}).encode())
+
             def __enter__(self):
                 return self
 
@@ -94,14 +141,7 @@ class GoldenTests(unittest.TestCase):
                 return False
 
             def read(self, _limit):
-                result = {
-                    "matched_terms": [],
-                    "rewrite": "roll to dodge",
-                    "questions": [],
-                }
-                return json.dumps(
-                    {"choices": [{"message": {"content": json.dumps(result)}}]}
-                ).encode()
+                return self.body.read(_limit)
 
         def inspect(request, timeout):
             self.assertGreater(timeout, 0)
@@ -272,7 +312,7 @@ class GoldenTests(unittest.TestCase):
     def test_model_success_and_invalid_fallbacks(self):
         class Response:
             def __init__(self, value):
-                self.value = value
+                self.body = io.BytesIO(json.dumps({"message": {"content": value}}).encode())
 
             def __enter__(self):
                 return self
@@ -281,7 +321,7 @@ class GoldenTests(unittest.TestCase):
                 return False
 
             def read(self, _limit):
-                return json.dumps({"message": {"content": self.value}}).encode()
+                return self.body.read(_limit)
 
         prompt = "the character should briefly ignore damage after rolling"
         cases = [
@@ -410,6 +450,9 @@ class GoldenTests(unittest.TestCase):
         }
 
         class Response:
+            def __init__(self):
+                self.body = io.BytesIO(json.dumps({"message": {"content": json.dumps(answer)}}).encode())
+
             def __enter__(self):
                 return self
 
@@ -417,7 +460,7 @@ class GoldenTests(unittest.TestCase):
                 return False
 
             def read(self, _limit):
-                return json.dumps({"message": {"content": json.dumps(answer)}}).encode()
+                return self.body.read(_limit)
 
         with (
             patch.dict(
