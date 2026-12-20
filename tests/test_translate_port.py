@@ -7,6 +7,80 @@ from nougen_shards import translate as ptranslate
 
 
 class GoldenTests(unittest.TestCase):
+    def test_natural_heldout_precision_recall(self):
+        cases = json.loads(
+            (Path(__file__).parent / "translate_heldout_natural.json").read_text()
+        )
+        tp = fp = fn = 0
+        for case in cases:
+            actual = {
+                item["term"] for item in ptranslate.translate(case["prompt"])["terms"]
+            }
+            expected = set(case["terms"])
+            tp += len(actual & expected)
+            fp += len(actual - expected)
+            fn += len(expected - actual)
+        precision = tp / (tp + fp) if tp + fp else 1
+        recall = tp / (tp + fn) if tp + fn else 1
+        self.assertGreaterEqual(precision, 0.9)
+        self.assertGreaterEqual(recall, 0.7)
+
+    def test_openai_compatible_requires_own_key_and_uses_timeout(self):
+        from nougen_shards import keymaker
+
+        env = {
+            "PTRANSLATE_API_URL": "https://example.test/v1",
+            "PTRANSLATE_API_MODEL": "test",
+            "OPENAI_API_KEY": "should-not-be-used",
+        }
+        with (
+            patch.dict("os.environ", env, clear=True),
+            patch.object(
+                keymaker, "get_secret", side_effect=AssertionError("keymaker read")
+            ),
+            patch("urllib.request.urlopen", side_effect=AssertionError("network used")),
+        ):
+            with self.assertRaisesRegex(
+                ptranslate.TranslationError, "PTRANSLATE_API_KEY is required"
+            ):
+                ptranslate.translate("roll to dodge", provider="openai-compatible")
+
+        class Response:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_):
+                return False
+
+            def read(self, _limit):
+                result = ptranslate.translate("roll to dodge")
+                return json.dumps(
+                    {"choices": [{"message": {"content": json.dumps(result)}}]}
+                ).encode()
+
+        def inspect(request, timeout):
+            self.assertEqual(timeout, 3.5)
+            self.assertEqual(
+                request.get_header("Authorization"), "Bearer translator-only"
+            )
+            self.assertNotIn("should-not-be-used", str(request.header_items()))
+            return Response()
+
+        with (
+            patch.dict(
+                "os.environ",
+                {**env, "PTRANSLATE_API_KEY": "translator-only"},
+                clear=True,
+            ),
+            patch.object(
+                keymaker, "get_secret", side_effect=AssertionError("keymaker read")
+            ),
+            patch("urllib.request.urlopen", side_effect=inspect),
+        ):
+            ptranslate.translate(
+                "roll to dodge", provider="openai-compatible", timeout=3.5
+            )
+
     def test_golden_precision_recall(self):
         cases = json.loads(
             (Path(__file__).parent / "translate_golden.json").read_text()

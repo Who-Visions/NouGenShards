@@ -7,6 +7,7 @@ import json
 import os
 import re
 import sys
+import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
@@ -343,15 +344,14 @@ def _model(
         "Do not invent facts.\n"
         + json.dumps({"prompt": prompt, "glossary": glossary["terms"], "hits": hits})
     )
-    from nougen_shards.models_client import OllamaClient, OpenAIClient
-
     messages = [{"role": "user", "content": instruction}]
     if provider == "ollama":
         url = os.environ.get("PTRANSLATE_OLLAMA_URL", "http://127.0.0.1:11434")
         if not url.startswith(("http://127.0.0.1:", "http://localhost:")):
             raise TranslationError("Ollama URL must be loopback")
-        client = OllamaClient(base_url=url.removesuffix("/api/chat"))
+        url = url.rstrip("/").removesuffix("/api/chat") + "/api/chat"
         model = os.environ.get("PTRANSLATE_OLLAMA_MODEL", "llama3.2")
+        payload = {"model": model, "messages": messages, "stream": False}
     else:
         url = os.environ.get("PTRANSLATE_API_URL", "")
         if not url.startswith("https://"):
@@ -359,10 +359,30 @@ def _model(
         model = os.environ.get("PTRANSLATE_API_MODEL", "")
         if not model:
             raise TranslationError("PTRANSLATE_API_MODEL is required")
-        client = OpenAIClient(api_key=os.environ.get("PTRANSLATE_API_KEY"))
-        client.base_url = url.removesuffix("/chat/completions").rstrip("/")
+        api_key = os.environ.get("PTRANSLATE_API_KEY")
+        if not api_key:
+            raise TranslationError("PTRANSLATE_API_KEY is required")
+        url = url.rstrip("/").removesuffix("/chat/completions") + "/chat/completions"
+        payload = {"model": model, "messages": messages, "stream": False}
     try:
-        content = client.chat(model, messages)
+        request = urllib.request.Request(
+            url,
+            data=json.dumps(payload).encode(),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        if provider != "ollama":
+            request.add_header("Authorization", f"Bearer {api_key}")
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            body = response.read(1_000_001)
+        if len(body) > 1_000_000:
+            raise TranslationError("model response too large")
+        data = json.loads(body)
+        content = (
+            data["message"]["content"]
+            if provider == "ollama"
+            else data["choices"][0]["message"]["content"]
+        )
         if not isinstance(content, str) or len(content) > 1_000_000:
             raise TranslationError("model response too large")
         return json.loads(content)

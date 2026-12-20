@@ -19,12 +19,18 @@
       "meaning": "A movement action used to evade an attack.",
       "triggers": [
         "roll",
-        "dodge"
+        "dodge",
+        "dodge roll",
+        "roll to dodge",
+        "roll away from attacks",
+        "character rolls"
       ],
       "exclusions": [
         "Dodge Charger",
         "Dodge is a car brand",
-        "dodge traffic"
+        "dodge traffic",
+        "roll the credits",
+        "roll credits"
       ]
     },
     {
@@ -33,7 +39,12 @@
       "triggers": [
         "hits feel heavy",
         "impact pause",
-        "big impact"
+        "big impact",
+        "freeze for a split second when",
+        "pause for a split second on impact",
+        "brief freeze on impact",
+        "freeze briefly when a punch connects",
+        "momentary freeze on hit"
       ],
       "exclusions": [
         "mega cook"
@@ -187,7 +198,17 @@
       "triggers": [
         "warn before attack",
         "signal the attack",
-        "warn me before the boss attacks"
+        "warn me before the boss attacks",
+        "flash before its laser fires",
+        "flash before the attack",
+        "glow before firing",
+        "warning flash before attack",
+        "signal before firing",
+        "warn before firing",
+        "flash half a second before",
+        "glowing red flash before",
+        "flash before its laser",
+        "flash before the laser"
       ],
       "exclusions": []
     },
@@ -214,7 +235,12 @@
       "meaning": "Brief camera movement to emphasize an event.",
       "triggers": [
         "camera shakes",
-        "shake on impact"
+        "shake on impact",
+        "screen shake",
+        "screen to shake",
+        "screen shakes",
+        "shake the screen",
+        "screen should shake"
       ],
       "exclusions": []
     },
@@ -407,7 +433,12 @@
       "meaning": "Accounting for network delay when judging actions.",
       "triggers": [
         "hit despite latency",
-        "lag compensation"
+        "lag compensation",
+        "shoot each other at the same time online",
+        "unfair because of lag",
+        "online shots feel unfair due to lag",
+        "simultaneous shots online",
+        "hit registration with lag"
       ],
       "exclusions": []
     },
@@ -416,7 +447,10 @@
       "meaning": "Walkable-area representation for pathfinding.",
       "triggers": [
         "enemy pathfinding",
-        "walkable map"
+        "walkable map",
+        "chase me between rooms",
+        "navigate between rooms while chasing",
+        "find a path to chase"
       ],
       "exclusions": []
     },
@@ -453,7 +487,11 @@
       "meaning": "Location where an entity appears.",
       "triggers": [
         "where player spawns",
-        "enemy spawn location"
+        "enemy spawn location",
+        "respawn at the checkpoint",
+        "respawn after dying",
+        "player respawns",
+        "where I respawn"
       ],
       "exclusions": []
     },
@@ -462,7 +500,11 @@
       "meaning": "Saved progress location used after failure.",
       "triggers": [
         "restart from here",
-        "save point"
+        "save point",
+        "restart at the last checkpoint",
+        "resume from the last checkpoint",
+        "return to the last save point",
+        "restart after dying"
       ],
       "exclusions": []
     },
@@ -564,7 +606,14 @@
       "triggers": [
         "colorblind settings",
         "remap controls",
-        "subtitle options"
+        "subtitle options",
+        "change the text size",
+        "adjust text size",
+        "larger text",
+        "high contrast colors",
+        "high contrast mode",
+        "increase font size",
+        "resize the text"
       ],
       "exclusions": []
     },
@@ -593,7 +642,11 @@
       "meaning": "Extra gravity applied while falling.",
       "triggers": [
         "fall multiplier",
-        "fall faster than rise"
+        "fall faster than rise",
+        "fall faster than they rise",
+        "falls faster than it rises",
+        "descending faster than ascending",
+        "faster on the way down"
       ],
       "exclusions": [
         "not fall multiplier"
@@ -626,7 +679,13 @@
       "meaning": "Keeping the camera from passing through level geometry.",
       "triggers": [
         "camera clips through walls",
-        "camera collision"
+        "camera collision",
+        "camera snaps through walls",
+        "camera goes through walls",
+        "camera passes through walls",
+        "camera moves through walls",
+        "camera cuts through walls",
+        "camera clips into walls"
       ],
       "exclusions": [
         "not camera collision"
@@ -692,7 +751,11 @@
       "meaning": "Desired number of frames rendered per second.",
       "triggers": [
         "frame-rate target",
-        "target 60 fps"
+        "target 60 fps",
+        "game drops frames",
+        "drops frames",
+        "frame rate drops",
+        "frames drop"
       ],
       "exclusions": [
         "not frame-rate target"
@@ -714,7 +777,10 @@
       "meaning": "Measuring runtime costs to find bottlenecks.",
       "triggers": [
         "profiling",
-        "profile the game"
+        "profile the game",
+        "find what causes frame drops",
+        "measure performance bottlenecks",
+        "profile frame drops"
       ],
       "exclusions": [
         "not profiling"
@@ -1187,7 +1253,11 @@
       "meaning": "Sequence of locations an NPC follows.",
       "triggers": [
         "patrol route",
-        "enemy patrol path"
+        "enemy patrol path",
+        "enemies should patrol",
+        "enemies patrol between rooms",
+        "guards patrol between rooms",
+        "patrol between rooms"
       ],
       "exclusions": [
         "not patrol route"
@@ -1253,7 +1323,11 @@
       "meaning": "Distance within which an AI detects sound.",
       "triggers": [
         "hearing radius",
-        "enemy hears footsteps"
+        "enemy hears footsteps",
+        "hear my footsteps",
+        "hear player footsteps",
+        "hears footsteps",
+        "hearing my footsteps"
       ],
       "exclusions": [
         "not hearing radius"
@@ -1286,7 +1360,10 @@
       "meaning": "Limit on active or newly spawned entities.",
       "triggers": [
         "spawn budget",
-        "too many enemies spawn"
+        "too many enemies spawn",
+        "bunch of enemies spawn at once",
+        "many enemies spawn at once",
+        "waves of enemies spawn together"
       ],
       "exclusions": [
         "not spawn budget"
@@ -1418,7 +1495,13 @@
       "meaning": "UI display of remaining health.",
       "triggers": [
         "health bar",
-        "show health meter"
+        "show health meter",
+        "bar drain after damage",
+        "health bar drains",
+        "damage makes the bar drain",
+        "bar smoothly drain down after I take damage",
+        "bar drains after taking damage",
+        "health bar smoothly drains"
       ],
       "exclusions": [
         "not health bar"
@@ -1462,7 +1545,9 @@
       "meaning": "Interface overlaid during play.",
       "triggers": [
         "game hud",
-        "heads up display"
+        "heads up display",
+        "UI bar",
+        "on-screen status bar"
       ],
       "exclusions": [
         "not HUD"
@@ -1528,7 +1613,12 @@
       "meaning": "Sounds synchronized with walking surfaces.",
       "triggers": [
         "footstep audio",
-        "different footsteps on surfaces"
+        "different footsteps on surfaces",
+        "footstep sounds should change",
+        "footsteps change on different surfaces",
+        "footsteps on grass vs metal",
+        "different sounds on grass and metal",
+        "surface footstep sounds"
       ],
       "exclusions": [
         "not footstep audio"
