@@ -517,9 +517,7 @@ def _model(
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 raise TimeoutError("model timeout")
-            with urllib.request.urlopen(
-                request, timeout=remaining
-            ) as response:
+            with urllib.request.urlopen(request, timeout=remaining) as response:
                 body = response.read(65_537)
             if time.monotonic() >= deadline:
                 raise TranslationError("provider timed out")
