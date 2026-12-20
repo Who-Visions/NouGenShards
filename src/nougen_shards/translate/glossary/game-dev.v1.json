@@ -1689,6 +1689,15 @@
       "exclusions": [
         "not audio occlusion"
       ]
+    },
+    {
+      "term": "dynamic difficulty",
+      "meaning": "Adjust challenge based on player performance.",
+      "triggers": [
+        "dynamic difficulty",
+        "adjust difficulty automatically",
+        "difficulty changes when player keeps losing"
+      ]
     }
   ]
 }

@@ -21,6 +21,82 @@ STREAMER_SLANG = {
     },
 }
 
+STOP_WORDS = frozenset(
+    "a an and are as at be before by can do for from i if in into is it let make me my of on or our should so than the them they to up us we when while with you your".split()
+)
+GAME_CONTEXT = frozenset(
+    "player enemy boss character game level combat attack camera screen jump platform ability sword weapon hit damage button controller ui hud map".split()
+)
+SYNONYM_GROUPS = (
+    "hit punch strike blow impact connect attack swipe",
+    "jump leap hop bounce",
+    "lock target aim",
+    "indicator meter bar timer display show",
+    "enemy foe opponent",
+    "player hero character",
+    "wall surface",
+    "run sprint running",
+    "energy stamina",
+    "save remember resume progress",
+    "difficulty challenge hard",
+    "automatically adaptive adjust ease",
+    "brief short moment window time timing",
+    "again another repeat",
+    "music soundtrack",
+    "speak talk dialogue",
+    "far distant away",
+    "recoil flinch stagger",
+    "warn signal telegraph",
+    "cooldown ready",
+    "ground air airborne",
+    "tiny little small",
+    "corner edge",
+    "counter parry defend",
+    "perfect timed timing",
+    "swing attack",
+    "fail lose losing",
+    "repeatedly keep again",
+    "through pass clip",
+    "after off",
+    "scenery object geometry",
+    "fewer simpler simplify",
+    "draw render",
+    "hidden occluded",
+    "behind through",
+    "lower quieter duck",
+    "land touch",
+    "follow another",
+    "first previous",
+    "health status",
+)
+SYNONYMS = {
+    word: group[0] for group in (s.split() for s in SYNONYM_GROUPS) for word in group
+}
+
+
+def _stem(word: str) -> str:
+    word = word.casefold()
+    if word.endswith("ies") and len(word) > 4:
+        word = word[:-3] + "y"
+    elif word.endswith("ing") and len(word) > 5:
+        word = word[:-3]
+        if len(word) > 2 and word[-1] == word[-2]:
+            word = word[:-1]
+    elif word.endswith("ed") and len(word) > 4:
+        word = word[:-2]
+    elif word.endswith("s") and not word.endswith("ss") and len(word) > 3:
+        word = word[:-1]
+    return SYNONYMS.get(word, word)
+
+
+def _content(phrase: str) -> list[str]:
+    return [
+        _stem(m.group())
+        for m in re.finditer(r"[a-z]+", phrase.casefold())
+        if m.group() not in STOP_WORDS
+    ]
+
+
 FEEL_WORDS = {
     "crunchy": (
         "combat impact",
@@ -134,7 +210,16 @@ def glossary_hits(prompt: str, glossary: dict) -> list[dict]:
     matches = []
     occupied = []
     candidates = []
+    sentences = [
+        (m.start(), m.end(), m.group()) for m in re.finditer(r"[^.!?\n]+", prompt)
+    ]
+    tokens = [
+        (m.start(), m.end(), _stem(m.group()))
+        for m in re.finditer(r"[a-z]+", prompt, re.IGNORECASE)
+    ]
+    context = {_stem(word) for word in GAME_CONTEXT}
     for entry in glossary["terms"]:
+        intrinsic_term = bool(re.fullmatch(r"[a-z]{7,}", entry["term"], re.IGNORECASE))
         exclusions = [
             m.span()
             for phrase in entry.get("exclusions", [])
@@ -147,15 +232,44 @@ def glossary_hits(prompt: str, glossary: dict) -> list[dict]:
             for match in re.finditer(pattern, prompt, re.IGNORECASE):
                 if any(match.start() < b and match.end() > a for a, b in exclusions):
                     continue
-                if entry["term"] == "dodge roll" and trigger.casefold() == "dodge":
-                    nearby = prompt[
-                        max(0, match.start() - 24) : min(len(prompt), match.end() + 24)
-                    ].casefold()
-                    if re.search(r"\b(charger|car|brand|vehicle|traffic)\b", nearby):
-                        continue
+                sentence = next(
+                    (s for a, b, s in sentences if a <= match.start() < b), ""
+                )
+                if (
+                    len(_content(trigger)) == 1
+                    and not (
+                        intrinsic_term
+                        and trigger.casefold() == entry["term"].casefold()
+                    )
+                    and not (set(_content(sentence)) & (context | {"him"}))
+                ):
+                    continue
                 candidates.append(
                     (match.start(), -(match.end() - match.start()), match.end(), entry)
                 )
+        # A concept is a bag of content-token groups from its name or a
+        # glossary phrase. All groups must fit in one short sentence window.
+        for phrase in [entry["term"], *entry["triggers"]]:
+            required = set(_content(phrase))
+            if not required or (
+                len(required) == 1 and len(re.findall(r"[a-z]+", phrase)) > 1
+            ):
+                continue
+            for start, end, sentence in sentences:
+                local = [(a, b, w) for a, b, w in tokens if start <= a < end]
+                if (
+                    len(required) == 1
+                    and not intrinsic_term
+                    and not ({w for _, _, w in local} & (context | {"him"}))
+                ):
+                    continue
+                for i in range(len(local)):
+                    for j in range(i, min(i + 8, len(local))):
+                        if required <= {w for _, _, w in local[i : j + 1]}:
+                            a, b = local[i][0], local[j][1]
+                            if not any(a < x and b > y for y, x in exclusions):
+                                candidates.append((a, -(b - a), b, entry))
+                            break
     for start, _, end, entry in sorted(candidates, key=lambda c: (c[1], c[0])):
         if any(start < b and end > a for a, b in occupied):
             continue

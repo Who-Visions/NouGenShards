@@ -7,6 +7,44 @@ from nougen_shards import translate as ptranslate
 
 
 class GoldenTests(unittest.TestCase):
+    def test_fresh_heldout_recall_and_non_game_precision(self):
+        cases = json.loads(
+            (Path(__file__).parent / "translate_heldout_fresh.json").read_text()
+        )
+        positives = [case for case in cases if case["terms"]]
+        negatives = [case for case in cases if not case["terms"]]
+        self.assertEqual((len(positives), len(negatives)), (20, 6))
+        correct = 0
+        for case in positives:
+            actual = {
+                hit["term"] for hit in ptranslate.translate(case["prompt"])["terms"]
+            }
+            correct += bool(actual & set(case["terms"]))
+        for case in negatives:
+            self.assertEqual(
+                ptranslate.translate(case["prompt"])["terms"], [], case["prompt"]
+            )
+        print(
+            f"fresh heldout: recall={correct / len(positives):.3f}, negatives=0/{len(negatives)}"
+        )
+        self.assertGreaterEqual(correct / len(positives), 0.6)
+
+    def test_review_dev_cases_and_single_word_context(self):
+        cases = json.loads(
+            (Path(__file__).parent / "translate_dev_natural.json").read_text()
+        )
+        for case in cases:
+            actual = {
+                hit["term"] for hit in ptranslate.translate(case["prompt"])["terms"]
+            }
+            self.assertTrue(actual & set(case["terms"]), case["prompt"])
+        for prompt in (
+            "roll over the 401k balance into an IRA",
+            "bake the loaf",
+            "rebalance the portfolio",
+        ):
+            self.assertEqual(ptranslate.translate(prompt)["terms"], [], prompt)
+
     def test_natural_heldout_precision_recall(self):
         cases = json.loads(
             (Path(__file__).parent / "translate_heldout_natural.json").read_text()
@@ -179,12 +217,12 @@ class GoldenTests(unittest.TestCase):
 
     def test_rejects_off_schema_and_missing_hit(self):
         glossary = ptranslate.load_glossary("game-dev")
-        hits = ptranslate.glossary_hits("roll", glossary)
-        valid = ptranslate._mock("roll", hits)
+        hits = ptranslate.glossary_hits("player roll", glossary)
+        valid = ptranslate._mock("player roll", hits)
         with self.assertRaises(ptranslate.TranslationError):
-            ptranslate._validate({**valid, "extra": 1}, "roll", glossary, hits)
+            ptranslate._validate({**valid, "extra": 1}, "player roll", glossary, hits)
         with self.assertRaises(ptranslate.TranslationError):
-            ptranslate._validate({**valid, "terms": []}, "roll", glossary, hits)
+            ptranslate._validate({**valid, "terms": []}, "player roll", glossary, hits)
 
     def test_longest_phrase_and_slang_is_uncertain(self):
         glossary = ptranslate.load_glossary("game-dev")
