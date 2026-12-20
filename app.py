@@ -5530,7 +5530,10 @@ NODE_PLUGINS = _load_node_plugins(app, node_mcp, ctx={
 # Host scope inside the token gate: auth runs first, then a purpose-built
 # hostname (msgs.nougenai.com) sees only its own tools. See mcp_host_scope.py.
 from nougen_shards.mcp_host_scope import HostScopedMCP as _HostScopedMCP
-app.mount("/mcp", _TokenGatedMCP(_HostScopedMCP(_mcp_asgi)))
+# Lazy tool surface (opt-in per host via NOUGEN_MCP_LAZY_HOSTS) wraps the scoped
+# app, so a tool_call is judged by host scope under the real tool's name.
+from nougen_shards.mcp_lazy_tools import LazyToolsMCP as _LazyToolsMCP
+app.mount("/mcp", _TokenGatedMCP(_LazyToolsMCP(_HostScopedMCP(_mcp_asgi))))
 # Added as middleware, not as a wrapper around `app`: the middleware stack runs
 # ahead of the router (which is what 404s the bare path) while `app` stays a
 # FastAPI instance for every route registered after this line.

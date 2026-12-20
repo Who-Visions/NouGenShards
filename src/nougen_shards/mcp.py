@@ -361,6 +361,49 @@ def recall_layered(query: str, token_budget: int = 1200) -> str:
     )
 
 
+async def _catalog_index():
+    """Index of every registered tool, rebuilt per call (tens of tools, microseconds)."""
+    from nougen_shards.tool_catalog import ToolIndex  # pylint: disable=import-outside-toplevel
+    tools = await mcp.list_tools()
+    return ToolIndex([
+        {"name": t.name, "description": t.description,
+         "inputSchema": getattr(t, "input_schema", None) or getattr(t, "inputSchema", None)}
+        for t in tools
+    ])
+
+
+@mcp.tool()
+async def tool_search(query: str, limit: int = 5) -> str:
+    """
+    Find tools of this server by what they do. Returns one line per match
+    (name and summary) as JSON; load a schema with tool_describe, run with tool_call.
+    Plain keyword ranking, no model call.
+
+    Args:
+        query: What you want to do, e.g. "relay handoff" or "search shards".
+        limit: Max matches, 1-20.
+    """
+    import json as _json  # pylint: disable=import-outside-toplevel
+    idx = await _catalog_index()
+    return _json.dumps({"total_tools": len(idx), "matches": idx.search(query, limit)})
+
+
+@mcp.tool()
+async def tool_describe(name: str) -> str:
+    """
+    Full description and input schema for one tool, as JSON. Use the exact name
+    from tool_search.
+
+    Args:
+        name: Tool name.
+    """
+    import json as _json  # pylint: disable=import-outside-toplevel
+    found = (await _catalog_index()).describe(name)
+    if found is None:
+        return _json.dumps({"error": f"no tool named '{name}'; use tool_search"})
+    return _json.dumps(found)
+
+
 @mcp.tool()
 def mark_utility(shard_id: int, worked: bool, db_index: Optional[int] = None) -> str:
     """
