@@ -55,7 +55,6 @@ __all__ = [
     "Entitlement",
     "Refusal",
     "gate_subject",
-    "ProviderState",
     "PROVIDER_REJECTION_CODES",
     "ProviderRegistry",
     "ProviderUnavailable",
@@ -675,7 +674,6 @@ def inspect_elf_hardening(path: str | Path) -> list[HardeningRow]:
     elf = _parse_elf(Path(path))
     data = elf["data"]
     segments = elf["segments"]
-    is64 = elf["is64"]
     rows: list[HardeningRow] = []
 
     # PIE (rea ElfHardening.js pieRow): ET_EXEC -> disabled/observed;

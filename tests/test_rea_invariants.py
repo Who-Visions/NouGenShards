@@ -18,8 +18,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import shutil
 import subprocess
-import sys
 from pathlib import Path
 
 import pytest
@@ -54,17 +54,73 @@ def run_rea(*args: str, timeout: int = 180) -> subprocess.CompletedProcess:
     )
 
 
+#: Stand-in for the donor proof's subject.c, so the compile tests run on any
+#: Linux box (CI included) instead of only where the proof folder exists.
+_OWNED_SOURCE = "int main(void) { return 0; }\n"
+
+requires_proof = pytest.mark.skipif(
+    not (REA_PROOF / "rea-hardening-owned.json").exists(),
+    reason="donor rea proof records are not on this machine",
+)
+
+
 def compile_owned(tmp_path: Path, stripped: bool) -> Path:
+    """Build the owned subject; skip where no compiler emits ELF (macOS, Windows)."""
+    if shutil.which("cc") is None:
+        pytest.skip("no C compiler on PATH")
+    source = SUBJECT_C
+    if not source.exists():
+        source = tmp_path / "subject.c"
+        source.write_text(_OWNED_SOURCE)
     out = tmp_path / ("subject-stripped" if stripped else "subject")
-    cmd = ["cc", "-O0", "-o", str(out), str(SUBJECT_C)]
+    cmd = ["cc", "-O0", "-o", str(out), str(source)]
     if stripped:
         cmd.append("-s")
-    subprocess.run(cmd, check=True, capture_output=True, text=True)
+    subprocess.run(cmd, check=True, capture_output=True, text=True, timeout=120)
+    if out.read_bytes()[:4] != b"\x7fELF":
+        pytest.skip("this platform's compiler does not emit ELF")
     return out
 
 
 def load_rea_record(name: str) -> dict:
     return json.loads((REA_PROOF / name).read_text())
+
+
+def synthetic_record() -> dict:
+    """A self-consistent evidence record built here, with every required field."""
+    fields = {
+        "evidence_format": rn.EVIDENCE_FORMAT_REVISION,
+        "subject": {
+            "identity": {
+                "kind": "file", "sha256": "d" * 64, "selection": None,
+                "format": "elf", "architecture": "x86_64",
+            },
+            "name": "subject", "local_path": "/tmp/subject",
+        },
+        "provider": {"id": "native", "version": "0"},
+        "analysis_profile": None,
+        "predicate_type": rn.ANALYSIS_EVIDENCE_PREDICATE,
+        "operation": "inspect_binary_hardening",
+        "parameters": {},
+        "raw_result": {},
+        "normalized_result": {"images": []},
+        "confidence": "observed",
+        "authority": "shipped-artifact",
+        "environment": {},
+        "limitations": [],
+        "relationship_coverage": [],
+        "locations": [],
+        "evidence_links": [],
+        "caller_input_path": "/tmp/subject",
+    }
+    fields["evidence_id"] = rn.evidence_id_for(fields)
+    return fields
+
+
+def base_record() -> dict:
+    """The donor's own record where the proof folder exists, else the synthetic one."""
+    proof = REA_PROOF / "rea-hardening-owned.json"
+    return json.loads(proof.read_text()) if proof.exists() else synthetic_record()
 
 
 # ---------------------------------------------------------------------------
@@ -95,6 +151,7 @@ def test_i1_canonical_digest_is_sha256_hex():
 # ---------------------------------------------------------------------------
 
 
+@requires_proof
 def test_i2_native_ev_id_reproduces_rea_exactly():
     """The sharpest cross-check: our canonical digest reproduces rea's own
     evidence ids byte-for-byte over rea's own records."""
@@ -108,7 +165,7 @@ def test_i2_native_ev_id_reproduces_rea_exactly():
 
 
 def test_i2_ev_id_is_deterministic_for_same_semantic_content():
-    record = load_rea_record("rea-hardening-owned.json")
+    record = base_record()
     again = dict(record)
     assert rn.evidence_id_for(again) == record["evidence_id"]
     # Local/display metadata (name, local_path) must NOT change the id.
@@ -118,14 +175,14 @@ def test_i2_ev_id_is_deterministic_for_same_semantic_content():
 
 
 def test_i2_ev_id_changes_when_semantic_content_changes():
-    record = load_rea_record("rea-hardening-owned.json")
+    record = base_record()
     changed = dict(record)
     changed["operation"] = "inspect_binary_layout"
     assert rn.evidence_id_for(changed) != record["evidence_id"]
 
 
 def test_i2_evidence_record_is_strict():
-    record = load_rea_record("rea-hardening-owned.json")
+    record = base_record()
     assert rn.EvidenceRecord(record).evidence_id == record["evidence_id"]
     with pytest.raises(ValueError, match="unknown fields"):
         rn.EvidenceRecord({**record, "surprise": 1})
@@ -156,7 +213,7 @@ def test_i2_live_hardening_ev_id_is_deterministic():
 
 
 def _record_with_id(evidence_id: str, sha256: str) -> rn.EvidenceRecord:
-    base = load_rea_record("rea-hardening-owned.json")
+    base = base_record()
     fields = dict(base)
     fields["subject"] = {
         "identity": {
@@ -334,6 +391,7 @@ def test_i6_live_deep_analyze_reports_provider_unavailable():
 # ---------------------------------------------------------------------------
 
 
+@requires_proof
 def test_i7_native_hardening_matches_rea_row_for_row():
     """Native parser must agree with rea on state AND confidence for every
     row, on the owned ELF, its stripped rebuild, and /bin/true."""
@@ -436,3 +494,42 @@ def test_i9_live_mcp_doctor_inventory_is_274():
     }
     assert doctor["identity"]["observed_catalog_digest"] == CATALOG_DIGEST
     assert doctor["identity"]["observed_package_version"] == "7.0.0"
+
+
+def test_cli_rea_hardening_reads_an_elf_and_refuses_a_non_elf(tmp_path, capsys):
+    """The module is reachable from the product: `nougen rea-hardening <file>`."""
+    import types
+
+    from nougen_shards import cli
+
+    bad = tmp_path / "not-elf.bin"
+    bad.write_bytes(b"MZ" + b"\0" * 64)
+    with pytest.raises(SystemExit) as stop:
+        cli.cmd_rea_hardening(types.SimpleNamespace(path=str(bad), json=True))
+    assert stop.value.code == 2
+    assert json.loads(capsys.readouterr().out)["error"]
+
+    missing = tmp_path / "nope"
+    with pytest.raises(SystemExit) as stop:
+        cli.cmd_rea_hardening(types.SimpleNamespace(path=str(missing), json=True))
+    assert stop.value.code == 2
+    capsys.readouterr()
+
+    # A cut-off ELF header is a bad input, not a crash.
+    cut = tmp_path / "cut.elf"
+    cut.write_bytes(b"\x7fELF\x02\x01\x01")
+    with pytest.raises(SystemExit) as stop:
+        cli.cmd_rea_hardening(types.SimpleNamespace(path=str(cut), json=False))
+    assert stop.value.code == 2
+    assert capsys.readouterr().out.startswith("rea-hardening: ")
+
+
+def test_cli_rea_hardening_reports_rows_for_a_real_elf(tmp_path, capsys):
+    import types
+
+    from nougen_shards import cli
+
+    subject = compile_owned(tmp_path, stripped=False)
+    cli.cmd_rea_hardening(types.SimpleNamespace(path=str(subject), json=True))
+    report = json.loads(capsys.readouterr().out)
+    assert {row["property"] for row in report["hardening"]} >= {"pie", "nx", "relro", "stripped"}
