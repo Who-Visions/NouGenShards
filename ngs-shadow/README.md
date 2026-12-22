@@ -1,4 +1,4 @@
-# NGS shadow wrapper (Dave-approved 2026-12-19)
+# NGS shadow wrapper (operator-approved 2026-12-19)
 
 SQL vault `~/.nougen/shards` is primary and source of truth. NGS shadow at
 `vault/` dual-writes and recall-compares. Production never flips here.
@@ -13,11 +13,12 @@ SQL vault `~/.nougen/shards` is primary and source of truth. NGS shadow at
 Python: `from wrapper import Shadow; Shadow().remember(text, tags); Shadow().recall(query)`
 
 ## Architecture
-- remember: SQL CLI `add --stdin` first; failure raises. Then ONNX MiniLM
+- remember: SQL CLI `add --stdin --json` first; only a confirmed capture
+  proceeds. The log pairs SQL shard/database IDs with the NGS ID. Then ONNX MiniLM
   384 embedding via production `onnx_embed`, NGS `remember_many` synced,
   close saves kw.idx (#380 save-gate). NGS errors logged, never break SQL.
-- recall: SQL `search --json --local-only` + NGS text+vec z-score; comparison
-  (top titles, scores, arms, latency, title overlap) appended to
+- recall: SQL `search --json --local-only --no-window` + NGS text+vec z-score; comparison
+  (top titles, scores, arms, latency, title and body overlap) appended to
   `shadow-log.jsonl`; SQL hits always returned.
 - Namespaces: migration ns = DB stem (`nougen_shards_<N>`); new writes use
   newest stem discovered at runtime.
@@ -34,7 +35,7 @@ Sample compare "Aphrodite Sireva clone": SQL 4,830ms top retest shards;
 NGS 470ms (incl. embed) top Vol.1 Syndicate + Capture 28 Aphrodite —
 NGS arguably better; overlap 2/5.
 
-## Proposed flip criteria (Dave decides)
+## Proposed flip criteria (operator decides)
 1. Shadow log over real traffic: NGS top-1 on-topic >= SQL on sampled
    queries, overlap trend stable, zero generic-top-3 cold traps.
 2. Dual-write failure rate ~0 over weeks; kw.idx survives VM replacements.

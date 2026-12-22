@@ -994,7 +994,10 @@ def cmd_add(args):
     if domain_key is not None and type(domain_key).__name__ in ('MagicMock', 'Mock'):
         domain_key = None
     success = shards.capture("KNOWLEDGE", content[:30], content, tags, embedding=embedding, domain_key=domain_key)
-    if success:
+    if getattr(args, "json", False) is True:
+        result = dict(success) if isinstance(success, dict) else {"captured": bool(success)}
+        print(json.dumps(result))
+    elif success:
         print("✅ Shard captured!")
     else:
         print(_capture_failure_message(success))
@@ -2696,6 +2699,7 @@ def get_parser():
     p_add.add_argument("content", nargs="?")
     p_add.add_argument("--tags")
     p_add.add_argument("--stdin", action="store_true")
+    p_add.add_argument("--json", action="store_true", help="Machine-readable capture result")
     p_add.add_argument("--embed", action="store_true", help="Generate vector embedding")
     p_add.add_argument("--provider", help="Embedding provider")
     p_add.add_argument("--domain", help="Explicit domain boundary key override")

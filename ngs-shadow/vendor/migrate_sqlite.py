@@ -9,6 +9,7 @@ Hardened guarantees:
   - Never crashes on unimplemented ngs_stats stub
   - Explicit skipped_dbs reporting + SHA-256 projection parity gate
 """
+
 from __future__ import annotations
 
 import argparse
@@ -30,8 +31,10 @@ from ngs import NgsError, NgsVault
 try:
     from tqdm import tqdm
 except ImportError:
+
     def tqdm(it, **_kw):
         return it
+
 
 # Safe UTF-8 byte ceiling per fact body (leaves ample headroom under NGS 1 MiB record cap)
 MAX_BODY_BYTES = 900 * 1024
@@ -93,17 +96,17 @@ def parse_tags(raw: object) -> list[str]:
 def chunk_utf8(text: str, max_bytes: int = MAX_BODY_BYTES) -> list[str]:
     """Split text into UTF-8 chunks each <= max_bytes without splitting multi-byte chars."""
     raw = text.encode("utf-8")
+    if max_bytes < 4:
+        raise ValueError("max_bytes must fit any UTF-8 character")
     if len(raw) <= max_bytes:
         return [text]
     chunks: list[str] = []
     start = 0
     while start < len(raw):
         end = min(start + max_bytes, len(raw))
-        while end > start and (raw[end - 1] & 0xC0) == 0x80:
+        while end < len(raw) and end > start and (raw[end] & 0xC0) == 0x80:
             end -= 1
-        if end == start:
-            end = min(start + max_bytes, len(raw))
-        chunks.append(raw[start:end].decode("utf-8", errors="replace"))
+        chunks.append(raw[start:end].decode("utf-8"))
         start = end
     return chunks
 
@@ -145,22 +148,42 @@ def stream_sqlite_shards(
     """Deterministically stream fact dicts from *.db in strict read-only mode."""
     dbs = sorted(glob.glob(str(shards_dir / "*.db")))
     fallback_now = int(time.time() * 1_000_000)
-    carried_cols = {"id", "title", "content", "timestamp", "created_at", "updated_at", "tags", "embedding"}
+    carried_cols = {
+        "id",
+        "title",
+        "content",
+        "timestamp",
+        "created_at",
+        "updated_at",
+        "tags",
+        "embedding",
+    }
     for db_path in dbs:
         ns = Path(db_path).stem
         conn = None
         try:
             conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
-            cols = {row[1].lower() for row in conn.execute("PRAGMA table_info(shards)").fetchall()}
+            cols = {
+                row[1].lower()
+                for row in conn.execute("PRAGMA table_info(shards)").fetchall()
+            }
             if "title" not in cols or "content" not in cols:
                 if skipped_dbs is not None:
-                    skipped_dbs.append({"db": Path(db_path).name, "reason": "missing shards(title, content)"})
+                    skipped_dbs.append(
+                        {
+                            "db": Path(db_path).name,
+                            "reason": "missing shards(title, content)",
+                        }
+                    )
                 continue
             if dropped_fields_out is not None:
                 dropped_fields_out.update(cols - carried_cols)
 
             id_col = "id" if "id" in cols else "rowid"
-            ts_col = next((c for c in ("timestamp", "created_at", "updated_at") if c in cols), None)
+            ts_col = next(
+                (c for c in ("timestamp", "created_at", "updated_at") if c in cols),
+                None,
+            )
             tags_col = "tags" if "tags" in cols else None
             emb_col = "embedding" if "embedding" in cols else None
             sql = (
@@ -192,16 +215,22 @@ def stream_sqlite_shards(
                     vecs = [(f"nougen-embed-{len(emb)}", emb)] if emb else ()
                     parts = chunk_utf8(b, MAX_BODY_BYTES)
                     if len(parts) > 1 and chunked_shards is not None:
-                        chunked_shards.append({
-                            "db": ns,
-                            "row_id": str(row_id),
-                            "title": t[:120],
-                            "bytes": len(b.encode("utf-8")),
-                            "parts": len(parts),
-                        })
+                        chunked_shards.append(
+                            {
+                                "db": ns,
+                                "row_id": str(row_id),
+                                "title": t[:120],
+                                "bytes": len(b.encode("utf-8")),
+                                "parts": len(parts),
+                            }
+                        )
                     t_safe = chunk_utf8(t, 960)[0]
                     for pi, part in enumerate(parts):
-                        pt = f"{t_safe} [part {pi + 1}/{len(parts)}]" if len(parts) > 1 else chunk_utf8(t, 1024)[0]
+                        pt = (
+                            f"{t_safe} [part {pi + 1}/{len(parts)}]"
+                            if len(parts) > 1
+                            else chunk_utf8(t, 1024)[0]
+                        )
                         yield {
                             "ns": ns,
                             "title": pt,
@@ -214,7 +243,9 @@ def stream_sqlite_shards(
                         }
         except Exception as exc:
             if skipped_dbs is not None:
-                skipped_dbs.append({"db": Path(db_path).name, "reason": f"{type(exc).__name__}: {exc}"})
+                skipped_dbs.append(
+                    {"db": Path(db_path).name, "reason": f"{type(exc).__name__}: {exc}"}
+                )
         finally:
             if conn is not None:
                 conn.close()
@@ -248,8 +279,12 @@ def cmd_import(
             desc="Migrating to NGS",
             unit="fact",
         ):
-            digest.update(f"{item['ns']}\0{item['title']}\0{item['body']}\n".encode("utf-8"))
-            total_bytes += len(item["title"].encode("utf-8")) + len(item["body"].encode("utf-8"))
+            digest.update(
+                f"{item['ns']}\0{item['title']}\0{item['body']}\n".encode("utf-8")
+            )
+            total_bytes += len(item["title"].encode("utf-8")) + len(
+                item["body"].encode("utf-8")
+            )
             batch.append(item)
             if len(batch) >= batch_size:
                 vault.remember_many(batch, no_sync=True)
@@ -277,17 +312,29 @@ def cmd_import(
         "facts_written": total_rows,
         "payload_bytes": total_bytes,
         "projection_sha256": digest.hexdigest(),
-        "carried_fields": ["ns", "title", "body", "t_event", "tags", "embedding", "src:<ns>:<id>"],
+        "carried_fields": [
+            "ns",
+            "title",
+            "body",
+            "t_event",
+            "tags",
+            "embedding",
+            "src:<ns>:<id>",
+        ],
         "dropped_fields": sorted(dropped_fields),
         "chunked_shards": chunked_shards,
         "skipped_dbs": skipped_dbs,
         "ngs_verify": verified,
         "index_rebuilt": index_rebuilt,
         "elapsed_ms": round(elapsed_ms, 2),
-        "throughput_facts_per_sec": round(total_rows / (elapsed_ms / 1000.0), 1) if elapsed_ms > 0 else 0.0,
+        "throughput_facts_per_sec": round(total_rows / (elapsed_ms / 1000.0), 1)
+        if elapsed_ms > 0
+        else 0.0,
         "stats": stats,
     }
-    (out_vault / "migration_receipt.json").write_text(json.dumps(receipt, indent=2), encoding="utf-8")
+    (out_vault / "migration_receipt.json").write_text(
+        json.dumps(receipt, indent=2), encoding="utf-8"
+    )
     print(json.dumps(receipt, indent=2))
     return 0 if verified else 1
 
@@ -315,17 +362,28 @@ def cmd_export(
         out_sql.parent.mkdir(parents=True, exist_ok=True)
         sql_fh = out_sql.open("w", encoding="utf-8")
         sql_fh.write("BEGIN TRANSACTION;\n")
-        sql_fh.write("CREATE TABLE IF NOT EXISTS shards (id TEXT PRIMARY KEY, ns TEXT, title TEXT, content TEXT, tags TEXT, t_event INTEGER);\n")
+        sql_fh.write(
+            "CREATE TABLE IF NOT EXISTS shards (id TEXT PRIMARY KEY, ns TEXT, title TEXT, content TEXT, tags TEXT, t_event INTEGER);\n"
+        )
 
     count = 0
     with NgsVault(vault_dir, create=False, read_only=True, lib_path=lib_path) as vault:
         for row in vault.scan():
-            digest.update(f"{row['ns']}\0{row['title']}\0{row['body']}\n".encode("utf-8"))
+            digest.update(
+                f"{row['ns']}\0{row['title']}\0{row['body']}\n".encode("utf-8")
+            )
             tags_str = ",".join(row.get("tags") or [])
             if conn:
                 conn.execute(
                     "INSERT OR REPLACE INTO shards (id, ns, title, content, tags, t_event) VALUES (?, ?, ?, ?, ?, ?)",
-                    (row["id"], row["ns"], row["title"], row["body"], tags_str, row["t_event"]),
+                    (
+                        row["id"],
+                        row["ns"],
+                        row["title"],
+                        row["body"],
+                        tags_str,
+                        row["t_event"],
+                    ),
                 )
             if sql_fh:
                 sql_fh.write(
@@ -343,14 +401,19 @@ def cmd_export(
         sql_fh.close()
 
     elapsed_ms = (time.perf_counter() - t0) * 1000.0
-    print(json.dumps({
-        "vault_dir": str(vault_dir),
-        "rows_exported": count,
-        "projection_sha256": digest.hexdigest(),
-        "out_db": str(out_db) if out_db else None,
-        "out_sql": str(out_sql) if out_sql else None,
-        "elapsed_ms": round(elapsed_ms, 2),
-    }, indent=2))
+    print(
+        json.dumps(
+            {
+                "vault_dir": str(vault_dir),
+                "rows_exported": count,
+                "projection_sha256": digest.hexdigest(),
+                "out_db": str(out_db) if out_db else None,
+                "out_sql": str(out_sql) if out_sql else None,
+                "elapsed_ms": round(elapsed_ms, 2),
+            },
+            indent=2,
+        )
+    )
     return 0
 
 
@@ -365,47 +428,78 @@ def cmd_verify_parity(vault_dir: Path, lib_path: str | None = None) -> int:
     with NgsVault(vault_dir, create=False, read_only=True, lib_path=lib_path) as vault:
         verified = vault.verify()
         for row in vault.scan():
-            digest.update(f"{row['ns']}\0{row['title']}\0{row['body']}\n".encode("utf-8"))
+            digest.update(
+                f"{row['ns']}\0{row['title']}\0{row['body']}\n".encode("utf-8")
+            )
             count += 1
     actual_sha = digest.hexdigest()
-    ok = verified and count == receipt["facts_written"] and actual_sha == receipt["projection_sha256"]
-    print(json.dumps({
-        "parity_ok": ok,
-        "ngs_verify": verified,
-        "expected_facts": receipt["facts_written"],
-        "actual_facts": count,
-        "expected_sha256": receipt["projection_sha256"],
-        "actual_sha256": actual_sha,
-    }, indent=2))
+    ok = (
+        verified
+        and count == receipt["facts_written"]
+        and actual_sha == receipt["projection_sha256"]
+    )
+    print(
+        json.dumps(
+            {
+                "parity_ok": ok,
+                "ngs_verify": verified,
+                "expected_facts": receipt["facts_written"],
+                "actual_facts": count,
+                "expected_sha256": receipt["projection_sha256"],
+                "actual_sha256": actual_sha,
+            },
+            indent=2,
+        )
+    )
     return 0 if ok else 1
 
 
 def main() -> int:
-    p = argparse.ArgumentParser(prog="migrate_sqlite", description="SQLite <-> NGS Migration Engine")
+    p = argparse.ArgumentParser(
+        prog="migrate_sqlite", description="SQLite <-> NGS Migration Engine"
+    )
     sub = p.add_subparsers(dest="cmd", required=True)
 
-    p_imp = sub.add_parser("import", help="Stream ~/.nougen/shards/*.db into an NGS vault with SHA-256 receipt")
-    p_imp.add_argument("--shards-dir", type=Path, default=Path.home() / ".nougen" / "shards")
+    p_imp = sub.add_parser(
+        "import",
+        help="Stream ~/.nougen/shards/*.db into an NGS vault with SHA-256 receipt",
+    )
+    p_imp.add_argument(
+        "--shards-dir", type=Path, default=Path.home() / ".nougen" / "shards"
+    )
     p_imp.add_argument("--out", type=Path, required=True)
     p_imp.add_argument("--batch-size", type=int, default=250)
     p_imp.add_argument("--limit-per-db", type=int, default=0)
     p_imp.add_argument("--lib", type=str, default=None)
 
-    p_exp = sub.add_parser("export", help="Export an NGS vault to SQLite .db and/or ANSI .sql")
+    p_exp = sub.add_parser(
+        "export", help="Export an NGS vault to SQLite .db and/or ANSI .sql"
+    )
     p_exp.add_argument("--vault", type=Path, required=True)
     p_exp.add_argument("--out-db", type=Path, default=None)
     p_exp.add_argument("--out-sql", type=Path, default=None)
     p_exp.add_argument("--lib", type=str, default=None)
 
-    p_ver = sub.add_parser("verify-parity", help="Verify projection SHA-256 + row count against migration_receipt.json")
+    p_ver = sub.add_parser(
+        "verify-parity",
+        help="Verify projection SHA-256 + row count against migration_receipt.json",
+    )
     p_ver.add_argument("--vault", type=Path, required=True)
     p_ver.add_argument("--lib", type=str, default=None)
 
     args = p.parse_args()
     if args.cmd == "import":
-        return cmd_import(args.shards_dir, args.out, batch_size=args.batch_size, limit_per_db=args.limit_per_db, lib_path=args.lib)
+        return cmd_import(
+            args.shards_dir,
+            args.out,
+            batch_size=args.batch_size,
+            limit_per_db=args.limit_per_db,
+            lib_path=args.lib,
+        )
     if args.cmd == "export":
-        return cmd_export(args.vault, out_db=args.out_db, out_sql=args.out_sql, lib_path=args.lib)
+        return cmd_export(
+            args.vault, out_db=args.out_db, out_sql=args.out_sql, lib_path=args.lib
+        )
     return cmd_verify_parity(args.vault, lib_path=args.lib)
 
 

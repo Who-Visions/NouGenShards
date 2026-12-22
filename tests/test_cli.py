@@ -76,6 +76,14 @@ class TestCLI(unittest.TestCase):
                 "KNOWLEDGE", "Test content", "Test content", ["tag1", "tag2"], embedding=None, domain_key=None
             )
 
+    @patch('nougen_shards.cli.shards.capture')
+    def test_cmd_add_json_reports_capture_result(self, mock_capture):
+        args = MagicMock(stdin=False, content="Test content", tags=None, embed=False, domain=None, json=True)
+        mock_capture.return_value = {"captured": False, "reason": "error"}
+        with patch('sys.stdout', new=io.StringIO()) as fake_out:
+            cli.cmd_add(args)
+        self.assertEqual(json.loads(fake_out.getvalue()), {"captured": False, "reason": "error"})
+
     @patch('nougen_shards.cli.federation.federated_retrieve')
     def test_cmd_search(self, mock_retrieve):
         """Test the search command."""
