@@ -1,0 +1,14 @@
+[
+  {"prompt":"double jump","terms":["double jump"]},
+  {"prompt":"parry window","terms":["parry window"]},
+  {"prompt":"minimap","terms":["minimap"]},
+  {"prompt":"cooldown indicator","terms":["cooldown indicator"]},
+  {"prompt":"target lock","terms":["target lock"]},
+  {"prompt":"sprint stamina","terms":["sprint stamina"]},
+  {"prompt":"combo window","terms":["combo window"]},
+  {"prompt":"save state","terms":["save state"]},
+  {"prompt":"wall jump","terms":["wall jump"]},
+  {"prompt":"dynamic difficulty","terms":["dynamic difficulty"]},
+  {"prompt":"make the character bounce off walls to climb up a shaft","terms":["wall jump"]},
+  {"prompt":"adjust the difficulty automatically if the player keeps losing","terms":["dynamic difficulty"]}
+]

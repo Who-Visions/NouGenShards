@@ -2646,6 +2646,27 @@ def cmd_facts(args):
     print(json.dumps(receipt, indent=2, sort_keys=True))
 
 
+def cmd_translate(args):
+    """Render a glossary-validated working prompt."""
+    from .translate import TranslationError, translate
+
+    try:
+        result = translate(args.prompt, domain=args.domain, provider=args.provider)
+    except TranslationError as exc:
+        print(f"nougen translate: {exc}", file=sys.stderr)
+        raise SystemExit(2) from exc
+    if args.json:
+        print(json.dumps(result, ensure_ascii=False))
+    else:
+        print(result["rewritten_prompt"])
+        for item in result["terms"]:
+            print(f"- {item['rough_phrase']} → {item['term']}: {item['meaning']}")
+        for item in result["open_questions"]:
+            print(f"Question: {item}")
+        for item in result["show_dont_tell"]:
+            print(f"Reference: {item}")
+
+
 def get_parser():
 
 
@@ -2654,6 +2675,12 @@ def get_parser():
     parser = argparse.ArgumentParser(prog="nougen", description="NouGenShards CLI — Powered by NouGenAi")
     parser.add_argument("--version", action="version", version=f"NouGenShards v{VERSION} (Powered by NouGenAi)")
     subparsers = parser.add_subparsers(dest="command")
+
+    p_translate = subparsers.add_parser("translate", help="Translate rough prompts with the local glossary")
+    p_translate.add_argument("prompt")
+    p_translate.add_argument("--domain", default="game-dev")
+    p_translate.add_argument("--json", action="store_true")
+    p_translate.add_argument("--provider", choices=["mock", "ollama", "openai-compatible"], default="mock")
 
     p_init = subparsers.add_parser("init", help="Bootstrap substrate and onboard")
     p_init.add_argument("--defaults", action="store_true",
@@ -5141,6 +5168,9 @@ def main():
         else:
             sys.exit(lane_completion.run(lane_args.task, lane_args.job, timeout=lane_args.timeout, to=lane_args.to, relay=lane_args.relay))
         return
+    if sys.argv[1] == "tool":
+        from . import tool_scaffold
+        sys.exit(tool_scaffold.main(sys.argv[2:]))
     if sys.argv[1] == "cf":
         cmd_cf(argparse.Namespace(command="cf", cf_args=sys.argv[2:]))
         return
@@ -5199,7 +5229,7 @@ def main():
 
     args = parser.parse_args()
     cmds = {
-        "init": cmd_init, "setup": cmd_setup, "add": cmd_add, "get": cmd_get, "search": cmd_search, "window": cmd_window, "assure": cmd_assure, "rd-accel": cmd_rd_accel, "subscribe": cmd_subscribe, "chat": cmd_chat,
+        "translate": cmd_translate, "init": cmd_init, "setup": cmd_setup, "add": cmd_add, "get": cmd_get, "search": cmd_search, "window": cmd_window, "assure": cmd_assure, "rd-accel": cmd_rd_accel, "subscribe": cmd_subscribe, "chat": cmd_chat,
         "auth": cmd_auth, "mark": cmd_mark, "recall-rate": cmd_recall_rate, "forget": cmd_forget, "recall-hook": cmd_recall_hook, "embed": cmd_embed, "transport": cmd_transport, "status": cmd_status, "models": cmd_models, "ctx": cmd_ctx,
         "config": cmd_config, "connect": cmd_connect, "hook": cmd_hook, "ingest": cmd_ingest,
         "import-chatgpt": lambda a: sys.exit(a.func(a)),

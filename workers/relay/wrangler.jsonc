@@ -12,7 +12,9 @@
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["RelaySession"] }],
   // Fill with `wrangler kv namespace create RELAY_AUTH` output before deploying.
   "kv_namespaces": [{ "binding": "RELAY_AUTH", "id": "818a2f89d45744b2acb49e3eefdc132d" }],
-  "vars": { "RELAY_HOST_SUFFIX": "", "RELAY_REQUEST_TIMEOUT_MS": "30000", "RELAY_MAX_BODY_BYTES": "8388608" },
+  // /mcp forwards relay_* tool calls to the fleet connector over this binding (mcp.js).
+  "services": [{ "binding": "FLEET", "service": "nougen-fleet-mcp" }],
+  "vars": { "RELAY_HOST_SUFFIX": "", "RELAY_REQUEST_TIMEOUT_MS": "30000", "RELAY_MAX_BODY_BYTES": "8388608", "FLEET_ISSUER": "https://shards.nougenai.com", "RELAY_MCP_TIMEOUT_MS": "60000" },
   "observability": { "enabled": true },
   "env": {
     "production": {
@@ -20,7 +22,8 @@
       "workers_dev": false,
       "durable_objects": { "bindings": [{ "name": "RELAY", "class_name": "RelaySession" }] },
       "kv_namespaces": [{ "binding": "RELAY_AUTH", "id": "818a2f89d45744b2acb49e3eefdc132d" }],
-      "vars": { "RELAY_HOST_SUFFIX": "", "RELAY_REQUEST_TIMEOUT_MS": "30000", "RELAY_MAX_BODY_BYTES": "8388608" },
+      "services": [{ "binding": "FLEET", "service": "nougen-fleet-mcp" }],
+      "vars": { "RELAY_HOST_SUFFIX": "", "RELAY_REQUEST_TIMEOUT_MS": "30000", "RELAY_MAX_BODY_BYTES": "8388608", "FLEET_ISSUER": "https://shards.nougenai.com", "RELAY_MCP_TIMEOUT_MS": "60000" },
       "observability": { "enabled": true },
       "routes": [
         { "pattern": "relay.nougenai.com", "custom_domain": true }
