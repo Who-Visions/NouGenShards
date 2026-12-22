@@ -932,6 +932,39 @@ def vault_list() -> list:
     return out
 
 
+@node_mcp.tool()
+async def tool_search(query: str, limit: int = 5) -> str:
+    """Find registered tools by purpose; use tool_describe for their schemas."""
+    from nougen_shards.mcp import _catalog_index
+    from nougen_shards.tool_catalog import ToolIndex
+    index = await _catalog_index(node_mcp)
+    tenant_id = core.active_tenant_id()
+    if tenant_id != tenant_policy.OWNER_TENANT_ID:
+        index = ToolIndex(index.describe(name) for name in index.names()
+                          if tenant_policy.allowed_for(tenant_id, name))
+    return json.dumps({"total_tools": len(index), "matches": index.search(query, limit)})
+
+
+@node_mcp.tool()
+async def tool_describe(name: str) -> str:
+    """Return one registered tool's description and input schema."""
+    from nougen_shards.mcp import _catalog_index
+    tenant_id = core.active_tenant_id()
+    found = ((await _catalog_index(node_mcp)).describe(name)
+             if tenant_policy.allowed_for(tenant_id, name) else None)
+    return json.dumps(found if found is not None else {"error": f"no tool named '{name}'; use tool_search"})
+
+
+@node_mcp.tool()
+async def tool_call(name: str, arguments: dict | None = None) -> str:
+    """Run a tool by exact name after finding it with tool_search."""
+    from nougen_shards.tool_catalog import META_TOOLS
+    if name in META_TOOLS:
+        raise ValueError("discovery tools must be called directly")
+    result = await node_mcp.call_tool(name, arguments or {})
+    return str(result)
+
+
 _mcp_asgi = node_mcp.streamable_http_app(
     # Stateless JSON mode: every request is self-contained, which suits a
     # Space that may cold-start between calls.
@@ -5250,8 +5283,10 @@ class _TenantListingFilter:
     def _filter_rpc(obj, tenant_id):
         if (isinstance(obj, dict) and isinstance(obj.get("result"), dict)
                 and isinstance(obj["result"].get("tools"), list)):
-            obj["result"]["tools"] = tenant_policy.filter_tool_listing(
-                obj["result"]["tools"], tenant_id)
+            from nougen_shards.tool_catalog import META_TOOLS
+            obj["result"]["tools"] = [tool for tool in obj["result"]["tools"]
+                if tool.get("name") in META_TOOLS or
+                tenant_policy.allowed_for(tenant_id, tool.get("name"))]
         return obj
 
     def _rewrite(self, body: bytes, content_type: str) -> bytes:
@@ -5430,6 +5465,15 @@ class _TokenGatedMCP:
                         await self._reject(send, 403, "tools/call params must be an object")
                         return
                     name = params.get("name")
+                    if name == "tool_call":
+                        from nougen_shards.mcp_lazy_tools import _unwrap
+                        rewritten, refusal = _unwrap(call)
+                        if refusal is not None:
+                            await self._reject(send, 403, refusal["error"]["message"])
+                            return
+                        name = rewritten["params"]["name"]
+                    elif name in ("tool_search", "tool_describe"):
+                        continue
                     if not tenant_policy.allowed_for(tenant.tenant_id, name):
                         await self._reject(send, 403, f"tool {name} is not available to this identity")
                         return
@@ -5530,7 +5574,10 @@ NODE_PLUGINS = _load_node_plugins(app, node_mcp, ctx={
 # Host scope inside the token gate: auth runs first, then a purpose-built
 # hostname (msgs.nougenai.com) sees only its own tools. See mcp_host_scope.py.
 from nougen_shards.mcp_host_scope import HostScopedMCP as _HostScopedMCP
-app.mount("/mcp", _TokenGatedMCP(_HostScopedMCP(_mcp_asgi)))
+# Lazy tool surface (opt-in per host via NOUGEN_MCP_LAZY_HOSTS) wraps the scoped
+# app, so a tool_call is judged by host scope under the real tool's name.
+from nougen_shards.mcp_lazy_tools import LazyToolsMCP as _LazyToolsMCP
+app.mount("/mcp", _TokenGatedMCP(_LazyToolsMCP(_HostScopedMCP(_mcp_asgi))))
 # Added as middleware, not as a wrapper around `app`: the middleware stack runs
 # ahead of the router (which is what 404s the bare path) while `app` stays a
 # FastAPI instance for every route registered after this line.

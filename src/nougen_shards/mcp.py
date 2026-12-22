@@ -361,6 +361,59 @@ def recall_layered(query: str, token_budget: int = 1200) -> str:
     )
 
 
+_catalog_cache = {}
+
+
+async def _catalog_index(server=None):
+    """Index a server's live registry, refreshing when its descriptors change."""
+    from nougen_shards.tool_catalog import ToolIndex  # pylint: disable=import-outside-toplevel
+    server = mcp if server is None else server
+    tools = await server.list_tools()
+    descriptors = [
+        {"name": t.name, "description": t.description,
+         "inputSchema": getattr(t, "input_schema", None) or getattr(t, "inputSchema", None)}
+        for t in tools
+    ]
+    fingerprint = json.dumps(descriptors, sort_keys=True, default=str)
+    cached = _catalog_cache.get(id(server))
+    if cached is None or cached[0] is not server or cached[1] != fingerprint:
+        cached = (server, fingerprint, ToolIndex(descriptors))
+        _catalog_cache[id(server)] = cached
+    return cached[2]
+
+
+@mcp.tool()
+async def tool_search(query: str, limit: int = 5) -> str:
+    """
+    Find tools of this server by what they do. Returns one line per match
+    (name and summary) as JSON; load a schema with tool_describe, run with tool_call.
+    Plain keyword ranking, no model call.
+
+    Args:
+        query: What you want to do, e.g. "relay handoff" or "search shards".
+        limit: Max matches, 1-20.
+    """
+    import json as _json  # pylint: disable=import-outside-toplevel
+    idx = await _catalog_index()
+    return _json.dumps({"total_tools": len(idx), "matches": idx.search(query, limit)})
+
+
+@mcp.tool()
+async def tool_describe(name: str) -> str:
+    """
+    Full description and input schema for one tool, as JSON. Use the exact name
+    from tool_search.
+
+    Args:
+        name: Tool name.
+    """
+    import json as _json  # pylint: disable=import-outside-toplevel
+    found = (await _catalog_index()).describe(name)
+    if found is None:
+        return _json.dumps({"error": f"no tool named '{name}'; use tool_search"})
+    return _json.dumps(found)
+
+
 @mcp.tool()
 def mark_utility(shard_id: int, worked: bool, db_index: Optional[int] = None) -> str:
     """

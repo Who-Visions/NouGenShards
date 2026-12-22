@@ -29,6 +29,9 @@ TENANT_SCOPED: frozenset[str] = frozenset({
     "substrate_coverage", "recall_window", "shard_amend", "shard_retract", "shard_forget",
     "recall_graph", "temporal_query", "recall_layered", "recall_related", "link_shards",
     "node_status",
+    # progressive disclosure: discovery is filtered to the tenant set and tool_call is
+    # authorized by the REWRITTEN underlying tool name at the HTTP gate (app.py)
+    "tool_search", "tool_describe", "tool_call",
     # keymaker vault (active_home()/secrets)
     "vault_put", "vault_list",
     # prospective memory (active_vault_dir()/destinies.db)
@@ -45,6 +48,8 @@ TENANT_SCOPED: frozenset[str] = frozenset({
     "evidence_assure", "evaluate_evidence_template", "evaluate_quota",
     "nougen_translate_response",
     "list_skills", "load_skill", "apply_skills", "nougen_skill_search", "nougen_skill_get",
+    # discovery filters to allowed tools; dispatch authorizes the rewritten target name
+    "tool_search", "tool_describe", "tool_call",
     # outcome counts and field notes live in active_vault_dir()/skill_playbook.db
     "mark_skill",
 })
