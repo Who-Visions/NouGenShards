@@ -1,0 +1,21 @@
+[
+  {"prompt":"a Dodge Charger but make it not a Dodge Charger, more like a Buffalo","terms":["fictional vehicle design"]},
+  {"prompt":"mega cook","terms":[]},
+  {"prompt":"A Dodge Charger, but make it not a Dodge Charger. More like a Buffalo","terms":["fictional vehicle design"]},
+  {"prompt":"The Dodge Charger can dodge traffic","terms":[]},
+  {"prompt":"Dodge is a car brand","terms":[]},
+  {"prompt":"make the map feel more mega cook","terms":[]},
+  {"prompt":"mega cook hits feel heavy","terms":["hit-stop"]},
+  {"prompt":"I want him to roll, you know what I mean, I do shift key, like this","terms":["dodge roll"]},
+  {"prompt":"I want him to roll","terms":["dodge roll"]},
+  {"prompt":"can't get hit while rolling","terms":["invincibility frames"]},
+  {"prompt":"let me jump after ledge","terms":["coyote time"]},
+  {"prompt":"press jump before landing","terms":["jump buffering"]},
+  {"prompt":"make realistic bounced light","terms":["global illumination"]},
+  {"prompt":"switch between behaviors","terms":["state machine"]},
+  {"prompt":"button feels delayed","terms":["input latency"]},
+  {"prompt":"enemy pathfinding","terms":["navmesh"]},
+  {"prompt":"lower music during dialogue","terms":["audio ducking"]},
+  {"prompt":"stutter despite high fps","terms":["frame pacing"]},
+  {"prompt":"my idea is weird","terms":[]}
+]

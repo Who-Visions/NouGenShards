@@ -207,7 +207,7 @@ def test_mcp_control_plane_pareto_route_registered_call_path(client):
         "policy_weights_json": json.dumps(weights),
     })
     text = "".join(c.get("text", "") for c in result["content"])
-    assert '"chosen": "r1"' in text
+    assert json.loads(text)["chosen"] == "r1"
 
 
 def test_mcp_control_plane_adherence_evaluate_registered_call_path(client):
@@ -217,7 +217,7 @@ def test_mcp_control_plane_adherence_evaluate_registered_call_path(client):
         "observed_events_json": json.dumps([["a", "b"]]),
     })
     text = "".join(c.get("text", "") for c in result["content"])
-    assert '"coverage": 1.0' in text
+    assert json.loads(text)["coverage"] == 1.0
 
 
 def test_mcp_formal_verification_suite_registered_call_path(client):

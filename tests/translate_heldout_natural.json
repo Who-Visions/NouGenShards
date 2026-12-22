@@ -1,0 +1,114 @@
+[
+  {
+    "prompt": "the camera snaps through walls",
+    "terms": [
+      "camera collision"
+    ]
+  },
+  {
+    "prompt": "the screen to shake a tiny bit and freeze for a split second when a heavy punch connects",
+    "terms": [
+      "screen shake",
+      "hit-stop"
+    ]
+  },
+  {
+    "prompt": "let players change the text size and turn on high contrast colors",
+    "terms": [
+      "accessibility options"
+    ]
+  },
+  {
+    "prompt": "when the character walks on grass vs metal the footstep sounds should change",
+    "terms": [
+      "footstep audio"
+    ]
+  },
+  {
+    "prompt": "the boss should have a glowing red flash half a second before its laser fires",
+    "terms": [
+      "telegraph"
+    ]
+  },
+  {
+    "prompt": "if two players shoot each other at the same time online it should not feel unfair because of lag",
+    "terms": [
+      "lag compensation"
+    ]
+  },
+  {
+    "prompt": "the game drops frames whenever a bunch of enemies spawn at once",
+    "terms": [
+      "frame-rate target",
+      "spawn budget"
+    ]
+  },
+  {
+    "prompt": "enemies should patrol between rooms and chase me if they hear my footsteps",
+    "terms": [
+      "patrol route",
+      "hearing radius"
+    ]
+  },
+  {
+    "prompt": "make the UI bar smoothly drain down after I take damage instead of snapping",
+    "terms": [
+      "HUD",
+      "health bar"
+    ]
+  },
+  {
+    "prompt": "characters fall faster than they rise",
+    "terms": [
+      "fall multiplier"
+    ]
+  },
+  {
+    "prompt": "after dying restart at the last checkpoint",
+    "terms": [
+      "checkpoint"
+    ]
+  },
+  {
+    "prompt": "respawn at the checkpoint after death",
+    "terms": [
+      "spawn point"
+    ]
+  },
+  {
+    "prompt": "the camera goes through walls",
+    "terms": [
+      "camera collision"
+    ]
+  },
+  {
+    "prompt": "roll the credits",
+    "terms": []
+  },
+  {
+    "prompt": "roll to dodge a punch",
+    "terms": [
+      "dodge roll"
+    ]
+  },
+  {
+    "prompt": "let me increase font size for readability",
+    "terms": [
+      "accessibility options"
+    ]
+  },
+  {
+    "prompt": "guards patrol between rooms and hear player footsteps",
+    "terms": [
+      "patrol route",
+      "hearing radius"
+    ]
+  },
+  {
+    "prompt": "frames drop when many enemies spawn at once",
+    "terms": [
+      "frame-rate target",
+      "spawn budget"
+    ]
+  }
+]

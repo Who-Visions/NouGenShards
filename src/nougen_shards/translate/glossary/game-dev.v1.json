@@ -1,0 +1,1703 @@
+{
+  "domain": "game-dev",
+  "version": 1,
+  "terms": [
+    {
+      "term": "invincibility frames",
+      "meaning": "Brief frames when a character cannot take damage.",
+      "triggers": [
+        "i-frames",
+        "iframes",
+        "can't get hit while rolling",
+        "invincible while rolling",
+        "roll through attacks"
+      ],
+      "exclusions": []
+    },
+    {
+      "term": "dodge roll",
+      "meaning": "A movement action used to evade an attack.",
+      "triggers": [
+        "roll",
+        "dodge",
+        "dodge roll",
+        "roll to dodge",
+        "roll away from attacks",
+        "character rolls"
+      ],
+      "exclusions": [
+        "Dodge Charger",
+        "Dodge is a car brand",
+        "dodge traffic",
+        "roll the credits",
+        "roll credits"
+      ]
+    },
+    {
+      "term": "hit-stop",
+      "meaning": "A very brief pause on impact that makes a hit feel strong.",
+      "triggers": [
+        "hits feel heavy",
+        "impact pause",
+        "big impact",
+        "freeze for a split second when",
+        "pause for a split second on impact",
+        "brief freeze on impact",
+        "freeze briefly when a punch connects",
+        "momentary freeze on hit"
+      ],
+      "exclusions": [
+        "mega cook"
+      ]
+    },
+    {
+      "term": "coyote time",
+      "meaning": "A short grace period to jump after leaving a ledge.",
+      "triggers": [
+        "jump after ledge",
+        "late jump",
+        "walk off then jump",
+        "jump after I leave the ledge"
+      ],
+      "exclusions": []
+    },
+    {
+      "term": "jump buffering",
+      "meaning": "Remembering a jump input just before landing.",
+      "triggers": [
+        "press jump before landing",
+        "early jump input",
+        "jump just before landing"
+      ],
+      "exclusions": []
+    },
+    {
+      "term": "global illumination",
+      "meaning": "Lighting that includes light bounced between surfaces.",
+      "triggers": [
+        "realistic bounced light",
+        "light bounces",
+        "indirect lighting"
+      ],
+      "exclusions": []
+    },
+    {
+      "term": "state machine",
+      "meaning": "Explicit states and transitions for behavior.",
+      "triggers": [
+        "state machine",
+        "switch between behaviors",
+        "enemy behavior states"
+      ],
+      "exclusions": []
+    },
+    {
+      "term": "fictional vehicle design",
+      "meaning": "An original vehicle inspired by a broad type without copying a real brand.",
+      "triggers": [
+        "Dodge Charger but make it not a Dodge Charger",
+        "more like a Buffalo",
+        "not a Dodge Charger"
+      ],
+      "exclusions": []
+    },
+    {
+      "term": "input latency",
+      "meaning": "Time between player input and visible response.",
+      "triggers": [
+        "button feels delayed",
+        "input lag"
+      ],
+      "exclusions": []
+    },
+    {
+      "term": "animation cancel",
+      "meaning": "Interrupting one animation with another allowed action.",
+      "triggers": [
+        "cancel the animation",
+        "interrupt attack animation"
+      ],
+      "exclusions": []
+    },
+    {
+      "term": "recovery frames",
+      "meaning": "Time after an action before another action can begin.",
+      "triggers": [
+        "stuck after attacking",
+        "attack recovery"
+      ],
+      "exclusions": []
+    },
+    {
+      "term": "startup frames",
+      "meaning": "Time between starting an action and its active effect.",
+      "triggers": [
+        "attack windup",
+        "slow to start attack"
+      ],
+      "exclusions": []
+    },
+    {
+      "term": "active frames",
+      "meaning": "Frames during which an attack can connect.",
+      "triggers": [
+        "hitbox stays out",
+        "attack active time"
+      ],
+      "exclusions": []
+    },
+    {
+      "term": "hurtbox",
+      "meaning": "Region of a character that can receive hits.",
+      "triggers": [
+        "where character can be hit",
+        "damage region"
+      ],
+      "exclusions": []
+    },
+    {
+      "term": "hitbox",
+      "meaning": "Region used to detect an attack hit.",
+      "triggers": [
+        "attack collision box",
+        "where attack hits"
+      ],
+      "exclusions": []
+    },
+    {
+      "term": "knockback",
+      "meaning": "Movement caused by being hit.",
+      "triggers": [
+        "push enemy back",
+        "fly back on hit",
+        "push the bad guy back when hit"
+      ],
+      "exclusions": []
+    },
+    {
+      "term": "stagger",
+      "meaning": "A temporary interruption caused by a hit.",
+      "triggers": [
+        "stun on hit",
+        "flinch on hit"
+      ],
+      "exclusions": []
+    },
+    {
+      "term": "poise",
+      "meaning": "Resistance to interruption by hits.",
+      "triggers": [
+        "resist stagger",
+        "keep attacking when hit"
+      ],
+      "exclusions": []
+    },
+    {
+      "term": "telegraph",
+      "meaning": "Readable cue before an action occurs.",
+      "triggers": [
+        "warn before attack",
+        "signal the attack",
+        "warn me before the boss attacks",
+        "flash before its laser fires",
+        "flash before the attack",
+        "glow before firing",
+        "warning flash before attack",
+        "signal before firing",
+        "warn before firing",
+        "flash half a second before",
+        "glowing red flash before",
+        "flash before its laser",
+        "flash before the laser"
+      ],
+      "exclusions": []
+    },
+    {
+      "term": "anticipation",
+      "meaning": "Preparatory motion that makes an action readable.",
+      "triggers": [
+        "wind up animation",
+        "prepare the motion"
+      ],
+      "exclusions": []
+    },
+    {
+      "term": "follow-through",
+      "meaning": "Motion continuing after the main action.",
+      "triggers": [
+        "motion after hit",
+        "finish the swing"
+      ],
+      "exclusions": []
+    },
+    {
+      "term": "screen shake",
+      "meaning": "Brief camera movement to emphasize an event.",
+      "triggers": [
+        "camera shakes",
+        "shake on impact",
+        "screen shake",
+        "screen to shake",
+        "screen shakes",
+        "shake the screen",
+        "screen should shake"
+      ],
+      "exclusions": []
+    },
+    {
+      "term": "camera easing",
+      "meaning": "Smooth acceleration and deceleration of camera motion.",
+      "triggers": [
+        "smooth camera movement",
+        "camera eases"
+      ],
+      "exclusions": []
+    },
+    {
+      "term": "field of view",
+      "meaning": "The angular width visible through the camera.",
+      "triggers": [
+        "wider camera view",
+        "fov",
+        "wider view"
+      ],
+      "exclusions": []
+    },
+    {
+      "term": "motion blur",
+      "meaning": "Blur from movement across a rendered frame.",
+      "triggers": [
+        "blur when moving",
+        "motion blur"
+      ],
+      "exclusions": []
+    },
+    {
+      "term": "depth of field",
+      "meaning": "Focus effect that blurs near or far objects.",
+      "triggers": [
+        "blurry background",
+        "focus blur",
+        "background blurry when I aim"
+      ],
+      "exclusions": []
+    },
+    {
+      "term": "ambient occlusion",
+      "meaning": "Soft darkening where surfaces meet or block ambient light.",
+      "triggers": [
+        "contact shadows",
+        "ambient occlusion"
+      ],
+      "exclusions": []
+    },
+    {
+      "term": "volumetric lighting",
+      "meaning": "Visible light scattering through fog or particles.",
+      "triggers": [
+        "light beams in fog",
+        "god rays"
+      ],
+      "exclusions": []
+    },
+    {
+      "term": "bloom",
+      "meaning": "Glow around very bright image areas.",
+      "triggers": [
+        "bright glow",
+        "bloom"
+      ],
+      "exclusions": []
+    },
+    {
+      "term": "tone mapping",
+      "meaning": "Mapping scene brightness to displayable colors.",
+      "triggers": [
+        "filmic colors",
+        "tone mapping"
+      ],
+      "exclusions": []
+    },
+    {
+      "term": "physically based rendering",
+      "meaning": "Material shading based on physical surface properties.",
+      "triggers": [
+        "realistic materials",
+        "pbr"
+      ],
+      "exclusions": []
+    },
+    {
+      "term": "roughness",
+      "meaning": "Material property controlling how spread out reflections look.",
+      "triggers": [
+        "matte reflections",
+        "rough surface"
+      ],
+      "exclusions": []
+    },
+    {
+      "term": "normal map",
+      "meaning": "Texture that changes apparent surface direction for lighting.",
+      "triggers": [
+        "surface detail without geometry",
+        "normal map"
+      ],
+      "exclusions": []
+    },
+    {
+      "term": "level of detail",
+      "meaning": "Simpler representations used farther from the camera.",
+      "triggers": [
+        "simplify distant objects",
+        "lod",
+        "distant objects simpler"
+      ],
+      "exclusions": []
+    },
+    {
+      "term": "occlusion culling",
+      "meaning": "Skipping objects hidden behind other objects.",
+      "triggers": [
+        "don't render hidden objects",
+        "occlusion culling"
+      ],
+      "exclusions": []
+    },
+    {
+      "term": "frustum culling",
+      "meaning": "Skipping objects outside the camera view.",
+      "triggers": [
+        "don't render offscreen objects",
+        "frustum culling"
+      ],
+      "exclusions": []
+    },
+    {
+      "term": "frame pacing",
+      "meaning": "Consistency of time between displayed frames.",
+      "triggers": [
+        "uneven frames",
+        "stutter despite high fps",
+        "stutters even with high fps"
+      ],
+      "exclusions": []
+    },
+    {
+      "term": "fixed timestep",
+      "meaning": "Updating simulation at a stable time interval.",
+      "triggers": [
+        "fixed physics update",
+        "consistent physics timestep"
+      ],
+      "exclusions": []
+    },
+    {
+      "term": "interpolation",
+      "meaning": "Estimating values between known simulation states.",
+      "triggers": [
+        "smooth between physics frames",
+        "interpolate positions"
+      ],
+      "exclusions": []
+    },
+    {
+      "term": "client prediction",
+      "meaning": "Showing local input results before server confirmation.",
+      "triggers": [
+        "responsive online movement",
+        "predict local movement"
+      ],
+      "exclusions": []
+    },
+    {
+      "term": "server reconciliation",
+      "meaning": "Correcting predicted client state to authoritative server state.",
+      "triggers": [
+        "correct client prediction",
+        "server correction"
+      ],
+      "exclusions": []
+    },
+    {
+      "term": "rollback netcode",
+      "meaning": "Replaying recent simulation after delayed remote inputs arrive.",
+      "triggers": [
+        "rollback netcode",
+        "online fighting game latency"
+      ],
+      "exclusions": []
+    },
+    {
+      "term": "lag compensation",
+      "meaning": "Accounting for network delay when judging actions.",
+      "triggers": [
+        "hit despite latency",
+        "lag compensation",
+        "shoot each other at the same time online",
+        "unfair because of lag",
+        "online shots feel unfair due to lag",
+        "simultaneous shots online",
+        "hit registration with lag"
+      ],
+      "exclusions": []
+    },
+    {
+      "term": "navmesh",
+      "meaning": "Walkable-area representation for pathfinding.",
+      "triggers": [
+        "enemy pathfinding",
+        "walkable map",
+        "chase me between rooms",
+        "navigate between rooms while chasing",
+        "find a path to chase"
+      ],
+      "exclusions": []
+    },
+    {
+      "term": "behavior tree",
+      "meaning": "Hierarchical rules for selecting AI actions.",
+      "triggers": [
+        "ai behavior tree",
+        "enemy decision tree"
+      ],
+      "exclusions": []
+    },
+    {
+      "term": "line of sight",
+      "meaning": "Whether an unobstructed view exists between points.",
+      "triggers": [
+        "enemy can see player",
+        "visible to enemy",
+        "see me only when I'm visible"
+      ],
+      "exclusions": []
+    },
+    {
+      "term": "aggro radius",
+      "meaning": "Distance at which an enemy begins pursuing a target.",
+      "triggers": [
+        "enemy notices nearby player",
+        "enemy detection radius"
+      ],
+      "exclusions": []
+    },
+    {
+      "term": "spawn point",
+      "meaning": "Location where an entity appears.",
+      "triggers": [
+        "where player spawns",
+        "enemy spawn location",
+        "respawn at the checkpoint",
+        "respawn after dying",
+        "player respawns",
+        "where I respawn"
+      ],
+      "exclusions": []
+    },
+    {
+      "term": "checkpoint",
+      "meaning": "Saved progress location used after failure.",
+      "triggers": [
+        "restart from here",
+        "save point",
+        "restart at the last checkpoint",
+        "resume from the last checkpoint",
+        "return to the last save point",
+        "restart after dying"
+      ],
+      "exclusions": []
+    },
+    {
+      "term": "procedural generation",
+      "meaning": "Creating content from rules or seeds.",
+      "triggers": [
+        "generate levels randomly",
+        "procedural levels"
+      ],
+      "exclusions": []
+    },
+    {
+      "term": "seed",
+      "meaning": "Value that makes procedural results repeatable.",
+      "triggers": [
+        "same random map again",
+        "generation seed"
+      ],
+      "exclusions": []
+    },
+    {
+      "term": "tilemap",
+      "meaning": "Level layout assembled from a grid of tiles.",
+      "triggers": [
+        "grid based level",
+        "tile map"
+      ],
+      "exclusions": []
+    },
+    {
+      "term": "collision layer",
+      "meaning": "Category controlling which objects can collide.",
+      "triggers": [
+        "collision groups",
+        "ignore collision between"
+      ],
+      "exclusions": []
+    },
+    {
+      "term": "trigger volume",
+      "meaning": "Invisible region that fires an event when entered.",
+      "triggers": [
+        "enter area to trigger",
+        "invisible event zone"
+      ],
+      "exclusions": []
+    },
+    {
+      "term": "particle system",
+      "meaning": "Many small animated elements for effects.",
+      "triggers": [
+        "sparks and smoke",
+        "particle effects"
+      ],
+      "exclusions": []
+    },
+    {
+      "term": "audio ducking",
+      "meaning": "Temporarily lowering one sound when another needs focus.",
+      "triggers": [
+        "lower music during dialogue",
+        "duck the music",
+        "music quieter when people talk"
+      ],
+      "exclusions": []
+    },
+    {
+      "term": "spatial audio",
+      "meaning": "Sound positioned in the game world.",
+      "triggers": [
+        "sound comes from direction",
+        "3d sound",
+        "sound in the direction of the monster"
+      ],
+      "exclusions": []
+    },
+    {
+      "term": "dynamic range",
+      "meaning": "Difference between quiet and loud audio.",
+      "triggers": [
+        "quiet and loud sounds",
+        "audio dynamic range"
+      ],
+      "exclusions": []
+    },
+    {
+      "term": "diegetic UI",
+      "meaning": "Interface information presented inside the game world.",
+      "triggers": [
+        "ui inside game world",
+        "in world interface"
+      ],
+      "exclusions": []
+    },
+    {
+      "term": "accessibility options",
+      "meaning": "Settings that help players with different needs.",
+      "triggers": [
+        "colorblind settings",
+        "remap controls",
+        "subtitle options",
+        "change the text size",
+        "adjust text size",
+        "larger text",
+        "high contrast colors",
+        "high contrast mode",
+        "increase font size",
+        "resize the text"
+      ],
+      "exclusions": []
+    },
+    {
+      "term": "save state",
+      "meaning": "Stored game data needed to resume play.",
+      "triggers": [
+        "save game progress",
+        "resume game state"
+      ],
+      "exclusions": []
+    },
+    {
+      "term": "gravity scale",
+      "meaning": "Strength of gravity applied to a character.",
+      "triggers": [
+        "gravity scale",
+        "gravity is too weak"
+      ],
+      "exclusions": [
+        "not gravity scale"
+      ]
+    },
+    {
+      "term": "fall multiplier",
+      "meaning": "Extra gravity applied while falling.",
+      "triggers": [
+        "fall multiplier",
+        "fall faster than rise",
+        "fall faster than they rise",
+        "falls faster than it rises",
+        "descending faster than ascending",
+        "faster on the way down"
+      ],
+      "exclusions": [
+        "not fall multiplier"
+      ]
+    },
+    {
+      "term": "acceleration curve",
+      "meaning": "How quickly movement reaches its target speed.",
+      "triggers": [
+        "acceleration curve",
+        "takes too long to speed up"
+      ],
+      "exclusions": [
+        "not acceleration curve"
+      ]
+    },
+    {
+      "term": "camera smoothing",
+      "meaning": "Filtering camera motion while following a target.",
+      "triggers": [
+        "camera smoothing",
+        "camera follows too sharply"
+      ],
+      "exclusions": [
+        "not camera smoothing"
+      ]
+    },
+    {
+      "term": "camera collision",
+      "meaning": "Keeping the camera from passing through level geometry.",
+      "triggers": [
+        "camera clips through walls",
+        "camera collision",
+        "camera snaps through walls",
+        "camera goes through walls",
+        "camera passes through walls",
+        "camera moves through walls",
+        "camera cuts through walls",
+        "camera clips into walls"
+      ],
+      "exclusions": [
+        "not camera collision"
+      ]
+    },
+    {
+      "term": "impact audio",
+      "meaning": "Sounds timed to a collision or hit.",
+      "triggers": [
+        "impact audio",
+        "hit sound effects"
+      ],
+      "exclusions": [
+        "not impact audio"
+      ]
+    },
+    {
+      "term": "cinematic lighting",
+      "meaning": "Lighting composed to direct attention and mood.",
+      "triggers": [
+        "cinematic lighting",
+        "dramatic shot lighting"
+      ],
+      "exclusions": [
+        "not cinematic lighting"
+      ]
+    },
+    {
+      "term": "color grading",
+      "meaning": "Adjusting the image palette and contrast consistently.",
+      "triggers": [
+        "color grading",
+        "grade the colors"
+      ],
+      "exclusions": [
+        "not color grading"
+      ]
+    },
+    {
+      "term": "perception limits",
+      "meaning": "Rules restricting what an AI agent can sense.",
+      "triggers": [
+        "perception limits",
+        "enemy knows where I am through walls"
+      ],
+      "exclusions": [
+        "not perception limits"
+      ]
+    },
+    {
+      "term": "reaction time",
+      "meaning": "Delay before an AI responds to new information.",
+      "triggers": [
+        "reaction time",
+        "enemy reacts instantly"
+      ],
+      "exclusions": [
+        "not reaction time"
+      ]
+    },
+    {
+      "term": "frame-rate target",
+      "meaning": "Desired number of frames rendered per second.",
+      "triggers": [
+        "frame-rate target",
+        "target 60 fps",
+        "game drops frames",
+        "drops frames",
+        "frame rate drops",
+        "frames drop"
+      ],
+      "exclusions": [
+        "not frame-rate target"
+      ]
+    },
+    {
+      "term": "draw calls",
+      "meaning": "Commands submitting objects for rendering.",
+      "triggers": [
+        "draw calls",
+        "too many render submissions"
+      ],
+      "exclusions": [
+        "not draw calls"
+      ]
+    },
+    {
+      "term": "profiling",
+      "meaning": "Measuring runtime costs to find bottlenecks.",
+      "triggers": [
+        "profiling",
+        "profile the game",
+        "find what causes frame drops",
+        "measure performance bottlenecks",
+        "profile frame drops"
+      ],
+      "exclusions": [
+        "not profiling"
+      ]
+    },
+    {
+      "term": "jump height",
+      "meaning": "Maximum vertical distance of a jump.",
+      "triggers": [
+        "jump height",
+        "jump higher"
+      ],
+      "exclusions": [
+        "not jump height"
+      ]
+    },
+    {
+      "term": "variable jump height",
+      "meaning": "Jump height controlled by how long the button is held.",
+      "triggers": [
+        "hold jump to go higher",
+        "variable jump height"
+      ],
+      "exclusions": [
+        "not variable jump height"
+      ]
+    },
+    {
+      "term": "air control",
+      "meaning": "Ability to steer a character while airborne.",
+      "triggers": [
+        "air control",
+        "steer in the air"
+      ],
+      "exclusions": [
+        "not air control"
+      ]
+    },
+    {
+      "term": "ground friction",
+      "meaning": "Rate at which ground movement slows.",
+      "triggers": [
+        "ground friction",
+        "slide on the ground"
+      ],
+      "exclusions": [
+        "not ground friction"
+      ]
+    },
+    {
+      "term": "dashing",
+      "meaning": "Short burst of movement.",
+      "triggers": [
+        "dash forward",
+        "quick dash"
+      ],
+      "exclusions": [
+        "not dashing"
+      ]
+    },
+    {
+      "term": "wall jump",
+      "meaning": "Jumping from contact with a wall.",
+      "triggers": [
+        "wall jump",
+        "jump off walls"
+      ],
+      "exclusions": [
+        "not wall jump"
+      ]
+    },
+    {
+      "term": "wall slide",
+      "meaning": "Controlled descent along a wall.",
+      "triggers": [
+        "wall slide",
+        "slide down a wall"
+      ],
+      "exclusions": [
+        "not wall slide"
+      ]
+    },
+    {
+      "term": "double jump",
+      "meaning": "Second jump while airborne.",
+      "triggers": [
+        "double jump",
+        "jump again in the air"
+      ],
+      "exclusions": [
+        "not double jump"
+      ]
+    },
+    {
+      "term": "mantling",
+      "meaning": "Climbing onto a reachable ledge.",
+      "triggers": [
+        "mantle ledge",
+        "climb onto ledge"
+      ],
+      "exclusions": [
+        "not mantling"
+      ]
+    },
+    {
+      "term": "sprint stamina",
+      "meaning": "Resource limiting sustained sprinting.",
+      "triggers": [
+        "sprint stamina",
+        "running drains stamina"
+      ],
+      "exclusions": [
+        "not sprint stamina"
+      ]
+    },
+    {
+      "term": "root motion",
+      "meaning": "Character movement driven by animation.",
+      "triggers": [
+        "root motion",
+        "animation moves the character"
+      ],
+      "exclusions": [
+        "not root motion"
+      ]
+    },
+    {
+      "term": "animation blending",
+      "meaning": "Mixing animations during transitions.",
+      "triggers": [
+        "blend animations",
+        "smooth animation transition"
+      ],
+      "exclusions": [
+        "not animation blending"
+      ]
+    },
+    {
+      "term": "combo window",
+      "meaning": "Time during which a follow-up attack can be entered.",
+      "triggers": [
+        "combo window",
+        "follow up attack timing"
+      ],
+      "exclusions": [
+        "not combo window"
+      ]
+    },
+    {
+      "term": "charge attack",
+      "meaning": "Attack strengthened by holding an input.",
+      "triggers": [
+        "charge attack",
+        "hold attack for stronger hit"
+      ],
+      "exclusions": [
+        "not charge attack"
+      ]
+    },
+    {
+      "term": "parry window",
+      "meaning": "Timing interval in which a parry succeeds.",
+      "triggers": [
+        "parry window",
+        "timed parry"
+      ],
+      "exclusions": [
+        "not parry window"
+      ]
+    },
+    {
+      "term": "block stun",
+      "meaning": "Time a defender remains locked after blocking.",
+      "triggers": [
+        "block stun",
+        "stuck after blocking"
+      ],
+      "exclusions": [
+        "not block stun"
+      ]
+    },
+    {
+      "term": "damage falloff",
+      "meaning": "Damage reduction over distance or repeated contacts.",
+      "triggers": [
+        "damage falloff",
+        "damage drops with distance"
+      ],
+      "exclusions": [
+        "not damage falloff"
+      ]
+    },
+    {
+      "term": "critical hit",
+      "meaning": "Attack that deals bonus damage under defined conditions.",
+      "triggers": [
+        "critical hit",
+        "critical damage"
+      ],
+      "exclusions": [
+        "not critical hit"
+      ]
+    },
+    {
+      "term": "area of effect",
+      "meaning": "Effect applied within a region.",
+      "triggers": [
+        "area of effect",
+        "splash damage"
+      ],
+      "exclusions": [
+        "not area of effect"
+      ]
+    },
+    {
+      "term": "projectile speed",
+      "meaning": "Rate at which a projectile travels.",
+      "triggers": [
+        "projectile speed",
+        "bullet travels slowly"
+      ],
+      "exclusions": [
+        "not projectile speed"
+      ]
+    },
+    {
+      "term": "aim assist",
+      "meaning": "Subtle help aligning aim with a target.",
+      "triggers": [
+        "aim assist",
+        "help me aim"
+      ],
+      "exclusions": [
+        "not aim assist"
+      ]
+    },
+    {
+      "term": "target lock",
+      "meaning": "Camera or attacks track a selected target.",
+      "triggers": [
+        "target lock",
+        "lock onto enemy"
+      ],
+      "exclusions": [
+        "not target lock"
+      ]
+    },
+    {
+      "term": "camera dead zone",
+      "meaning": "Area where a target moves without shifting the camera.",
+      "triggers": [
+        "camera dead zone",
+        "camera waits before following"
+      ],
+      "exclusions": [
+        "not camera dead zone"
+      ]
+    },
+    {
+      "term": "camera lag",
+      "meaning": "Intentional delay in camera following.",
+      "triggers": [
+        "camera lag",
+        "camera trails behind"
+      ],
+      "exclusions": [
+        "not camera lag"
+      ]
+    },
+    {
+      "term": "camera bounds",
+      "meaning": "Limits restricting camera movement.",
+      "triggers": [
+        "camera bounds",
+        "keep camera in room"
+      ],
+      "exclusions": [
+        "not camera bounds"
+      ]
+    },
+    {
+      "term": "camera shake",
+      "meaning": "Camera displacement during an event.",
+      "triggers": [
+        "camera shake",
+        "shake the camera"
+      ],
+      "exclusions": [
+        "not camera shake"
+      ]
+    },
+    {
+      "term": "orthographic camera",
+      "meaning": "Projection without perspective size change.",
+      "triggers": [
+        "orthographic camera",
+        "no perspective camera"
+      ],
+      "exclusions": [
+        "not orthographic camera"
+      ]
+    },
+    {
+      "term": "perspective camera",
+      "meaning": "Projection with distance-based size change.",
+      "triggers": [
+        "perspective camera",
+        "perspective view"
+      ],
+      "exclusions": [
+        "not perspective camera"
+      ]
+    },
+    {
+      "term": "exposure",
+      "meaning": "Mapping scene light to image brightness.",
+      "triggers": [
+        "camera exposure",
+        "scene too exposed"
+      ],
+      "exclusions": [
+        "not exposure"
+      ]
+    },
+    {
+      "term": "shadow map",
+      "meaning": "Texture used to calculate real-time shadows.",
+      "triggers": [
+        "shadow map",
+        "shadow mapping"
+      ],
+      "exclusions": [
+        "not shadow map"
+      ]
+    },
+    {
+      "term": "soft shadows",
+      "meaning": "Shadows with gradual edges.",
+      "triggers": [
+        "soft shadows",
+        "less sharp shadows"
+      ],
+      "exclusions": [
+        "not soft shadows"
+      ]
+    },
+    {
+      "term": "reflection probe",
+      "meaning": "Captured environment used for approximate reflections.",
+      "triggers": [
+        "reflection probe",
+        "environment reflections"
+      ],
+      "exclusions": [
+        "not reflection probe"
+      ]
+    },
+    {
+      "term": "screen-space reflections",
+      "meaning": "Reflections sampled from visible screen pixels.",
+      "triggers": [
+        "screen-space reflections",
+        "ssr reflections"
+      ],
+      "exclusions": [
+        "not screen-space reflections"
+      ]
+    },
+    {
+      "term": "anti-aliasing",
+      "meaning": "Reducing jagged edges in rendered images.",
+      "triggers": [
+        "anti-aliasing",
+        "jagged edges"
+      ],
+      "exclusions": [
+        "not anti-aliasing"
+      ]
+    },
+    {
+      "term": "texture filtering",
+      "meaning": "Sampling textures smoothly at different scales.",
+      "triggers": [
+        "texture filtering",
+        "blurry texture angle"
+      ],
+      "exclusions": [
+        "not texture filtering"
+      ]
+    },
+    {
+      "term": "anisotropic filtering",
+      "meaning": "Sharper texture sampling at oblique angles.",
+      "triggers": [
+        "anisotropic filtering",
+        "sharp ground textures"
+      ],
+      "exclusions": [
+        "not anisotropic filtering"
+      ]
+    },
+    {
+      "term": "texture streaming",
+      "meaning": "Loading texture detail as needed.",
+      "triggers": [
+        "texture streaming",
+        "textures load late"
+      ],
+      "exclusions": [
+        "not texture streaming"
+      ]
+    },
+    {
+      "term": "shader compilation",
+      "meaning": "Preparing shader programs for the GPU.",
+      "triggers": [
+        "shader compilation",
+        "shader stutter"
+      ],
+      "exclusions": [
+        "not shader compilation"
+      ]
+    },
+    {
+      "term": "lightmap",
+      "meaning": "Precomputed lighting stored in a texture.",
+      "triggers": [
+        "lightmap",
+        "baked lighting"
+      ],
+      "exclusions": [
+        "not lightmap"
+      ]
+    },
+    {
+      "term": "baked lighting",
+      "meaning": "Lighting calculated before runtime.",
+      "triggers": [
+        "baked lighting",
+        "precompute lighting"
+      ],
+      "exclusions": [
+        "not baked lighting"
+      ]
+    },
+    {
+      "term": "real-time lighting",
+      "meaning": "Lighting updated while the game runs.",
+      "triggers": [
+        "real-time lighting",
+        "dynamic lights"
+      ],
+      "exclusions": [
+        "not real-time lighting"
+      ]
+    },
+    {
+      "term": "waypoint",
+      "meaning": "Point used to guide navigation or patrol.",
+      "triggers": [
+        "waypoint",
+        "patrol point"
+      ],
+      "exclusions": [
+        "not waypoint"
+      ]
+    },
+    {
+      "term": "patrol route",
+      "meaning": "Sequence of locations an NPC follows.",
+      "triggers": [
+        "patrol route",
+        "enemy patrol path",
+        "enemies should patrol",
+        "enemies patrol between rooms",
+        "guards patrol between rooms",
+        "patrol between rooms"
+      ],
+      "exclusions": [
+        "not patrol route"
+      ]
+    },
+    {
+      "term": "cover system",
+      "meaning": "Rules for selecting and using protective positions.",
+      "triggers": [
+        "cover system",
+        "enemy takes cover"
+      ],
+      "exclusions": [
+        "not cover system"
+      ]
+    },
+    {
+      "term": "flanking",
+      "meaning": "Moving around a target to attack from another side.",
+      "triggers": [
+        "flanking",
+        "enemy circles behind"
+      ],
+      "exclusions": [
+        "not flanking"
+      ]
+    },
+    {
+      "term": "utility AI",
+      "meaning": "Selecting actions by scoring their usefulness.",
+      "triggers": [
+        "utility ai",
+        "score ai actions"
+      ],
+      "exclusions": [
+        "not utility AI"
+      ]
+    },
+    {
+      "term": "finite state machine",
+      "meaning": "Behavior modeled as named states and transitions.",
+      "triggers": [
+        "finite state machine",
+        "fsm behavior"
+      ],
+      "exclusions": [
+        "not finite state machine"
+      ]
+    },
+    {
+      "term": "blackboard",
+      "meaning": "Shared AI memory for decisions.",
+      "triggers": [
+        "ai blackboard",
+        "shared ai memory"
+      ],
+      "exclusions": [
+        "not blackboard"
+      ]
+    },
+    {
+      "term": "hearing radius",
+      "meaning": "Distance within which an AI detects sound.",
+      "triggers": [
+        "hearing radius",
+        "enemy hears footsteps",
+        "hear my footsteps",
+        "hear player footsteps",
+        "hears footsteps",
+        "hearing my footsteps"
+      ],
+      "exclusions": [
+        "not hearing radius"
+      ]
+    },
+    {
+      "term": "alert state",
+      "meaning": "AI mode after detecting a threat.",
+      "triggers": [
+        "alert state",
+        "enemy becomes alerted"
+      ],
+      "exclusions": [
+        "not alert state"
+      ]
+    },
+    {
+      "term": "leash radius",
+      "meaning": "Distance an enemy may travel from its home area.",
+      "triggers": [
+        "leash radius",
+        "enemy returns home"
+      ],
+      "exclusions": [
+        "not leash radius"
+      ]
+    },
+    {
+      "term": "spawn budget",
+      "meaning": "Limit on active or newly spawned entities.",
+      "triggers": [
+        "spawn budget",
+        "too many enemies spawn",
+        "bunch of enemies spawn at once",
+        "many enemies spawn at once",
+        "waves of enemies spawn together"
+      ],
+      "exclusions": [
+        "not spawn budget"
+      ]
+    },
+    {
+      "term": "encounter pacing",
+      "meaning": "Spacing and intensity of combat events.",
+      "triggers": [
+        "encounter pacing",
+        "too many fights back to back"
+      ],
+      "exclusions": [
+        "not encounter pacing"
+      ]
+    },
+    {
+      "term": "safe zone",
+      "meaning": "Area where danger is intentionally reduced.",
+      "triggers": [
+        "safe zone",
+        "place to rest safely"
+      ],
+      "exclusions": [
+        "not safe zone"
+      ]
+    },
+    {
+      "term": "sightline",
+      "meaning": "Visible path through a level.",
+      "triggers": [
+        "sightline",
+        "can see across room"
+      ],
+      "exclusions": [
+        "not sightline"
+      ]
+    },
+    {
+      "term": "choke point",
+      "meaning": "Narrow area constraining movement.",
+      "triggers": [
+        "choke point",
+        "narrow passage"
+      ],
+      "exclusions": [
+        "not choke point"
+      ]
+    },
+    {
+      "term": "landmark",
+      "meaning": "Distinct feature used for orientation.",
+      "triggers": [
+        "landmark",
+        "recognizable place"
+      ],
+      "exclusions": [
+        "not landmark"
+      ]
+    },
+    {
+      "term": "critical path",
+      "meaning": "Required route through a level.",
+      "triggers": [
+        "critical path",
+        "main route through level"
+      ],
+      "exclusions": [
+        "not critical path"
+      ]
+    },
+    {
+      "term": "optional path",
+      "meaning": "Route offering nonrequired exploration.",
+      "triggers": [
+        "optional path",
+        "side route to explore"
+      ],
+      "exclusions": [
+        "not optional path"
+      ]
+    },
+    {
+      "term": "backtracking",
+      "meaning": "Returning through previously visited areas.",
+      "triggers": [
+        "backtracking",
+        "go back through old rooms"
+      ],
+      "exclusions": [
+        "not backtracking"
+      ]
+    },
+    {
+      "term": "verticality",
+      "meaning": "Use of different heights in a level.",
+      "triggers": [
+        "level verticality",
+        "multiple floor heights"
+      ],
+      "exclusions": [
+        "not verticality"
+      ]
+    },
+    {
+      "term": "minimap",
+      "meaning": "Small map displayed in the interface.",
+      "triggers": [
+        "minimap",
+        "little corner map"
+      ],
+      "exclusions": [
+        "not minimap"
+      ]
+    },
+    {
+      "term": "quest marker",
+      "meaning": "UI indicator pointing to an objective.",
+      "triggers": [
+        "quest marker",
+        "arrow to objective"
+      ],
+      "exclusions": [
+        "not quest marker"
+      ]
+    },
+    {
+      "term": "health bar",
+      "meaning": "UI display of remaining health.",
+      "triggers": [
+        "health bar",
+        "show health meter",
+        "bar drain after damage",
+        "health bar drains",
+        "damage makes the bar drain",
+        "bar smoothly drain down after I take damage",
+        "bar drains after taking damage",
+        "health bar smoothly drains"
+      ],
+      "exclusions": [
+        "not health bar"
+      ]
+    },
+    {
+      "term": "cooldown indicator",
+      "meaning": "UI showing time until ability use.",
+      "triggers": [
+        "cooldown indicator",
+        "ability timer"
+      ],
+      "exclusions": [
+        "not cooldown indicator"
+      ]
+    },
+    {
+      "term": "input prompt",
+      "meaning": "UI hint identifying an available control.",
+      "triggers": [
+        "input prompt",
+        "press button hint"
+      ],
+      "exclusions": [
+        "not input prompt"
+      ]
+    },
+    {
+      "term": "reticle",
+      "meaning": "Marker indicating aim direction.",
+      "triggers": [
+        "reticle",
+        "crosshair"
+      ],
+      "exclusions": [
+        "not reticle"
+      ]
+    },
+    {
+      "term": "HUD",
+      "meaning": "Interface overlaid during play.",
+      "triggers": [
+        "game hud",
+        "heads up display",
+        "UI bar",
+        "on-screen status bar"
+      ],
+      "exclusions": [
+        "not HUD"
+      ]
+    },
+    {
+      "term": "menu navigation",
+      "meaning": "Movement among menu controls.",
+      "triggers": [
+        "menu navigation",
+        "move through menu"
+      ],
+      "exclusions": [
+        "not menu navigation"
+      ]
+    },
+    {
+      "term": "focus state",
+      "meaning": "Visual indication of selected interface control.",
+      "triggers": [
+        "focus state",
+        "highlight selected button"
+      ],
+      "exclusions": [
+        "not focus state"
+      ]
+    },
+    {
+      "term": "screen reader support",
+      "meaning": "Text and labels accessible to screen readers.",
+      "triggers": [
+        "screen reader support",
+        "read menus aloud"
+      ],
+      "exclusions": [
+        "not screen reader support"
+      ]
+    },
+    {
+      "term": "subtitle speaker labels",
+      "meaning": "Names identifying speakers in subtitles.",
+      "triggers": [
+        "subtitle speaker labels",
+        "who is speaking in subtitles"
+      ],
+      "exclusions": [
+        "not subtitle speaker labels"
+      ]
+    },
+    {
+      "term": "haptic feedback",
+      "meaning": "Controller vibration conveying an event.",
+      "triggers": [
+        "haptic feedback",
+        "controller rumble"
+      ],
+      "exclusions": [
+        "not haptic feedback"
+      ]
+    },
+    {
+      "term": "footstep audio",
+      "meaning": "Sounds synchronized with walking surfaces.",
+      "triggers": [
+        "footstep audio",
+        "different footsteps on surfaces",
+        "footstep sounds should change",
+        "footsteps change on different surfaces",
+        "footsteps on grass vs metal",
+        "different sounds on grass and metal",
+        "surface footstep sounds"
+      ],
+      "exclusions": [
+        "not footstep audio"
+      ]
+    },
+    {
+      "term": "reverb",
+      "meaning": "Sound reflections conveying space size and material.",
+      "triggers": [
+        "reverb",
+        "echo in a cave"
+      ],
+      "exclusions": [
+        "not reverb"
+      ]
+    },
+    {
+      "term": "ambient audio",
+      "meaning": "Background sounds that establish a place.",
+      "triggers": [
+        "ambient audio",
+        "forest background sounds"
+      ],
+      "exclusions": [
+        "not ambient audio"
+      ]
+    },
+    {
+      "term": "music stem",
+      "meaning": "Separate music layer mixed dynamically.",
+      "triggers": [
+        "music stem",
+        "add drums when combat starts"
+      ],
+      "exclusions": [
+        "not music stem"
+      ]
+    },
+    {
+      "term": "crossfade",
+      "meaning": "Gradual transition between audio tracks.",
+      "triggers": [
+        "crossfade",
+        "fade between music"
+      ],
+      "exclusions": [
+        "not crossfade"
+      ]
+    },
+    {
+      "term": "voice priority",
+      "meaning": "Rules deciding which voices play when many compete.",
+      "triggers": [
+        "voice priority",
+        "too many voices playing"
+      ],
+      "exclusions": [
+        "not voice priority"
+      ]
+    },
+    {
+      "term": "audio occlusion",
+      "meaning": "Sound muffling when geometry blocks a source.",
+      "triggers": [
+        "audio occlusion",
+        "sound through wall"
+      ],
+      "exclusions": [
+        "not audio occlusion"
+      ]
+    },
+    {
+      "term": "dynamic difficulty",
+      "meaning": "Adjust challenge based on player performance.",
+      "triggers": [
+        "dynamic difficulty",
+        "adjust difficulty automatically",
+        "difficulty changes when player keeps losing"
+      ]
+    }
+  ]
+}

@@ -300,3 +300,33 @@ def test_local_only_hook_sends_the_prompt_nowhere(vault, outbound, monkeypatch):
 def test_hook_and_federation_read_the_same_switch():
     from nougen_shards import federation
     assert recall_hook.LOCAL_ONLY_ENV == federation.LOCAL_ONLY_ENV
+
+
+@pytest.mark.parametrize("timeout_s", [0.5, 2.25, 5.0])
+def test_node_search_asks_for_fast_lane_inside_hook_budgets(monkeypatch, timeout_s):
+    """Regression (2026-12-20): a ~2.25 s node slice must request fast=True.
+
+    Full node search takes 5-10 s; asking for it inside the hook's wall missed every
+    prompt, raised node_slow and restarted a healthy node into a cold, slower one.
+    """
+    sent = {}
+
+    class _Resp:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def read(self, *a):
+            return b"[]"
+
+    def fake_urlopen(req, timeout=None):
+        sent.update(json.loads(req.data.decode("utf-8")))
+        return _Resp()
+
+    import urllib.request
+    monkeypatch.delenv("NOUGEN_RECALL_HOOK_NODE_FAST", raising=False)
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    recall_hook._node_search("mic lag", 3, timeout_s, token="t")
+    assert sent.get("fast") is True
