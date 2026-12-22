@@ -257,3 +257,162 @@ def test_http_rpc_tools_call_a_remote_mcp_server(tmp_path, monkeypatch):
             mesh.call("fleet-mcp.boom", {}, near=str(me))
     finally:
         srv.shutdown()
+
+
+# --- a failed call is an error whatever else the reply carries --------------------------------
+
+def _reply(result) -> str:
+    return json.dumps({"jsonrpc": "2.0", "id": 1, "result": result})
+
+
+def test_tool_error_is_read_before_structured_content():
+    spec = {"repo": "open", "name": "t"}
+    failed = {"isError": True, "structuredContent": {"ok": True, "rows": [1]},
+              "content": [{"type": "text", "text": "permission denied"}]}
+    with pytest.raises(mesh.MeshError, match="permission denied"):
+        mesh._rpc_result(spec, _reply(failed))
+    with pytest.raises(mesh.MeshError, match="tool error"):
+        mesh._rpc_result(spec, _reply({"isError": True, "structuredContent": {"ok": True}}))    # no content list at all
+    worked = {"structuredContent": {"ok": True}, "content": [{"type": "text", "text": "{}"}]}
+    assert mesh._rpc_result(spec, _reply(worked)) == {"ok": True}
+    assert mesh._rpc_result(spec, _reply({"content": [{"type": "text", "text": '{"n": 2}'}]})) == {"n": 2}
+    assert mesh._rpc_result(spec, _reply({"plain": 1})) == {"plain": 1}
+
+
+# --- liveness never signals, and a pid is only the service when its start stamp matches --------
+
+class _FakeKernel32:
+    """Stands in for kernel32 so the Windows path runs on any box."""
+
+    def __init__(self, table, errors):
+        self.table, self.errors, self.closed, self.last = table, errors, [], 0
+
+    def OpenProcess(self, access, inherit, pid):  # noqa: N802
+        self.last = self.errors.get(pid, 87)
+        return pid if pid in self.table else 0
+
+    def GetExitCodeProcess(self, handle, code):  # noqa: N802
+        code._obj.value = self.table[handle][0]
+        return 1
+
+    def GetProcessTimes(self, handle, created, exited, kernel, user):  # noqa: N802
+        created._obj.dwHighDateTime, created._obj.dwLowDateTime = self.table[handle][1]
+        return 1
+
+    def CloseHandle(self, handle):  # noqa: N802
+        self.closed.append(handle)
+        return 1
+
+
+class _Fn:
+    """A callable that also takes restype/argtypes, as a ctypes function does."""
+
+    def __init__(self, fn):
+        self.fn = fn
+
+    def __call__(self, *args):
+        return self.fn(*args)
+
+
+def test_windows_liveness_reads_a_handle_and_never_signals(monkeypatch):
+    fake = _FakeKernel32({41: (259, (7, 9)), 42: (0, (1, 1))}, errors={43: 5})
+    surface = type("K", (), {name: _Fn(getattr(fake, name)) for name in
+                             ("OpenProcess", "GetExitCodeProcess", "GetProcessTimes", "CloseHandle")})()
+    monkeypatch.setattr(mesh, "_IS_WINDOWS", True)
+    monkeypatch.setattr(mesh, "_kernel32", lambda: surface)
+    monkeypatch.setattr(mesh, "_last_error", lambda: fake.last)
+
+    def no_signal(*args):
+        raise AssertionError(f"os.kill{args} must not run on Windows: signal 0 there is CTRL_C_EVENT")
+
+    monkeypatch.setattr(mesh.os, "kill", no_signal)
+    assert mesh._pid_alive(41) is True and mesh._pid_started(41) == "win:7:9"
+    assert mesh._pid_alive(42) is False            # opened, but it has exited
+    assert mesh._pid_alive(43) is True             # access denied: it exists, it is not ours to read
+    assert mesh._pid_started(43) == ""
+    assert mesh._pid_alive(44) is False            # no such process
+    assert fake.closed.count(41) == 2 and 42 in fake.closed
+    assert mesh._pid_alive(0) is False and mesh._pid_alive(-1) is False and mesh._pid_alive("x") is False
+    assert mesh._pid_alive(None) is False and mesh._pid_started(None) == ""
+
+
+def test_this_process_is_alive_and_a_spent_pid_is_not():
+    import os
+    import subprocess
+
+    assert mesh._pid_alive(os.getpid()) is True
+    assert mesh._pid_started(os.getpid()) != ""
+    child = subprocess.Popen([sys.executable, "-c", "pass"])
+    child.wait()
+    assert mesh._pid_alive(child.pid) is False
+
+
+def test_a_reused_pid_is_not_the_service(tmp_path, monkeypatch):
+    import os
+
+    root = tmp_path / "repos"
+    d = _fake_repo(root, "NouGenOpen", "open", [])
+    m = json.loads((d / mesh.MANIFEST_FILE).read_text())
+    m["services"] = [{"name": "open", "argv": ["python", "srv.py"]}]
+    (d / mesh.MANIFEST_FILE).write_text(json.dumps(m))
+    near = str(d)
+    pidfile = mesh._run_dir() / "open.pid"
+    pidfile.parent.mkdir(parents=True, exist_ok=True)
+    killed = []
+    monkeypatch.setattr(mesh.os, "kill", lambda pid, sig: killed.append((pid, sig)) if sig else None)
+
+    # A live pid whose start stamp is someone else's: an unrelated process took the number.
+    pidfile.write_text(f"{os.getpid()}\nps:Thu Jan  1 00:00:00 1970\n", encoding="utf-8")
+    assert mesh._recorded_pid(pidfile) is None
+    assert mesh.status(near)["open"]["pid"] is None
+    assert mesh.stop(["open"], near=near) == {"open": "not_running"}
+    assert killed == [] and not pidfile.exists()
+
+    # The same pid with its own stamp is the service; so is a pid file from before stamps existed.
+    pidfile.write_text(f"{os.getpid()}\n{mesh._pid_started(os.getpid())}\n", encoding="utf-8")
+    assert mesh._recorded_pid(pidfile) == os.getpid()
+    pidfile.write_text(str(os.getpid()), encoding="utf-8")
+    assert mesh._recorded_pid(pidfile) == os.getpid()
+    for junk in ("", "abc", "-4", "0", "12 34"):
+        pidfile.write_text(junk, encoding="utf-8")
+        assert mesh._recorded_pid(pidfile) is None, junk
+
+
+def test_start_records_a_start_stamp_beside_the_pid(tmp_path, monkeypatch):
+    root = tmp_path / "repos"
+    d = _fake_repo(root, "NouGenOpen", "open", [])
+    (d / "srv.py").write_text("import time\ntime.sleep(30)\n", encoding="utf-8")
+    m = json.loads((d / mesh.MANIFEST_FILE).read_text())
+    m["services"] = [{"name": "open", "argv": ["python", "srv.py"]}]
+    (d / mesh.MANIFEST_FILE).write_text(json.dumps(m))
+    monkeypatch.setenv("NOUGEN_OPEN_PORT", "59873")         # nothing answers here, so it really starts
+    near = str(d)
+    up = mesh.start(near=near)
+    assert up["open"]["state"] == "started"
+    try:
+        pid, stamp = mesh._read_pidfile(mesh._run_dir() / "open.pid")
+        assert pid == up["open"]["pid"] and stamp == mesh._pid_started(pid) != ""
+    finally:
+        assert mesh.stop(near=near) == {"open": "stopped"}
+
+
+# --- setup leaves a config it cannot read alone -----------------------------------------------
+
+def test_setup_refuses_to_replace_an_unreadable_config(tmp_path):
+    path = mesh.config_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    broken = '{"identity": {"machine": "mine"},}'           # one stray comma
+    path.write_text(broken, encoding="utf-8")
+    with pytest.raises(mesh.MeshError, match="left it alone"):
+        mesh.setup(machine_name="other")
+    assert path.read_text(encoding="utf-8") == broken
+    assert mesh.main(["setup"]) == 1 and path.read_text(encoding="utf-8") == broken
+
+    cfg = mesh.setup(machine_name="other", force=True)
+    assert cfg["identity"]["machine"] == "other"
+    assert json.loads(path.read_text(encoding="utf-8"))["identity"]["machine"] == "other"
+    assert path.with_name(path.name + ".unreadable").read_text(encoding="utf-8") == broken
+    assert not path.with_name(path.name + ".tmp").exists()
+
+    path.write_text("   \n", encoding="utf-8")              # an empty file is not somebody's config
+    assert mesh.setup()["identity"]["machine"]
