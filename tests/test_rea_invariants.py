@@ -142,6 +142,63 @@ def test_i1_canonical_digest_refuses_nan_and_infinity():
         rn.digest_canonical_value(float("inf"))
 
 
+def test_i1_numbers_are_written_the_way_ecmascript_writes_them():
+    cases = {
+        1.0: "1", -1.0: "-1", 0.0: "0", 1.5: "1.5", 100.0: "100", 0.1: "0.1",
+        1e21: "1e+21", 1e20: "100000000000000000000", 1e-6: "0.000001", 1e-7: "1e-7",
+        123456789.125: "123456789.125", 5e-324: "5e-324", 1.7976931348623157e308: "1.7976931348623157e+308",
+        float(2 ** 68): "295147905179352830000", 333333333.3333333: "333333333.3333333",
+        1.2e-9: "1.2e-9", -2.5e25: "-2.5e+25",
+    }
+    for number, text in cases.items():
+        assert rn.canonical_json(number) == text, number
+    assert rn.canonical_json(-0.0) == "0"
+    assert rn.canonical_json({"n": 1.0, "m": [2.0, 0.5]}) == '{"m":[2,0.5],"n":1}'
+    assert rn.digest_canonical_value({"n": 1.0}) == rn.digest_canonical_value({"n": 1})
+
+
+def test_i1_nan_and_infinity_are_refused_at_any_depth():
+    for bad in (float("nan"), float("inf"), float("-inf")):
+        for wrapped in (bad, [bad], {"x": bad}, {"a": [{"b": (1, bad)}]}):
+            with pytest.raises(ValueError):
+                rn.canonical_json(wrapped)
+    with pytest.raises(ValueError):
+        rn.canonical_json({1: "non-string key"})
+    with pytest.raises(ValueError):
+        rn.canonical_json({"x": object()})
+
+
+def test_i1_without_floats_the_bytes_match_the_plain_sorted_dump():
+    """The rewrite must not move any id that never held a float."""
+    import random
+
+    rng = random.Random(8785)
+    alphabet = ["a", "Z", "é", "\n", '"', "\\", " ", "key", "ß", "\u2028", "\x01", "日本"]
+
+    def make(depth):
+        kind = rng.randrange(7 if depth < 4 else 4)
+        if kind == 0:
+            return rng.choice([None, True, False])
+        if kind == 1:
+            return rng.randrange(-10 ** 12, 10 ** 12)
+        if kind in (2, 3):
+            return "".join(rng.choice(alphabet) for _ in range(rng.randrange(4)))
+        if kind == 4:
+            return [make(depth + 1) for _ in range(rng.randrange(4))]
+        return {"".join(rng.choice(alphabet) for _ in range(rng.randrange(1, 4))): make(depth + 1)
+                for _ in range(rng.randrange(4))}
+
+    for _ in range(400):
+        value = make(0)
+        assert rn.canonical_json(value) == json.dumps(
+            value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+
+
+def test_i1_keys_sort_by_utf16_code_units():
+    # U+FF5E sorts after U+1F600 by code unit (the astral char starts with 0xD83D), not by code point.
+    assert rn.canonical_json({"\uff5e": 1, "\U0001f600": 2}) == '{"\U0001f600":2,"\uff5e":1}'
+
+
 def test_i1_canonical_digest_is_sha256_hex():
     assert len(rn.digest_canonical_value({"x": 1})) == 64
 

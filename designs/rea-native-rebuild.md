@@ -3,7 +3,7 @@
 **Donor:** morluto/rea, package `rea-agents` v7.0.0, HEAD `b00c9fc8`
 (2026-12-11). Installed live at `~/workspace/tools/rea/node_modules/rea-agents`;
 live tool count 274, MCP doctor healthy, catalog digest
-`982808a2…6309fa75`. **Dave 2026-12-11 16:10 EST:** "learn it's invariants
+`982808a2…6309fa75`. **The owner, 2026-12-11 16:10 EST:** "learn it's invariants
 so we can rebuild it natively within nougenshards".
 
 **Prior record:** `~/workspace/shang-tsung/rea-MORPH-v2.md` (4 adopted:
@@ -22,7 +22,7 @@ passing). Nothing here commits anything: work is uncommitted on branch
 **Scope boundary (adopted):** we rebuild rea's *engineering discipline*
 — gate, loop, evidence, providers — not a pipeline for cracking
 proprietary software. Authorized subjects only (open / owned /
-behaviour-only). No Ghidra/JDK install in this pass (separate Dave
+behaviour-only). No Ghidra/JDK install in this pass (separate owner
 approval). Nothing in the rebuild executes a target binary.
 
 ---
@@ -200,7 +200,7 @@ named code, unknown → `not_configured`);
 
 **Native home.** `rea_native.ProviderRegistry` / `ProviderUnavailable`
 (Phase 0, done). Phase 2 fills the registry: `objdump` provider
-(present today), Ghidra provider (needs JDK — Dave approval),
+(present today), Ghidra provider (needs JDK — owner approval),
 Hopper/IDA/Kuna as `not_configured` until a lane provisions them.
 
 ### I7 — Hardening semantics (structural for ELF; the *method* is structural)
@@ -552,7 +552,7 @@ the installed rea on owned subjects; no new installs).
 
 **Build:** `rea_providers.py` — the registry from Phase 0 wired to
 real backends: `objdump` provider (present on the box, read-only
-disassembly), Ghidra bridge (headless; **needs Dave approval for the
+disassembly), Ghidra bridge (headless; **needs owner approval for the
 JDK install** — the Ghidra path is blocked at the JDK, not just the
 install dir), rizin/cutter as optional. Unprovisioned providers stay
 `not_configured` with the stable code, never a silent fallback.
@@ -564,7 +564,7 @@ install dir), rizin/cutter as optional. Unprovisioned providers stay
   `inspect_with_objdump` agree on the same function bytes;
 - an unprovisioned provider returns `provider_unavailable` with the
   stable code and the investigation continues on supported work.
-**Needs:** Dave's call on JDK/Ghidra. Without it, Phase 2 ships with
+**Needs:** The owner's call on JDK/Ghidra. Without it, Phase 2 ships with
 objdump only and the Ghidra provider as a tested `not_configured` stub.
 
 ### Phase 3 — MCP surface (after Phase 2)

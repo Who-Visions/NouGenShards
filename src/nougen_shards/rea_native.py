@@ -25,7 +25,7 @@ the TypeScript implementation:
   ``observed`` vs ``derived`` confidence).
 
 What is deliberately NOT here (later phases): disassembly/decompilation
-providers (Ghidra/Hopper/IDA/Kuna — bring-your-own, need Dave approval
+providers (Ghidra/Hopper/IDA/Kuna — bring-your-own, need owner approval
 for the JDK/Ghidra path), browser/Electron observation, managed/.NET,
 firmware, and the MCP server surface. Those are mapped in the design doc.
 
@@ -42,6 +42,7 @@ import json
 import re
 import struct
 from dataclasses import dataclass, field
+from decimal import Decimal
 from enum import Enum
 from pathlib import Path
 from typing import Any
@@ -76,21 +77,71 @@ _UNKNOWN_ID_RE = re.compile(r"^unk_[a-f0-9]{64}$")
 # ---------------------------------------------------------------------------
 # I1 — Canonical digest (rea dist/domain/canonicalDigest.js)
 # ---------------------------------------------------------------------------
-# emitCanonical: objects sorted by key (JS default sort = UTF-16 code units;
-# Python sort_keys is code-point order — identical except for astral-plane
-# keys, which never occur in evidence records), compact separators, JSON
-# string escaping. NaN/Infinity/circular values are refused, not hashed.
+# emitCanonical: objects sorted by key in UTF-16 code-unit order (the JS
+# default sort), compact separators, JSON string escaping, and numbers written
+# the way ECMAScript writes them (RFC 8785 section 3.2.2.3), so 1.0 is "1".
+# NaN and Infinity are refused at any depth, not hashed.
+
+
+def _es_number(value: float) -> str:
+    """A float as ECMAScript's Number::toString writes it (what JSON.stringify emits)."""
+    if value != value or value in (float("inf"), float("-inf")):
+        raise ValueError("canonical digest refuses NaN and infinity")
+    if value == 0:
+        return "0"                      # covers -0.0, which JSON.stringify also writes as 0
+    sign = "-" if value < 0 else ""
+    # repr() is the shortest string that round-trips, the same digits JS picks.
+    _, digit_tuple, exponent = Decimal(repr(abs(value))).as_tuple()
+    digits = "".join(map(str, digit_tuple)).rstrip("0") or "0"
+    point = len(digit_tuple) + int(exponent)        # value = 0.digits x 10**point
+    k = len(digits)
+    if k <= point <= 21:
+        return sign + digits + "0" * (point - k)
+    if 0 < point <= 21:
+        return sign + digits[:point] + "." + digits[point:]
+    if -6 < point <= 0:
+        return sign + "0." + "0" * (-point) + digits
+    e = point - 1
+    mantissa = digits[0] + ("." + digits[1:] if k > 1 else "")
+    return f"{sign}{mantissa}e{'+' if e > 0 else '-'}{abs(e)}"
+
+
+def _emit_canonical(value: Any, parts: list) -> None:
+    if value is None or isinstance(value, bool):
+        parts.append("null" if value is None else "true" if value else "false")
+    elif isinstance(value, int):
+        parts.append(str(value))
+    elif isinstance(value, float):
+        parts.append(_es_number(value))
+    elif isinstance(value, str):
+        parts.append(json.dumps(value, ensure_ascii=False))
+    elif isinstance(value, (list, tuple)):
+        parts.append("[")
+        for i, item in enumerate(value):
+            if i:
+                parts.append(",")
+            _emit_canonical(item, parts)
+        parts.append("]")
+    elif isinstance(value, dict):
+        if not all(isinstance(key, str) for key in value):
+            raise ValueError("canonical digest needs string object keys")
+        parts.append("{")
+        for i, key in enumerate(sorted(value, key=lambda k: k.encode("utf-16-be", "surrogatepass"))):
+            if i:
+                parts.append(",")
+            parts.append(json.dumps(key, ensure_ascii=False))
+            parts.append(":")
+            _emit_canonical(value[key], parts)
+        parts.append("}")
+    else:
+        raise ValueError(f"canonical digest cannot serialize {type(value).__name__}")
 
 
 def canonical_json(value: Any) -> str:
     """Serialize ``value`` the way rea's emitCanonical does (RFC 8785)."""
-    if isinstance(value, float) and value != value:
-        raise ValueError("canonical digest refuses NaN")
-    if isinstance(value, float) and value in (float("inf"), float("-inf")):
-        raise ValueError("canonical digest refuses infinity")
-    return json.dumps(
-        value, sort_keys=True, separators=(",", ":"), ensure_ascii=False
-    )
+    parts: list = []
+    _emit_canonical(value, parts)
+    return "".join(parts)
 
 
 def digest_canonical_value(value: Any) -> str:
