@@ -1,4 +1,5 @@
 """MCP promotion contract: advertised -> importable -> invocable -> implementation reached -> structured failure."""
+
 import ast
 import asyncio
 import importlib
@@ -34,7 +35,9 @@ def test_every_lazy_import_in_a_tool_body_resolves():
     """Discovery/runtime parity: a tool cannot be advertised while its implementation symbol is missing."""
     missing = []
     found = _lazy_imports()
-    assert len(found) >= 20, "scanner found too few lazy imports; a zero here is a blind instrument, not a clean bill"
+    assert len(found) >= 20, (
+        "scanner found too few lazy imports; a zero here is a blind instrument, not a clean bill"
+    )
     for tool, module, name in found:
         try:
             mod = importlib.import_module(f"nougen_shards.{module}")
@@ -43,18 +46,22 @@ def test_every_lazy_import_in_a_tool_body_resolves():
             continue
         if not hasattr(mod, name):
             missing.append(f"{tool}: nougen_shards.{module}.{name} missing")
-    assert not missing, "advertised tools with unresolved implementation symbols:\n" + "\n".join(missing)
+    assert not missing, (
+        "advertised tools with unresolved implementation symbols:\n"
+        + "\n".join(missing)
+    )
 
 
 def test_registered_tools_match_decorated_functions():
     advertised = {t.name for t in asyncio.run(mcp.mcp.list_tools())}
     tree = ast.parse(MCP_SRC.read_text(encoding="utf-8"))
     decorated = {
-        n.name for n in tree.body
-        if isinstance(n, ast.FunctionDef)
+        n.name
+        for n in tree.body
+        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
         and any("tool" in ast.unparse(d) for d in n.decorator_list)
     }
-    assert advertised == decorated, (advertised ^ decorated)
+    assert advertised == decorated, advertised ^ decorated
 
 
 @pytest.mark.parametrize("ref", ["", "   ", "\t\n"])
@@ -65,7 +72,9 @@ def test_arxiv_paper_empty_ref_fails_explicitly_through_registered_path(ref, act
     assert "ref required" in res["error"]
 
 
-def test_arxiv_paper_reaches_implementation_through_registered_path(monkeypatch, tmp_path):
+def test_arxiv_paper_reaches_implementation_through_registered_path(
+    monkeypatch, tmp_path
+):
     seen = {}
 
     class Paper:
@@ -97,7 +106,10 @@ def test_refresh_passed_when_signature_declares_it(monkeypatch, tmp_path):
             return f
 
     monkeypatch.setattr(arxiv_radar, "get_radar_tools", lambda: {"paper": Paper()})
-    assert arxiv_radar.run_arxiv_paper("fulltext", "2609.00001", refresh=True)["status"] == "success"
+    assert (
+        arxiv_radar.run_arxiv_paper("fulltext", "2609.00001", refresh=True)["status"]
+        == "success"
+    )
     assert calls == [True]
 
 
@@ -113,7 +125,10 @@ def test_legacy_fulltext_without_refresh_still_works(monkeypatch, tmp_path):
             return f
 
     monkeypatch.setattr(arxiv_radar, "get_radar_tools", lambda: {"paper": Paper()})
-    assert arxiv_radar.run_arxiv_paper("fulltext", "2609.00001", refresh=True)["status"] == "success"
+    assert (
+        arxiv_radar.run_arxiv_paper("fulltext", "2609.00001", refresh=True)["status"]
+        == "success"
+    )
 
 
 def test_genuine_implementation_typeerror_is_not_swallowed(monkeypatch):
