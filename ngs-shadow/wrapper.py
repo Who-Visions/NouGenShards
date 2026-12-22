@@ -207,10 +207,10 @@ class Shadow:
                 pass
         cmp_rec = {
             "op": "recall",
-            "query": query,
             "k": k,
             "sql_ms": round(sql_ms, 1),
-            "sql_top": [h["title"] for h in sql_hits],
+            "sql_hit_count": len(sql_hits),
+            "sql_ids": [h["id"] for h in sql_hits],
             "ngs_ok": False,
         }
         try:
@@ -234,7 +234,7 @@ class Shadow:
             cmp_rec.update(
                 ngs_ok=True,
                 ngs_ms=round(ngs_ms, 1),
-                ngs_top=ngs_titles,
+                ngs_hit_count=len(ngs_titles),
                 ngs_scores=[round(h["score"], 3) for h in res["hits"]],
                 arms_complete=res["arms_complete"],
                 abstained=res["abstained"],
@@ -244,7 +244,7 @@ class Shadow:
                 overlap_frac=round(overlap / max(1, min(k, len(ngs_titles) or k)), 3),
             )
         except Exception as e:
-            cmp_rec["ngs_err"] = f"{type(e).__name__}: {e}"
+            cmp_rec["ngs_err"] = type(e).__name__
             self.close()
         self._log(cmp_rec)
         return {"hits": sql_hits, "source": "sql-primary", "compare": cmp_rec}

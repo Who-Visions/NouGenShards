@@ -18,8 +18,9 @@ Python: `from wrapper import Shadow; Shadow().remember(text, tags); Shadow().rec
   384 embedding via production `onnx_embed`, NGS `remember_many` synced,
   close saves kw.idx (#380 save-gate). NGS errors logged, never break SQL.
 - recall: SQL `search --json --local-only --no-window` + NGS text+vec z-score; comparison
-  (top titles, scores, arms, latency, title and body overlap) appended to
-  `shadow-log.jsonl`; SQL hits always returned.
+  (hit counts, SQL IDs, scores, arms, latency, title and body overlap) appended to
+  `shadow-log.jsonl`; query text, hit titles, and exception messages are excluded
+  from comparison telemetry. SQL hits always returned.
 - Namespaces: migration ns = DB stem (`nougen_shards_<N>`); new writes use
   newest stem discovered at runtime.
 - Bootstrap: backup-API copy to `vault-copy/`, migrate as-merged
