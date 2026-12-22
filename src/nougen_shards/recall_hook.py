@@ -139,7 +139,11 @@ def _gateway_search(query: str, limit: int, timeout_s: float, url: str,
 #: Below this budget the node is asked for its fast path. Measured on WhoArt
 #: 2026-11-07 against the live node: fast=False 952 ms, fast=True 313 ms; an
 #: 800 ms hook cannot afford the former.
-NODE_FAST_BELOW_MS = 1500
+#: Ask the node for its fast lane whenever the hook's own wall is below a full search.
+#: Measured on WhoArt 2026-12-20: fast /search 0.2 s warm (2.9 s cold), full 5-10 s. At 1500 the
+#: context call's ~2.25 s node slice requested the FULL search, missed every prompt, raised node_slow
+#: and triggered a restart, which left the node cold and slower still (seen on blade, whoart, phoebus).
+NODE_FAST_BELOW_MS = 8000
 
 
 def _node_search(query: str, limit: int, timeout_s: float, token: Optional[str] = None) -> list:

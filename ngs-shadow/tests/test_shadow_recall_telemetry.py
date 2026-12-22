@@ -1,4 +1,5 @@
 """Exercise recall telemetry without a production vault or embedding service."""
+
 import json
 import sys
 from pathlib import Path
@@ -25,12 +26,20 @@ class RecallTelemetryTests(unittest.TestCase):
             def ngs_recall(**_kwargs):
                 if fail:
                     raise RuntimeError(error)
-                return {"hits": [{"title": ngs_title, "score": 0.9}],
-                        "arms_complete": True, "abstained": False, "timed_out": False}
+                return {
+                    "hits": [
+                        {"title": ngs_title, "body": "fixture body", "score": 0.9}
+                    ],
+                    "arms_complete": True,
+                    "abstained": False,
+                    "timed_out": False,
+                }
 
             shadow._open_ngs = lambda: SimpleNamespace(recall=ngs_recall)
             result = shadow.recall(query)
-            self.assertEqual(result["hits"], [{"id": 1, "title": sql_title}])
+            self.assertEqual(result["hits"][0]["id"], 1)
+            self.assertEqual(result["hits"][0]["title"], sql_title)
+            self.assertEqual(len(result["hits"][0]["body_hash"]), 64)
             self.assertEqual(result["source"], "sql-primary")
             for telemetry in (result["compare"], json.loads(log.read_text())):
                 for phrase in (query, sql_title, ngs_title, error):
