@@ -2160,5 +2160,13 @@ def pr_review_status(repo: str = "", pr: int = 0, limit: int = 10) -> str:
                       ensure_ascii=False, default=str)
 
 
+@mcp.tool()
+def translate_prompt(prompt: str, domain: str = "game-dev") -> dict:
+    """Translate a rough prompt with the read-only deterministic glossary."""
+    from .translate import translate
+
+    return translate(prompt, domain=domain, provider="mock")
+
+
 if __name__ == "__main__":
     main()
