@@ -94,6 +94,36 @@ def test_mcp_accepts_query_param_token(client):
     assert r.status_code == 401
 
 
+def test_http_registry_has_discovery_tools(client):
+    """The mounted HTTP server, not the stdio registry, owns discovery."""
+    import asyncio
+    names = {tool.name for tool in asyncio.run(node.node_mcp.list_tools())}
+    assert {"tool_search", "tool_describe", "tool_call"} <= names
+    response = client.post("/mcp/", json=_rpc("tools/list"), headers=AUTH)
+    assert response.status_code == 200
+    listed = {tool["name"] for tool in response.json()["result"]["tools"]}
+    assert {"tool_search", "tool_describe", "tool_call"} <= listed
+
+
+def test_tenant_discovery_hides_owner_only_schemas(client, monkeypatch, tmp_path):
+    from types import SimpleNamespace
+    monkeypatch.setattr(node, "_resolve_tenant_credential", lambda token: SimpleNamespace(
+        tenant_id="tenant-test" if token == "tenant-test-token" else "owner", vault_dir=tmp_path))
+    tenant_headers = {**MCP_HEADERS, "X-NGS-Token": "tenant-test-token"}
+    search = client.post("/mcp/", json=_rpc("tools/call", {
+        "name": "tool_search", "arguments": {"query": "dav1d_exec"}}), headers=tenant_headers)
+    assert search.status_code == 200
+    assert "dav1d_exec" not in str(search.json())
+    describe = client.post("/mcp/", json=_rpc("tools/call", {
+        "name": "tool_describe", "arguments": {"name": "dav1d_exec"}}), headers=tenant_headers)
+    assert describe.status_code == 200
+    assert "inputSchema" not in str(describe.json())
+    owner = client.post("/mcp/", json=_rpc("tools/call", {
+        "name": "tool_describe", "arguments": {"name": "dav1d_exec"}}), headers=AUTH)
+    assert owner.status_code == 200
+    assert "inputSchema" in str(owner.json())
+
+
 def test_mcp_accepts_dedicated_fleet_peer_token(client):
     peer_token = "dedicated-mcp-peer-token"
     saved = node.FLEET_PEER_TOKEN

@@ -361,15 +361,25 @@ def recall_layered(query: str, token_budget: int = 1200) -> str:
     )
 
 
-async def _catalog_index():
-    """Index of every registered tool, rebuilt per call (tens of tools, microseconds)."""
+_catalog_cache = {}
+
+
+async def _catalog_index(server=None):
+    """Index a server's live registry, refreshing when its descriptors change."""
     from nougen_shards.tool_catalog import ToolIndex  # pylint: disable=import-outside-toplevel
-    tools = await mcp.list_tools()
-    return ToolIndex([
+    server = mcp if server is None else server
+    tools = await server.list_tools()
+    descriptors = [
         {"name": t.name, "description": t.description,
          "inputSchema": getattr(t, "input_schema", None) or getattr(t, "inputSchema", None)}
         for t in tools
-    ])
+    ]
+    fingerprint = json.dumps(descriptors, sort_keys=True, default=str)
+    cached = _catalog_cache.get(id(server))
+    if cached is None or cached[0] is not server or cached[1] != fingerprint:
+        cached = (server, fingerprint, ToolIndex(descriptors))
+        _catalog_cache[id(server)] = cached
+    return cached[2]
 
 
 @mcp.tool()

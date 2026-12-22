@@ -87,7 +87,7 @@ def _unwrap(msg: Any) -> Any:
 def _shrink(msg: Any, keep: frozenset) -> Any:
     if isinstance(msg, dict) and isinstance(msg.get("result"), dict) and isinstance(msg["result"].get("tools"), list):
         kept = [t for t in msg["result"]["tools"] if isinstance(t, dict) and t.get("name") in keep]
-        if not any(t.get("name") == "tool_call" for t in kept):
+        if "tool_call" in keep and not any(t.get("name") == "tool_call" for t in kept):
             kept.append(dict(CALL_TOOL))
         msg["result"]["tools"] = kept
     return msg

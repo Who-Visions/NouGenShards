@@ -1,5 +1,25 @@
 from nougen_shards.tool_catalog import META_TOOLS, ToolIndex
 
+
+def test_catalog_cache_refreshes_when_registry_changes():
+    import asyncio
+    from types import SimpleNamespace
+    from nougen_shards.mcp import _catalog_index
+
+    class Registry:
+        def __init__(self):
+            self.tools = [SimpleNamespace(name="recall_memory", description="Recall", input_schema={})]
+
+        async def list_tools(self):
+            return self.tools
+
+    registry = Registry()
+    first = asyncio.run(_catalog_index(registry))
+    assert asyncio.run(_catalog_index(registry)) is first
+    registry.tools.append(SimpleNamespace(name="node_status", description="Health", input_schema={}))
+    second = asyncio.run(_catalog_index(registry))
+    assert second is not first and "node_status" in second.names()
+
 TOOLS = [
     {"name": "relay_create", "description": "Create a relay handoff leg for another lane.\nMore text.",
      "inputSchema": {"properties": {"goal": {}, "lane": {}}}},

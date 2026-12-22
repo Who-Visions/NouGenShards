@@ -4,7 +4,7 @@ import json
 from nougen_shards.mcp_host_scope import HostScopedMCP, load_scopes
 from nougen_shards.mcp_lazy_tools import LazyToolsMCP
 
-ALL_TOOLS = ["tool_search", "tool_describe", "recall_memory", "nougenmsg", "shard_forget", "vault_put"]
+ALL_TOOLS = ["tool_search", "tool_describe", "recall_memory", "nougenmsg", "shard_forget", "vault_put", "dav1d_exec"]
 
 
 class FakeMCP:
@@ -130,3 +130,28 @@ def test_no_lazy_hosts_means_full_passthrough():
     app = LazyToolsMCP(inner, hosts=[], pinned=[])
     names = [t["name"] for t in call(app, "lazy.example.test", lst())["result"]["tools"]]
     assert names == ALL_TOOLS
+
+
+def test_tenant_gate_checks_rewritten_name_and_keeps_discovery(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+    from fastapi.testclient import TestClient
+    import app as node
+
+    monkeypatch.setattr(node.tenants, "credentials_configured", lambda _token: True)
+    monkeypatch.setattr(node, "_resolve_tenant_credential", lambda token: SimpleNamespace(
+        tenant_id="tenant-test" if token == "tenant" else "owner", vault_dir=tmp_path))
+    inner = FakeMCP()
+    wrapped = node._TokenGatedMCP(LazyToolsMCP(inner, hosts=["lazy.example.test"]))
+    client = TestClient(wrapped)
+    headers = {"host": "lazy.example.test", "x-ngs-token": "tenant"}
+    listed = client.post("/", json=lst(), headers=headers)
+    assert listed.status_code == 200
+    names = {tool["name"] for tool in listed.json()["result"]["tools"]}
+    assert {"tool_search", "tool_describe", "tool_call"} <= names
+    allowed = client.post("/", json=tcall("tool_call", {"name": "recall_memory"}), headers=headers)
+    assert allowed.status_code == 200 and allowed.json()["result"]["called"] == "recall_memory"
+    forbidden = client.post("/", json=tcall("tool_call", {"name": "dav1d_exec"}), headers=headers)
+    assert forbidden.status_code == 403
+    owner = client.post("/", json=tcall("tool_call", {"name": "dav1d_exec"}),
+                        headers={**headers, "x-ngs-token": "owner"})
+    assert owner.status_code == 200 and owner.json()["result"]["called"] == "dav1d_exec"
