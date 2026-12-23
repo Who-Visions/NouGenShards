@@ -15,3 +15,11 @@ def test_gcloud_fallback_when_no_service_account(monkeypatch):
     monkeypatch.setattr(v, "_sa_token", lambda: None)
     monkeypatch.setattr(v.subprocess, "run", lambda *a, **k: R())
     assert v.access_token(force=True) == "gc-token"
+
+
+def test_near_expiry_service_account_token_falls_back(monkeypatch):
+    class R:
+        returncode, stdout, stderr = 0, "gc-token\n", ""
+    monkeypatch.setattr(v, "_sa_token", lambda: ("stale", time.time() + 100))
+    monkeypatch.setattr(v.subprocess, "run", lambda *a, **k: R())
+    assert v.access_token(force=True) == "gc-token"

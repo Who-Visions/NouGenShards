@@ -117,7 +117,7 @@ def access_token(force: bool = False) -> str:
         if not force and _tok_cache["value"] and now < _tok_cache["exp"]:
             return _tok_cache["value"]
         sa = _sa_token()
-        if sa:
+        if sa and sa[1] - 300 > now:  # a token already inside the safety window is not used
             tok, exp = sa
             _tok_cache.update(value=tok, exp=min(exp - 300, now + _TOKEN_TTL))
             return tok
