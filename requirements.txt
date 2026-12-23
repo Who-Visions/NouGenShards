@@ -312,5 +312,5 @@ uvicorn==0.55.0
     #   nougen-shards (pyproject.toml)
     #   gradio
     #   mcp
-z3-solver==5.4.1.0
+z3-solver==5.5.0.0
     # via nougen-shards (pyproject.toml)
