@@ -42,7 +42,7 @@ CLI
     python vertex_lane.py             # show routes + live probe
 """
 from __future__ import annotations
-import os, subprocess, sys, threading, time
+import json, os, subprocess, sys, threading, time
 
 # Projects with billing enabled AND aiplatform reachable (checked 2026-08-15).
 # endless-duality-480201-t3 and project-049eaecf-3887-48a2-af5 both 403 on
@@ -50,7 +50,32 @@ import os, subprocess, sys, threading, time
 VERTEX_PROJECTS = [
     ("cw", "project-c76da12d-f33f-4525-b1f"),
     ("gl", "gen-lang-client-0751460202"),
+    ("cl", "nougen-vertex-517000"),  # $300-credit project; service account nougen-vertex-desk lives here
 ]
+
+# Service-account key in Keymaker. A service account has no browser reauth, so tokens
+# keep minting across restarts; gcloud user auth is only the fallback.
+SA_KEY_NAME = os.environ.get("NOUGEN_VERTEX_SA_KEY") or "GCP_VERTEX_SA_JSON"
+_SCOPES = ["https://www.googleapis.com/auth/cloud-platform"]
+
+
+def _sa_token():
+    """(token, expiry_epoch) from the Keymaker service account, or None if unavailable."""
+    try:
+        from nougen_shards import keymaker
+        raw = keymaker.get_secret(SA_KEY_NAME)
+        if not raw:
+            return None
+        from google.oauth2 import service_account
+        import google.auth.transport.requests as gr
+        cred = service_account.Credentials.from_service_account_info(json.loads(raw), scopes=_SCOPES)
+        cred.refresh(gr.Request())
+        exp = cred.expiry.timestamp() if cred.expiry else time.time() + _TOKEN_TTL
+        return cred.token, exp
+    except Exception as e:  # fall back to gcloud, but say why once
+        print(f"[vertex_lane] service-account token unavailable ({type(e).__name__}); using gcloud",
+              file=sys.stderr)
+        return None
 
 # location -> host. "global" has the widest model coverage; regional hosts are
 # {region}-aiplatform.googleapis.com and are only needed for pinned residency.
@@ -82,7 +107,7 @@ def _host(location: str) -> str:
 
 
 def access_token(force: bool = False) -> str:
-    """Current gcloud access token, cached until it nears expiry.
+    """Vertex access token: Keymaker service account first, gcloud user auth as fallback; cached.
 
     Threadsafe: fleet.probe() hits every route from a 16-wide pool, and without
     the lock each worker would shell out to gcloud simultaneously.
@@ -91,6 +116,11 @@ def access_token(force: bool = False) -> str:
         now = time.time()
         if not force and _tok_cache["value"] and now < _tok_cache["exp"]:
             return _tok_cache["value"]
+        sa = _sa_token()
+        if sa and sa[1] - 300 > now:  # a token already inside the safety window is not used
+            tok, exp = sa
+            _tok_cache.update(value=tok, exp=min(exp - 300, now + _TOKEN_TTL))
+            return tok
         out = subprocess.run(
             ["gcloud", "auth", "print-access-token"],
             capture_output=True, text=True, timeout=60, shell=(os.name == "nt"),
