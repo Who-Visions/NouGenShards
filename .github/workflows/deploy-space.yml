@@ -112,6 +112,16 @@ jobs:
           echo "Waiting for ${URL} to report deploy_sha ${DEPLOY_SHA} (Docker rebuild takes a few minutes)..."
           # The bearer token authenticates us at HF's edge, so this works while
           # the Space is PRIVATE - every deploy is verified before going public.
+          # Hugging Face reports why a Space is not running. A Space that is
+          # paused, stopped or in an error stage never boots the new build, so
+          # waiting ten minutes only hides the reason behind an HTML page.
+          # PAUSED is the one stage a push cannot change, so it fails the step
+          # once it has held for a minute. An error stage can be left over from
+          # the previous build, so it only counts after this run has seen the
+          # Space building: then the error belongs to the build just pushed.
+          API="https://huggingface.co/api/spaces/${HF_SPACE}"
+          stuck=0
+          seen_build=0
           for i in $(seq 1 60); do
             body=$(curl -sS -m 15 -H "Authorization: Bearer ${HF_TOKEN}" "$URL" 2>/dev/null || true)
             if echo "$body" | grep -q "${DEPLOY_SHA}"; then
@@ -119,7 +129,31 @@ jobs:
               echo "$body"
               exit 0
             fi
+            state=$(curl -sS -m 15 -H "Authorization: Bearer ${HF_TOKEN}" "$API" 2>/dev/null \
+              | python3 -c 'import json,sys
+          try:
+              r = json.load(sys.stdin).get("runtime") or {}
+          except Exception:
+              r = {}
+          print(str(r.get("stage") or ""), str(r.get("errorMessage") or ""), sep="|")' 2>/dev/null || true)
+            stage="${state%%|*}"
+            reason="${state#*|}"
+            case "$stage" in
+              PAUSED)
+                stuck=$((stuck + 1)) ;;
+              BUILDING|RUNNING_BUILDING|APP_STARTING|RUNNING_APP_STARTING)
+                seen_build=1
+                stuck=0 ;;
+              BUILD_ERROR|RUNTIME_ERROR|CONFIG_ERROR|NO_APP_FILE)
+                if [ "$seen_build" -eq 1 ]; then stuck=$((stuck + 1)); else stuck=0; fi ;;
+              *)
+                stuck=0 ;;
+            esac
+            if [ "$stuck" -ge 6 ]; then
+              echo "::error::Space ${HF_SPACE} is ${stage} and will not boot this build. Hugging Face says: ${reason:-no reason given}. The snapshot was pushed; a paused Space has to be unpaused on Hugging Face, and a build or runtime error is in the Space's own logs."
+              exit 1
+            fi
             sleep 10
           done
-          echo "::error::Node did not report the new deploy sha within 10 minutes. Last response: ${body:-<none>}"
+          echo "::error::Node did not report the new deploy sha within 10 minutes. Space stage: ${stage:-unknown}. Last response (first 300 bytes): $(printf '%s' "${body:-<none>}" | head -c 300)"
           exit 1
