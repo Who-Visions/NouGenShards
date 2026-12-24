@@ -2649,6 +2649,27 @@ def cmd_facts(args):
     print(json.dumps(receipt, indent=2, sort_keys=True))
 
 
+def cmd_rea_hardening(args):
+    """Inspect one ELF file's hardening. Reads bytes only; a bad input exits 2."""
+    import struct
+    from dataclasses import asdict
+
+    from nougen_shards import rea_native
+
+    as_json = getattr(args, "json", False) is True
+    try:
+        rows = [asdict(row) for row in rea_native.inspect_elf_hardening(args.path)]
+    except (OSError, ValueError, IndexError, KeyError, struct.error) as exc:
+        message = f"{type(exc).__name__}: {exc}"
+        print(json.dumps({"error": message}) if as_json else f"rea-hardening: {message}")
+        raise SystemExit(2) from exc
+    if as_json:
+        print(json.dumps({"path": str(args.path), "hardening": rows}, indent=2))
+        return
+    for row in rows:
+        print(f"{row['property']:<16} {row['state']:<15} {row['confidence']:<9} {row['basis']}")
+
+
 def cmd_translate(args):
     """Render a glossary-validated working prompt."""
     from .translate import TranslationError, translate
@@ -2684,6 +2705,10 @@ def get_parser():
     p_translate.add_argument("--domain", default="game-dev")
     p_translate.add_argument("--json", action="store_true")
     p_translate.add_argument("--provider", choices=["mock", "ollama", "openai-compatible"], default="mock")
+
+    p_rea = subparsers.add_parser("rea-hardening", help="Read-only ELF hardening report (PIE, NX, RELRO, canary, fortify, CET, RPATH)")
+    p_rea.add_argument("path", help="ELF file you are authorized to inspect; it is read, never executed")
+    p_rea.add_argument("--json", action="store_true")
 
     p_init = subparsers.add_parser("init", help="Bootstrap substrate and onboard")
     p_init.add_argument("--defaults", action="store_true",
@@ -5233,7 +5258,7 @@ def main():
 
     args = parser.parse_args()
     cmds = {
-        "translate": cmd_translate, "init": cmd_init, "setup": cmd_setup, "add": cmd_add, "get": cmd_get, "search": cmd_search, "window": cmd_window, "assure": cmd_assure, "rd-accel": cmd_rd_accel, "subscribe": cmd_subscribe, "chat": cmd_chat,
+        "translate": cmd_translate, "rea-hardening": cmd_rea_hardening, "init": cmd_init, "setup": cmd_setup, "add": cmd_add, "get": cmd_get, "search": cmd_search, "window": cmd_window, "assure": cmd_assure, "rd-accel": cmd_rd_accel, "subscribe": cmd_subscribe, "chat": cmd_chat,
         "auth": cmd_auth, "mark": cmd_mark, "recall-rate": cmd_recall_rate, "forget": cmd_forget, "recall-hook": cmd_recall_hook, "embed": cmd_embed, "transport": cmd_transport, "status": cmd_status, "models": cmd_models, "ctx": cmd_ctx,
         "config": cmd_config, "connect": cmd_connect, "hook": cmd_hook, "ingest": cmd_ingest,
         "import-chatgpt": lambda a: sys.exit(a.func(a)),
