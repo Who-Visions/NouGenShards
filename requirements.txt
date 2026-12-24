@@ -75,7 +75,7 @@ google-auth-oauthlib==1.4.1
     # via nougen-shards (pyproject.toml)
 googleapis-common-protos==1.76.0
     # via google-api-core
-gradio==6.33.0
+gradio==6.34.0
     # via nougen-shards (pyproject.toml)
 gradio-client==2.7.2
     # via
@@ -242,7 +242,7 @@ rpds-py==2026.6.3
     # via
     #   jsonschema
     #   referencing
-safehttpx==0.1.7
+safehttpx==0.1.9
     # via gradio
 semantic-version==2.10.0
     # via gradio
