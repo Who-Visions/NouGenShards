@@ -128,3 +128,21 @@ def test_android_headline_is_the_biggest_type_not_the_first_text():
                ("text", "4 free previews a month. No card needed.", [40, 1322, 631, 1360]))
     evidence = {c["check"]: c["evidence"] for c in mc.check(s)["checks"]}["Headline is short"]
     assert "One selfie" in evidence
+
+
+def test_a_source_covers_only_its_own_words_even_when_the_number_repeats():
+    s = screen(("text", "4 free previews, trusted by 4 studios", None))
+    report = mc.check(s, {"4 free previews": "plans.py:10"})
+    assert results(report)["Every claim has a source"] == "fail"
+    both = {"4 free previews": "plans.py:10", "trusted by 4 studios": "customers.md"}
+    assert results(mc.check(s, both))["Every claim has a source"] == "pass"
+
+
+def test_every_pressure_line_is_checked_not_just_the_first():
+    s = screen(("text", "Only 3 left. Hurry, offer ends soon.", None))
+    assert results(mc.check(s, {"Only 3 left": "stock.py:4"}))["No fake pressure"] == "fail"
+
+
+def test_sign_up_counts_as_an_account_wall():
+    s = screen(("heading", "Hi", None), ("action", "Sign up", [0, 0, 300, 60]), ("action", "Log in", [0, 70, 100, 100]))
+    assert results(mc.check(s))["Something to try before signing in"] == "fail"

@@ -28,7 +28,7 @@ import xml.etree.ElementTree as ET
 from html.parser import HTMLParser
 
 MAX_BYTES = 3_000_000
-SIGN_IN = re.compile(r"\b(sign|log)[ -]?in\b|\bcontinue with\b|\b(create|make) (an |your )?account\b|\bregister\b", re.I)
+SIGN_IN = re.compile(r"\b(sign|log)[ -]?(in|up)\b|\bcontinue with\b|\b(create|make) (an |your )?account\b|\bregister\b", re.I)
 GENERIC = re.compile(r"^(submit|click here|learn more|next|ok|go|continue|continue with \w+|sign ?up|sign ?in|"
                      r"sign in with \w+|log ?in|get started|register|download)$", re.I)
 OFFER = re.compile(r"\bfree\b|\btrial\b|\bcredits?\b|\bdiscount\b|% off", re.I)
@@ -39,7 +39,7 @@ PRESSURE = re.compile(r"\bonly \d+ (left|spots?|remaining)|\d+ (people|others) (
 HYPE = re.compile(r"\b(innovative|cutting[- ]edge|revolutionary|seamless(ly)?|unlock|unleash|elevate|supercharge|"
                   r"game[- ]chang\w+|next[- ]gen\w*|world[- ]class|leverag\w+|empower\w*|transformative)\b", re.I)
 SUPERLATIVE = re.compile(r"\b(best|fastest|#1|number one|most (popular|trusted|advanced)|guaranteed)\b", re.I)
-NUMBER = re.compile(r"(?<![\d.,])[$€£]?(?!0\d|\d+-bit\b)\d[\d,.]*\s?(%|x\b|k\b|m\b)?", re.I)
+NUMBER = re.compile(r"(?<![\d.,])[$€£]?(?!0\d|\d+-bit\b)\d(?:[\d,.]*\d)?(?:\s?(?:%|x\b|k\b|m\b))?", re.I)
 
 
 # --- readers: each returns {"width", "height", "density", "items": [{"kind", "text", "box"}]} ---
@@ -152,10 +152,12 @@ box:[r.left,r.top,r.right,r.bottom].map(Math.round)}}).filter(i=>i&&i.text)}))""
 
 # --- checks ---
 
-def _source_for(phrase: str, text: str, claims: dict) -> str | None:
-    """A claim covers a phrase when the claim's own words are in the copy and contain the phrase."""
+def _source_for(hit: re.Match, claims: dict) -> str | None:
+    """The source of a claim whose own words, found in the copy, include this exact spot."""
+    text = hit.string.lower()
+    start, end = hit.span()
     for claim, source in claims.items():
-        if source and claim.lower() in text.lower() and phrase.lower() in claim.lower():
+        if source and claim and any(m.start() <= start and end <= m.end() for m in re.finditer(re.escape(claim.lower()), text)):
             return source
     return None
 
@@ -235,13 +237,13 @@ def check(screen: dict, claims: dict | None = None, seen: dict | None = None) ->
     for item in copy + actions:
         for hit in [*NUMBER.finditer(item["text"]), *SUPERLATIVE.finditer(item["text"])]:
             phrase = hit.group(0).strip(" .,")
-            source = _source_for(phrase, item["text"], claims)
+            source = _source_for(hit, claims)
             (sourced if source else loose).append(f"{phrase!r} in {item['text']!r}" + (f" <- {source}" if source else ""))
     add("Every claim has a source", not loose, "; ".join(loose or sourced) or "No numbers or superlatives used",
         "Add the source to --claims, or remove the claim.")
-    pressure = PRESSURE.search(blob)
-    honest = pressure and _source_for(pressure.group(0), blob, claims)
-    add("No fake pressure", not pressure or bool(honest), f"{pressure.group(0)!r}" if pressure else "None found",
+    pressure = [m for i in copy + actions for m in PRESSURE.finditer(i["text"])]
+    unproven = [m.group(0) for m in pressure if not _source_for(m, claims)]
+    add("No fake pressure", not unproven, ", ".join(unproven) or ("All sourced" if pressure else "None found"),
         "Remove it unless the limit is real and sourced.")
     hype = sorted({m.group(0).lower() for m in HYPE.finditer(blob)})
     add("Plain words", not hype, ", ".join(hype) or "No filler words", "Replace with what it does.")
