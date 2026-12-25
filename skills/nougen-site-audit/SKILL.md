@@ -54,4 +54,4 @@ Volume drafts (ad variants, a month of posts) go to the free lane with `fleet-dr
 | ads, emails, social, launch, proposal, funnel, competitor methods | same, skills | the ideas | rewritten, benchmarks and lift figures dropped, send and spend gates added | MIT |
 | wording and brand voice | same, market-copy and market-brand | see nougen-market-copy | separate skill | MIT |
 
-Source read at commit `e5aa0ea`, Copyright (c) 2026 Zubair Trabzada. No text or code was copied.
+Source read at commit `e5aa0ea`. No text or code was copied.

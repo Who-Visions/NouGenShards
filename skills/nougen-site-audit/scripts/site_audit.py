@@ -320,8 +320,8 @@ def page_checks(rep: Report, p: Page, got: dict, kind: str) -> None:
     if p.links or p.actions or p.unnamed:
         add("named-controls", "act", 2, not p.unnamed, f"{len(p.unnamed)} links or buttons have no name: " + ", ".join(p.unnamed[:3]) if p.unnamed else "every link and button has a name",
             "Name icon-only links and buttons so screen readers can announce them.")
-    if p.bad_jsonld:
-        add("structured-data-valid", "found", 2, False, f"{p.bad_jsonld} structured data blocks do not parse", "Fix the JSON so search engines can read it.")
+    if p.bad_jsonld or p.jsonld:
+        add("structured-data-valid", "found", 2, not p.bad_jsonld, f"{p.bad_jsonld} structured data blocks do not parse", "Fix the JSON so search engines can read it.")
     if home or kind in ("product", "blog"):
         missing = [k for k in ("og:title", "og:image") if not p.og.get(k)]
         add("share-card", "found", 1, not missing, "missing " + ", ".join(missing) if missing else "title and image set",
@@ -337,8 +337,8 @@ def page_checks(rep: Report, p: Page, got: dict, kind: str) -> None:
         bare = [x["name"] for x in fields if not x["named"] and x["id"] not in p.labels]
         add(f"form-{i}-labels", "act", 2, not bare, "no label: " + ", ".join(bare[:4]) if bare else f"{len(fields)} fields, all labelled",
             "Label every field; placeholder text disappears as people type.")
-        if urllib.parse.urlsplit(f["action"]).scheme == "http":
-            add(f"form-{i}-secure", "trust", 3, False, f"sends to {short(f['action'])}", "Send the form over https.")
+        if f["action"]:
+            add(f"form-{i}-secure", "trust", 3, urllib.parse.urlsplit(f["action"]).scheme != "http", f"sends to {short(f['action'])}", "Send the form over https.")
     if urllib.parse.urlsplit(url).scheme == "https":
         add("no-insecure-files", "trust", 2, not p.insecure, f"{len(p.insecure)} files over http" + (f": {short(p.insecure[0])}" if p.insecure else ""),
             "Load every image, script and frame over https.")
@@ -351,6 +351,17 @@ def unanswered(got: dict) -> bool:
 
 def crawl(start: str, limit: int, allow_local: bool, rendered: str = "") -> dict:
     """Read robots.txt, the start page, then the pages a buyer would look for. One host only."""
+    def rules(url: str) -> tuple:
+        """robots.txt for this address, read before the page itself: (answer, parsed rules, found)."""
+        answer = fetch(urllib.parse.urljoin(url, "/robots.txt"), allow_local)
+        found = answer["status"] == 200 and "html" not in answer["type"]
+        parsed = urllib.robotparser.RobotFileParser()
+        parsed.parse(answer["body"].splitlines() if found else [])
+        if not rendered and not parsed.can_fetch(AGENT, url):
+            raise AuditError(f"{url}: robots.txt asks audit tools to stay out")
+        return answer, parsed, found
+
+    robots_got, robots, has_robots = rules(start)
     got = fetch(start, allow_local)
     if rendered:
         with open(rendered, encoding="utf-8", errors="replace") as fh:
@@ -358,10 +369,8 @@ def crawl(start: str, limit: int, allow_local: bool, rendered: str = "") -> dict
     if got["status"] != 200 or "html" not in got["type"]:
         raise AuditError(f"{start}: " + (got["error"] or f"answered {got['status']} {got['type']}"))
     root = got["final"]
-    robots_got = fetch(urllib.parse.urljoin(root, "/robots.txt"), allow_local)
-    robots = urllib.robotparser.RobotFileParser()
-    has_robots = robots_got["status"] == 200 and "html" not in robots_got["type"]
-    robots.parse(robots_got["body"].splitlines() if has_robots else [])
+    if urllib.parse.urlsplit(root)[:2] != urllib.parse.urlsplit(start)[:2]:       # redirected: that host has its own rules
+        robots_got, robots, has_robots = rules(root)
     robots_down = robots_got["status"] == 0 or robots_got["status"] >= 500
     if robots_down:                                  # the rules exist but cannot be read: look at the one page asked for
         limit = 1

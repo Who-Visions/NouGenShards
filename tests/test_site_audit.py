@@ -167,6 +167,40 @@ class Rules(unittest.TestCase):
             finally:
                 s.close()
 
+    def test_robots_is_read_before_any_page(self):
+        s = Site({"/": ok(GOOD), "/robots.txt": ok("User-agent: *\nDisallow: /", "text/plain")})
+        try:
+            with self.assertRaisesRegex(sa.AuditError, "stay out"):
+                sa.audit(s.url, 5, allow_local=True)
+            self.assertEqual(s.hits, ["/robots.txt"])
+        finally:
+            s.close()
+
+    def test_a_redirect_to_another_host_follows_that_hosts_rules(self):
+        there = Site({"/": ok(GOOD), "/robots.txt": ok("User-agent: *\nDisallow: /", "text/plain")})
+        here = Site({"/": (302, "text/html", "", {"Location": there.url})})
+        try:
+            with self.assertRaisesRegex(sa.AuditError, "stay out"):
+                sa.audit(here.url, 5, allow_local=True)
+        finally:
+            here.close()
+            there.close()
+
+    def test_diff_sees_a_repair(self):
+        reports = []
+        for block, action in (("{broken", "http://x.example/go"), ('{"@type":"Thing"}', "https://x.example/go")):
+            s = Site({"/": ok(f'<h1>Hi</h1><script type="application/ld+json">{block}</script><form action="{action}"><input name=q aria-label=Q></form>')})
+            try:
+                r = sa.audit(s.url, 1, allow_local=True)
+            finally:
+                s.close()
+            for c in r["checks"]:
+                c["page"] = ""
+            reports.append(r)
+        fixed = sa.diff(*reports)["fixed"]
+        self.assertIn("structured-data-valid", fixed)
+        self.assertIn("form-1-secure", fixed)
+
     def test_private_addresses_are_refused_directly_and_by_redirect(self):
         for u in ("http://127.0.0.1/", "http://169.254.169.254/", "http://10.0.0.1/", "http://[::1]/", "file:///etc/passwd", "https://a:b@example.com/"):
             with self.assertRaises(sa.AuditError, msg=u):
