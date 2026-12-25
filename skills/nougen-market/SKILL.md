@@ -7,7 +7,7 @@ description: Use when a page, app screen, store listing, ad, email, launch or of
 
 Adapted from [ai-marketing-claude](https://github.com/zubair-trabzada/ai-marketing-claude) at `e5aa0ea` (MIT, Copyright (c) 2026 Zubair Trabzada): its checklists, copy frameworks and playbooks, rewritten and shortened. The checker and its scoring are new.
 
-The number, copy, interview, channel, AI-answer and campaign parts adapt ideas from four more MIT projects: [adaptico-os](https://github.com/adaptico/adaptico-os) at `7060801` (Copyright (c) 2026 Adaptico), [OpenAdKit](https://github.com/IamRamgarhia/OpenAdKit-Open-Source-AI-Marketing-Tool) at `6428c47` (Copyright (c) 2026 DiceCodes and OpenAdKit contributors), [seo-geo-ai-marketing-kit](https://github.com/mansi-panchal10/seo-geo-ai-marketing-kit) at `81c6837` (Copyright (c) 2026 Mansi Panchal) and [babel-system](https://github.com/desireem-seb/babel-system) at `7c9c82c` (its campaign-builder-public folder carries the MIT license). No code was copied.
+The number, copy, interview, channel, AI-answer and campaign parts adapt ideas from four more MIT projects: [adaptico-os](https://github.com/adaptico/adaptico-os) at `7060801`, [OpenAdKit](https://github.com/IamRamgarhia/OpenAdKit-Open-Source-AI-Marketing-Tool) at `6428c47`, [seo-geo-ai-marketing-kit](https://github.com/mansi-panchal10/seo-geo-ai-marketing-kit) at `81c6837` and [babel-system](https://github.com/desireem-seb/babel-system) at `7c9c82c` (its campaign-builder-public folder carries the MIT license). No code was copied. Their notices are in THIRD_PARTY_NOTICES.md.
 
 ## Three rules above everything else
 

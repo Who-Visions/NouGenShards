@@ -55,6 +55,17 @@ def test_unit_numbers_and_the_cost_of_free_users():
             mn.unit(10, 2, **bad)
 
 
+def test_a_missing_cost_gives_no_answer_about_paying_back(capsys):
+    out = mn.unit(10, churn=10, spend=100, customers=2)
+    assert out["cost_to_get_one"] == 50 and out["months_kept"] == 10 and "--cost" in out["not_worked_out"]
+    assert not {"verdict", "keeps_per_month", "lifetime_keeps", "months_to_pay_back", "break_even_return_on_ads"} & out.keys()
+    assert mn.unit(10, 0, churn=10, spend=100, customers=2)["verdict"] == "pays back"  # free to serve, and said so
+    assert mn.unit(10, 6, churn=10, spend=100, customers=2)["verdict"].startswith("never pays back")
+    assert mn.main(["unit", "--price", "10", "--churn", "10", "--spend", "100", "--customers", "2"]) == 0
+    shown = capsys.readouterr().out
+    assert "needs --cost" in shown and "verdict" not in shown
+
+
 def log(named, prompts=20, engine="a", source="other.example", start=0):
     return [{"engine": engine, "prompt_id": f"P{n}", "sources_cited": source,
              "brands_mentioned": "Rival;Yuki" if n < named else "Rival"} for n in range(start, prompts)]
@@ -82,6 +93,25 @@ def test_answer_changes_need_enough_matching_prompts():
     # A new engine that always names us must not look like progress.
     out = mn.answers(log(4) + log(20, engine="b"), ["yuki"], [], log(4))
     assert out["left_out_pairs"] == 20 and out["rates"]["Answers that name us"]["change_points"] == 0
+
+
+def test_source_share_is_unknown_without_a_domain():
+    ours = log(9, 30, source="yuki.example")
+    for none in ([], [""], [" "]):
+        row = mn.answers(ours, ["yuki"], none)["rates"]["Our share of sources"]
+        assert row == {"percent": None, "likely_range": "unknown: needs --domain"}
+        row = mn.answers(ours, ["yuki"], none, ours)["rates"]["Our share of sources"]
+        assert row["change_points"] is None and row["verdict"] == "unknown: needs --domain"
+    assert mn.answers(ours, ["yuki"], ["yuki.example"])["rates"]["Our share of sources"]["percent"] == 100
+
+
+def test_all_or_nothing_is_not_reported_as_certain():
+    for named in (0, 12):
+        row = mn.answers(log(named, 12), ["yuki"], [])["rates"]["Answers that name us"]
+        assert row["percent"] == named / 12 * 100 and row["likely_range"].startswith("unknown")
+    same = mn.answers(log(0), ["yuki"], [], log(0))["rates"]["Answers that name us"]
+    assert same["likely_range_points"].startswith("unknown") and same["verdict"] == "could be chance"
+    assert mn.answers(log(20), ["yuki"], [], log(0))["rates"]["Answers that name us"]["verdict"] == "up"
 
 
 def test_gaps_count_only_live_assets_people_can_open(tmp_path, capsys):
@@ -124,6 +154,20 @@ def test_platform_limits_count_the_way_each_platform_does():
     for bad in ({}, [], {"nope": "a"}, {"title": ""}, {"title": []}, {"title": 5}):
         with pytest.raises(SystemExit):
             copy.fit(bad, "play-store")
+
+
+@pytest.mark.parametrize("text,length", [
+    ("plain text", 10), ("\u2022\u20ac\u2192", 6), ("\u2026\u2019\u2014", 4), ("\u732b", 2), ("e\u0301", 1), ("\U0001f600", 2),
+    ("nougenai.com", 23), ("See nougenai.com/a?b=1.", 28), ("https://a.example/" + "b" * 90 + ".", 24), ("(https://a.example/x)", 25),
+    ("\u732bnougenai.com", 25), ("me@nougenai.com", 15), ("https://a.example/x\u732b", 25), ("v2.0 at 9.99", 12), ("http://localhost/x", 18)])
+def test_x_length_follows_its_published_ranges_and_links(text, length):
+    assert copy.on_x(text) == length
+
+
+def test_app_store_keywords_are_limited_in_bytes():
+    assert copy.fit({"keywords": "a" * 100}, "app-store") == []
+    found = copy.fit({"keywords": "\u732b" * 34}, "app-store")  # 34 characters, 102 bytes
+    assert len(found) == 1 and "102 long, limit 100 (in bytes" in found[0]["why"]
 
 
 def test_copy_command_reports_and_fails_on_a_fix(tmp_path, capsys):

@@ -74,10 +74,10 @@ def ab_result(a: tuple[int, int], b: tuple[int, int]) -> dict:
 
 # --- price ---
 
-def unit(price: float, cost: float = 0, churn: float | None = None, spend: float | None = None,
+def unit(price: float, cost: float | None = None, churn: float | None = None, spend: float | None = None,
          customers: float | None = None, free_cost: float | None = None, convert: float | None = None) -> dict:
     """What one paying customer is worth each month, and what getting one costs."""
-    if price <= 0 or cost < 0:
+    if price <= 0 or (cost is not None and cost < 0):
         stop("--price must be more than 0 and --cost 0 or more")
     for name, value, top in (("churn", churn, 100), ("convert", convert, 100), ("customers", customers, math.inf)):
         if value is not None and not 0 < value <= top:
@@ -89,12 +89,13 @@ def unit(price: float, cost: float = 0, churn: float | None = None, spend: float
         stop("--spend and --customers go together")
     if (free_cost is None) != (convert is None):
         stop("--free-cost and --convert go together")
-    keeps = price - cost
-    out = {"keeps_per_month": keeps}
-    if keeps <= 0:
-        out["verdict"] = "loses money on every customer; more customers make it worse"
-        return out
-    out["break_even_return_on_ads"] = price / keeps
+    keeps, out = None if cost is None else price - cost, {}
+    if keeps is not None:
+        out["keeps_per_month"] = keeps
+        if keeps <= 0:
+            out["verdict"] = "loses money on every customer; more customers make it worse"
+            return out
+        out["break_even_return_on_ads"] = price / keeps
     parts = []
     if spend is not None:
         out["ads_per_customer"] = spend / customers
@@ -105,13 +106,17 @@ def unit(price: float, cost: float = 0, churn: float | None = None, spend: float
         parts.append(out["free_plan_per_customer"])
     if churn is not None:
         out["months_kept"] = 100 / churn
-        out["lifetime_keeps"] = keeps * 100 / churn
+        if keeps is not None:
+            out["lifetime_keeps"] = keeps * 100 / churn
     if parts:
         out["cost_to_get_one"] = sum(parts)
-        out["months_to_pay_back"] = sum(parts) / keeps
-        if churn is not None:
-            out["verdict"] = ("pays back" if out["lifetime_keeps"] > sum(parts)
-                              else "never pays back: customers leave first")
+        if keeps is not None:
+            out["months_to_pay_back"] = sum(parts) / keeps
+            if churn is not None:
+                out["verdict"] = ("pays back" if out["lifetime_keeps"] > sum(parts)
+                                  else "never pays back: customers leave first")
+    if keeps is None:
+        out["not_worked_out"] = "what a customer is worth and whether it pays back: needs --cost (0 if serving one is free)"
     return out
 
 
@@ -134,7 +139,8 @@ def _tally(rows: list[dict], brands: list[str], domains: list[str]) -> dict[str,
         sources = [_host(s) for s in _cells(row["sources_cited"])]
         named = bool(names & us)
         ours = sum(any(s == h or s.endswith("." + h) for h in homes) for s in sources)
-        for i, add in enumerate((1, named, len(names - us) + named, named, len(sources), ours)):
+        # With no site to look for, whose source it is can not be known, so none are counted.
+        for i, add in enumerate((1, named, len(names - us) + named, named, len(sources) if homes else 0, ours)):
             out[row["prompt_id"]][i] += add
     return out
 
@@ -149,6 +155,10 @@ def _rates(tallies) -> dict[str, float | None]:
 
 def answers(rows: list[dict], brands: list[str], domains: list[str], before: list[dict] | None = None) -> dict:
     dice, draws = random.Random(0), defaultdict(list)
+    domains = [home for d in domains if (home := _host(d.strip().lower()))]
+
+    def missing(name, otherwise):
+        return "unknown: needs --domain" if name == "Our share of sources" and not domains else otherwise
 
     def resample(prompts, measure):
         """95% range per rate. Answers to one prompt move together, so draw whole prompts, not answers."""
@@ -163,9 +173,15 @@ def answers(rows: list[dict], brands: list[str], domains: list[str], before: lis
         tally = _tally(rows, brands, domains)
         rates = _rates(tally.values())
         spread = resample(sorted(tally), lambda pick: _rates([tally[p] for p in pick]))
-        return {"answers": len(rows), "prompts": len(tally), "rates": {
-            name: {"percent": rates[name], "likely_range": list(spread[name]) if name in spread
-                   else f"unknown: needs {FEW_PROMPTS} prompts with data"} for name in RATES}}
+
+        def likely(name):
+            if name not in spread:
+                return missing(name, f"unknown: needs {FEW_PROMPTS} prompts with data")
+            low, high = spread[name]
+            # Redrawing identical prompts only repeats them. That is no evidence the true rate is exactly 0 or 100.
+            return [low, high] if low < high else "unknown: every prompt came out the same"
+        return {"answers": len(rows), "prompts": len(tally),
+                "rates": {name: {"percent": rates[name], "likely_range": likely(name)} for name in RATES}}
 
     def keyed(table):
         out = defaultdict(list)
@@ -189,12 +205,12 @@ def answers(rows: list[dict], brands: list[str], domains: list[str], before: lis
         change = None if was[name] is None or are[name] is None else are[name] - was[name]
         row = {"before": was[name], "after": are[name], "change_points": change}
         if change is None:
-            row["verdict"] = "no data"
+            row["verdict"] = missing(name, "no data")
         elif name not in spread:
             row["verdict"] = f"too few prompts to tell ({len(prompts)}; need {FEW_PROMPTS})"
         else:
             low, high = spread[name]
-            row["likely_range_points"] = [low, high]
+            row["likely_range_points"] = [low, high] if low < high else "unknown: every prompt moved the same amount"
             row["verdict"] = "up" if low > 0 else "down" if high < 0 else "could be chance"
         out[name] = row
     return {"compared_pairs": len(shared), "left_out_pairs": len(old.keys() | new.keys()) - len(shared), "rates": out}
@@ -278,7 +294,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--b", type=_pair, required=True)
     p = sub.add_parser("unit", help="what a customer is worth and costs")
     p.add_argument("--price", type=_number, required=True, help="per month")
-    p.add_argument("--cost", type=_number, default=0, help="cost to serve one paying customer a month, fees included")
+    p.add_argument("--cost", type=_number,
+                   help="cost to serve one paying customer a month, fees included; without it nothing is said about paying back")
     p.add_argument("--churn", type=_number, help="percent who leave each month")
     p.add_argument("--spend", type=_number)
     p.add_argument("--customers", type=_number)

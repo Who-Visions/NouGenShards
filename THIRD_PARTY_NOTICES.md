@@ -52,3 +52,16 @@ The ported functions keep upstream's branch order and their
 and apply. The branch order is load-bearing: the rolling-extension check must
 precede the contained-tail check, or new words are silently truncated instead
 of kept. `tests/test_transcript.py` pins that.
+
+---
+
+## Marketing skill: ideas adapted, no code copied
+
+`skills/nougen-market`, `tools/market_numbers.py` and `tools/market_copy.py` adapt ideas from these MIT projects:
+
+| Project | Revision | Notice |
+|---|---|---|
+| [adaptico-os](https://github.com/adaptico/adaptico-os) | `7060801` | Copyright (c) 2026 Adaptico |
+| [OpenAdKit](https://github.com/IamRamgarhia/OpenAdKit-Open-Source-AI-Marketing-Tool) | `6428c47` | Copyright (c) 2026 DiceCodes and OpenAdKit contributors |
+| [seo-geo-ai-marketing-kit](https://github.com/mansi-panchal10/seo-geo-ai-marketing-kit) | `81c6837` | Copyright (c) 2026 Mansi Panchal |
+| [babel-system](https://github.com/desireem-seb/babel-system) | `7c9c82c` | MIT license in its `campaign-builder-public` folder |

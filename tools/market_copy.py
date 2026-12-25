@@ -36,22 +36,37 @@ def wide(text: str) -> int:
     return sum(2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in text)
 
 
+# The characters X counts as 1; it counts every other one as 2, including the euro sign, bullets and arrows.
+X_SINGLE = ((0, 4351), (8192, 8205), (8208, 8223), (8242, 8247))
+_IN_PATH, _ENDS_PATH = r"a-z0-9=_#/+\-\u00c0-\u024f\u0400-\u04ff", r"a-z0-9=_#/&\-"
+_PATH = (rf"(?::\d+)?(?:/(?:[{_IN_PATH}!*';:,.$%\[\]~@|&()]*(?:[{_IN_PATH}]|\([^()\s]*\)))?)?"
+         rf"(?:\?[{_ENDS_PATH}!?*'();:+$%\[\].,~|@]*[{_ENDS_PATH}])?")
+X_LINK = re.compile(rf"(?<![a-z0-9@$#])https?://(?:[^\W_](?:[\w-]*[^\W_])?\.)+[^\W\d_]{{2,}}{_PATH}"
+                    rf"|(?<![a-z0-9_@$#./-])(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{{2,}}(?![a-z0-9@+-]){_PATH}", re.I)
+
+
 def on_x(text: str) -> int:
-    """X counts any link as 23 and wide characters and emoji as 2. Joined emoji are overcounted, never under."""
-    return wide(re.sub(r"https?://\S+", "x" * 23, text))
+    """X counts any link as 23, with or without https. This leans high: joined emoji, and names like node.js, count extra."""
+    text = X_LINK.sub("x" * 23, unicodedata.normalize("NFC", text))
+    return sum(1 if any(low <= ord(c) <= high for low, high in X_SINGLE) else 2 for c in text)
+
+
+def utf8_bytes(text: str) -> int:
+    return len(text.encode("utf-8"))
 
 
 ADS = "support.google.com/google-ads/answer/7684791"
 PLAY = "support.google.com/googleplay/android-developer/answer/9859152"
 APPLE = "developer.apple.com/app-store/product-page"
+APPLE_VERSION = "developer.apple.com/help/app-store-connect/reference/app-information/platform-version-information"
 # slot: (longest, how to count, where it says so)
 LIMITS = {
     "google-ad": {"headlines": (30, wide, ADS), "descriptions": (90, wide, ADS), "paths": (15, wide, ADS)},
     "play-store": {"title": (30, len, PLAY), "short": (80, len, PLAY), "full": (4000, len, PLAY)},
     "app-store": {"name": (30, len, APPLE), "subtitle": (30, len, APPLE), "promo": (170, len, APPLE),
-                  "keywords": (100, len, APPLE),
-                  "description": (4000, len, "developer.apple.com/help/app-store-connect")},
-    "x": {"post": (280, on_x, "docs.x.com/fundamentals/counting-characters")},
+                  "keywords": (100, utf8_bytes, f"in bytes, not characters: {APPLE_VERSION}"),
+                  "description": (4000, len, APPLE_VERSION)},
+    "x": {"post": (280, on_x, "docs.x.com/fundamentals/counting-characters; github.com/twitter/twitter-text config/v3.json")},
 }
 
 
