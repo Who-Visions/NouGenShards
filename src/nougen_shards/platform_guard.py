@@ -2,17 +2,22 @@
 
 On Windows, CPython 3.12 and later answer ``platform.uname()``, ``system()``,
 ``machine()``, ``win32_ver()`` and friends through ``_wmi.exec_query``. That
-function runs the query on a native thread and hands it a pointer to a struct
-on the caller's own stack. It waits 100 ms for the WMI connection; when that
-is missed (a busy machine is enough) it returns ``OSError`` while the native
-thread keeps running against the dead stack frame, later calling ``SetEvent``,
-``WriteFile`` and ``CloseHandle`` on whatever values now sit there.
+function runs the query on a native thread and waits 100 ms for the WMI
+connection; when that is missed (a busy machine is enough) it returns
+``OSError`` while the native thread keeps running.
 
-If the caller was a short-lived thread, such as a pool worker, its stack is
-unmapped when it exits and the native thread faults. The whole process dies
-with an access violation, and the Python traceback only shows where the other
-threads happened to be (issue #1376). ``platform`` hides the timeout, so
-nothing in Python sees it coming.
+On builds without python/cpython GH-134313 (3.12.13 is one) that thread holds
+a pointer to a struct on the caller's own stack, and goes on to call
+``SetEvent``, ``WriteFile`` and ``CloseHandle`` on whatever values now sit
+there. If the caller was a short-lived thread, such as a pool worker, its
+stack is unmapped when it exits and the native thread faults. The whole
+process dies with an access violation, and the Python traceback only shows
+where the other threads happened to be (issue #1376). ``platform`` hides the
+timeout, so nothing in Python sees it coming.
+
+Builds with that change copy the struct when the thread starts, which removes
+the fault, but the orphaned thread can still use handles the caller has
+already closed. Not starting the thread avoids both.
 
 ``platform`` already has a non-WMI path for every value (the Windows version
 API and the ``PROCESSOR_*`` environment variables), used whenever the query

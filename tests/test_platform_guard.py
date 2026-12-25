@@ -86,6 +86,33 @@ def test_darwin_gate_import_makes_no_wmi_query_even_with_the_guard_off():
     assert json.loads(proc.stdout.strip().splitlines()[-1]) == {"at_import": 0}
 
 
+def test_darwin_gate_import_never_asks_platform_for_uname():
+    """Same regression, caught on every OS.
+
+    The WMI audit event only exists on Windows, so the test above cannot fail
+    on the Linux and macOS jobs. platform.system() goes through
+    platform.uname() everywhere, so counting those calls during the import
+    does."""
+    code = (
+        "import json, platform, sys\n"
+        "calls = []\n"
+        "real = platform.uname\n"
+        "def counted():\n"
+        "    calls.append(1)\n"
+        "    return real()\n"
+        "platform.uname = counted\n"
+        "import nougen_shards\n"
+        "before = 0 if 'nougen_shards.darwin_gate' in sys.modules else len(calls)\n"
+        "import nougen_shards.darwin_gate\n"
+        "print(json.dumps({'during_import': len(calls) - before}))\n"
+    )
+    env = dict(os.environ)
+    env["PYTHONPATH"] = SRC + os.pathsep + env.get("PYTHONPATH", "")
+    proc = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=env, timeout=120)
+    assert proc.returncode == 0, proc.stderr[-2000:]
+    assert json.loads(proc.stdout.strip().splitlines()[-1]) == {"during_import": 0}
+
+
 @pytest.mark.skipif(sys.platform != "win32", reason="CPython only queries WMI on Windows")
 def test_opt_in_env_leaves_platform_alone():
     got = _probe("import nougen_shards", **{platform_guard.ENV_ALLOW_WMI: "1"})
