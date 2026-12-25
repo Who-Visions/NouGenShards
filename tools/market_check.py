@@ -27,6 +27,7 @@ import sys
 import urllib.request
 import xml.etree.ElementTree as ET
 from html.parser import HTMLParser
+from http.client import HTTPException
 
 MAX_BYTES = 3_000_000
 SIGN_IN = re.compile(r"\b(sign|log)[ -]?(in|up)\b|\bcontinue with\b|\b(create|make) (an |your )?account\b|\bregister\b", re.I)
@@ -35,6 +36,11 @@ GENERIC = re.compile(r"^(submit|click here|learn more|next|ok|go|continue|contin
 OFFER = re.compile(r"\bfree\b|\btrial\b|\bcredits?\b|\bdiscount\b|% off", re.I)
 REASSURE = re.compile(r"\bno (credit )?card\b|\bcancel any ?time\b|\bmoney[- ]back\b|\brefund|\bno sign[- ]?up\b|"
                       r"\bdeleted? after\b|\bno password\b", re.I)
+# "No refunds" and "refunds are not given" raise a worry, they do not take one away.
+DENIED_BEFORE = re.compile(r"(?:\b(?:no|not|non|never|cannot|without)|n't)[\s-]+"
+                           r"(?:(?:offer|give|issue|provide|accept|any|an?|be|full|partial|cash)\s+){0,3}$", re.I)
+DENIED_AFTER = re.compile(r"\w*\s+(?:(?:are|is|will|can)\s+(?:not|never)\b|cannot\b|(?:are|is|wo|ca)n't\b)", re.I)
+QUOTES = str.maketrans("\u2018\u2019\u201c\u201d", "''\"\"")  # one for one, so positions stay right
 PRESSURE = re.compile(r"\bonly \d+ (left|spots?|remaining)|\d+ (people|others) (are )?(viewing|watching)|"
                       r"\blast chance\b|\bends (in|soon|tonight)\b|\bhurry\b", re.I)
 HYPE = re.compile(r"\b(innovative|cutting[- ]edge|revolutionary|seamless(ly)?|unlock|unleash|elevate|supercharge|"
@@ -151,11 +157,12 @@ def read_html(html: str) -> dict:
 def fetch(url: str) -> str:
     if not re.match(r"https?://", url, re.I):
         raise SystemExit("--url must start with http:// or https://")
-    request = urllib.request.Request(url, headers={"User-Agent": "nougen-market-check/1.0"})
     try:
+        request = urllib.request.Request(url, headers={"User-Agent": "nougen-market-check/1.0"})
         with urllib.request.urlopen(request, timeout=15) as reply:  # certificates are checked
             return reply.read(MAX_BYTES).decode(reply.headers.get_content_charset() or "utf-8", "replace")
-    except OSError as error:  # URLError, HTTPError and timeouts
+    # OSError: URLError, HTTPError and timeouts. The rest: an address or a character set nobody can use.
+    except (OSError, HTTPException, ValueError, LookupError) as error:
         raise SystemExit(f"Could not read {url}: {error}") from error
 
 
@@ -198,12 +205,19 @@ def validate(screen) -> dict:
 
 def _source_for(hit: re.Match, claims: dict) -> str | None:
     """The source of a claim whose own words, found in the copy, include this exact spot."""
-    text = hit.string.lower()
+    text = hit.string.translate(QUOTES).lower()
     start, end = hit.span()
     for claim, source in claims.items():
-        if source and claim and any(m.start() <= start and end <= m.end() for m in re.finditer(re.escape(claim.lower()), text)):
+        if source and claim and any(m.start() <= start and end <= m.end() for m in
+                                   re.finditer(re.escape(claim.translate(QUOTES).lower()), text)):
             return source
     return None
+
+
+def _reassurance(text: str) -> re.Match | None:
+    text = text.translate(QUOTES)
+    return next((m for m in REASSURE.finditer(text) if not DENIED_BEFORE.search(text[:m.start()])
+                 and not DENIED_AFTER.match(text, m.end())), None)
 
 
 def _area(item: dict) -> int:
@@ -275,7 +289,7 @@ def check(screen: dict, claims: dict | None = None, seen: dict | None = None) ->
     concrete = [t for t in offers if any(OFFER.search(s) and NUMBER.search(s) for s in re.split(r"[.!?·\n]", t))]
     add("Offer has a number", bool(concrete), (concrete or offers or ["No offer in the copy"])[0],
         "Say how much: \"4 free previews a month\", not \"free credits\".")
-    calm = REASSURE.search(blob)
+    calm = _reassurance(blob)
     add("Takes away a worry", bool(calm), repr(calm.group(0)) if calm else "Nothing about cost, card or privacy",
         "Answer the first worry beside the button, if it is true.")
 

@@ -181,3 +181,29 @@ def test_a_bad_hand_written_screen_gets_a_plain_message(tmp_path, bad, why):
     f.write_text(json.dumps(bad), encoding="utf-8")
     with pytest.raises(SystemExit, match=why):
         mc.main(["check", "--screen", str(f)])
+
+
+@pytest.mark.parametrize("copy, expected", [
+    ("No refunds.", "fail"), ("All sales are non-refundable.", "fail"), ("We don\u2019t offer refunds.", "fail"),
+    ("We do not give any refunds.", "fail"), ("Refunds are not available.", "fail"), ("You can't cancel anytime.", "fail"),
+    ("Full refund within 30 days.", "pass"), ("No questions asked refund.", "pass"), ("Not happy? Get a refund.", "pass"),
+    ("Refund if you are not happy.", "pass"), ("No refunds after 30 days. No credit card needed.", "pass"),
+    ("No card. Cancel anytime.", "pass")])
+def test_refusing_a_refund_does_not_take_away_a_worry(copy, expected):
+    s = screen(("heading", "Hi", None), ("text", copy, None), ("action", "Try it", None))
+    assert results(mc.check(s))["Takes away a worry"] == expected
+
+
+@pytest.mark.parametrize("claim, copy", [
+    ("the team\u2019s 40 stores", "Used in the team's 40 stores"), ("the team's 40 stores", "Used in the team\u2019s 40 stores"),
+    ("\u201cbest\u201d of 2026", 'Voted "best" of 2026')])
+def test_curly_and_straight_quotes_in_a_claim_are_the_same(claim, copy):
+    s = screen(("heading", copy, None), ("action", "Try it", None))
+    assert results(mc.check(s, {claim: "https://example.com"}))["Every claim has a source"] == "pass"
+    assert results(mc.check(s))["Every claim has a source"] == "fail"
+
+
+@pytest.mark.parametrize("url", ["http://127.0.0.1:9/a b", "http://[bad", "http://127.0.0.1:port/", "http://127.0.0.1:9/caf\u00e9"])
+def test_an_unusable_address_gets_a_plain_message(url):
+    with pytest.raises(SystemExit, match="Could not read"):
+        mc.main(["check", "--url", url])
