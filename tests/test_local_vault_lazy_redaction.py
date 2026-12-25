@@ -30,6 +30,7 @@ from nougen_shards.connectors.local_vault import DeferredRedaction, materialize_
 # read-path test uses; it is not a real credential.
 FAKE_TOKEN = "ntn_" + "5433204355" + "a" * 36
 MARKER = "<REDACTED_NOTION_TOKEN>"
+SECRET_BODY = f"const notion = new Client({{ auth: '{FAKE_TOKEN}' }}); zebra"
 
 
 @pytest.fixture
@@ -41,7 +42,7 @@ def vault(tmp_path, monkeypatch):
     conn = sqlite3.connect(path)
     conn.execute("CREATE TABLE docs (title TEXT, content TEXT)")
     conn.executemany("INSERT INTO docs VALUES (?, ?)", [
-        ("zebra client setup", f"const notion = new Client({{ auth: '{FAKE_TOKEN}' }}); zebra"),
+        ("zebra client setup", SECRET_BODY),
         ("zebra notes", "plain zebra notes with nothing sensitive"),
         ("zebra empty", ""),
     ])
@@ -191,7 +192,8 @@ def _federate(monkeypatch, vault):
 
 
 def _comparable(rows):
-    return sorted((r["id"], r["title"], r["content"]) for r in rows)
+    # ids are int for core rows and str for vault rows; compare as text.
+    return sorted((str(r["id"]), r["title"], r["content"]) for r in rows)
 
 
 def test_federated_rows_leave_redacted_and_serialisable(vault, monkeypatch):
@@ -270,3 +272,51 @@ def test_vault_lane_failure_returns_no_deferred_rows(vault, monkeypatch):
     rows = federation.federated_retrieve("zebra", limit=5)
     assert not any(isinstance(r.get("content"), DeferredRedaction) for r in rows)
     json.dumps(list(rows))
+
+
+def test_unmaterialised_row_fails_json_instead_of_leaking(vault):
+    """The whole row, not just the bare object, must refuse to serialise."""
+    rows = local_vault.query_local_vaults("zebra", [vault], limit=5, defer_bodies=True)
+    deferred = [r for r in rows if isinstance(r["content"], DeferredRedaction)]
+    assert deferred
+    for row in deferred:
+        with pytest.raises(TypeError):
+            json.dumps(row)
+    assert FAKE_TOKEN not in repr(rows)
+
+
+def _federate_with_core(monkeypatch, vault, core_rows, limit):
+    monkeypatch.delenv("NOUGEN_LOCAL_ONLY", raising=False)
+    monkeypatch.setattr(core, "active_tenant_id", lambda: "owner")
+    monkeypatch.setattr(core, "retrieve", lambda *a, **k: [dict(r) for r in core_rows])
+    monkeypatch.setattr(keymaker, "list_external_dbs", lambda: [])
+    monkeypatch.setattr(keymaker, "list_cloud_nodes", lambda: [])
+    monkeypatch.setattr(keymaker, "list_local_vaults", lambda: [vault])
+    return federation.federated_retrieve("zebra", limit=limit)
+
+
+def test_secret_row_dropped_by_the_cut_never_appears(vault, monkeypatch):
+    """A secret-bearing vault row ranked below the cut leaves no trace."""
+    core_rows = [{"id": 7, "_db_index": 1, "title": "core zebra shard",
+                  "content": "curated core body", "file_hash": "corehash",
+                  "event_type": "KNOWLEDGE"}]
+    rows = _federate_with_core(monkeypatch, vault, core_rows, limit=1)
+    assert len(rows) == 1
+    assert rows[0]["content"] == "curated core body"
+    dumped = json.dumps(list(rows))
+    assert FAKE_TOKEN not in dumped
+    assert FAKE_TOKEN not in repr(list(rows))
+
+
+def test_duplicate_file_hash_across_lanes_matches_eager(vault, monkeypatch):
+    """A core row and a vault row with one file_hash merge the same way, deferred or not."""
+    core_rows = [{"id": 9, "_db_index": 2, "title": "core copy of the client setup",
+                  "content": "curated summary, no secret", "event_type": "KNOWLEDGE",
+                  "file_hash": local_vault._stable_hash(SECRET_BODY)}]
+    deferred = _comparable(_federate_with_core(monkeypatch, vault, core_rows, limit=5))
+    assert all(isinstance(content, str) for _id, _title, content in deferred)
+    assert not any(FAKE_TOKEN in content for _id, _title, content in deferred)
+
+    monkeypatch.setenv(local_vault.ENV_DEFER_REDACTION, "0")
+    eager = _comparable(_federate_with_core(monkeypatch, vault, core_rows, limit=5))
+    assert deferred == eager
