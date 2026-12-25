@@ -334,7 +334,8 @@ class Search(unittest.TestCase):
                 ("User-agent: Googlebot-News\nDisallow: /", "/a", True),
                 ("User-agent: *\nDisallow: /caf%c3%a9", "/caf%C3%A9", False),
                 ("User-agent: *\nDisallow: /*?src=", "/a?src=nav", False),
-                ("\ufeffUser-agent: *  # all\nDisallow: /caf\u00e9 # x", "/caf%C3%A9", False)):
+                ("\ufeffUser-agent: *  # all\nDisallow: /caf\u00e9 # x", "/caf%C3%A9", False),
+                ("User-agent: *\nDisallow: /\u65e5\u672c/\nAllow: /*.html", "/%E6%97%A5%E6%9C%AC/a.html", False)):  # encoded length decides
             self.assertEqual(may(rules, path), want, (rules, path))
 
     def test_many_stars_stay_fast(self):
@@ -347,6 +348,12 @@ class Search(unittest.TestCase):
         for b, want in ((a + "index.html", True), ("http://x.example", True), (a + "?src=nav", True), ("https://X.example:443/", True),
                         (a + "b", False), (a + "%2F", False), ("https://y.example/", False)):
             self.assertEqual(sa.same_page(a, b), want, b)
+
+    def test_a_canonical_with_a_query_must_be_this_page(self):
+        a = "https://x.example/p"
+        for canonical, url, want in ((a, a + "?src=nav", True), (a + "?id=1", a + "?id=2", False), (a + "?id=1", a, False),
+                                     (a + "?id=1", a + "?src=nav&id=1", True), (a + "?b=2&c=3", a + "?c=3&b=2", True), (a + "?id=", a, False)):
+            self.assertEqual(sa.names_itself(canonical, url), want, (canonical, url))
 
     def test_a_valid_file_can_still_say_no(self):
         r = self.run_site({"/": self.PAGE % ('<link rel=canonical href="/other">', ""),
