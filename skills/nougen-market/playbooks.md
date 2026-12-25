@@ -31,3 +31,23 @@ One page, one search intent. Title around 50-60 characters with the subject firs
 
 ## Proposal
 Ask before writing: how do they make money, who is the best customer, what have they tried, what does success look like in numbers, who decides and when. Then: their situation in their words, what you found with evidence, what you will do, timeline, price with two or three options, what you need from them, next step. Promise work and reporting, never results you do not control.
+
+## Customer interviews
+Ask about what people did, never what they think of the idea. Drop any question that praise or a prediction can answer: "would you use this?" goes, "what did you do last time?" stays. Best people first: those who switched recently, those struggling now, those who left, then current users, then strangers who fit. Friends are practice, not evidence. Ask for 15-20 minutes about the problem and do not sell. Five to start with: when did this last happen, what did you do, what did that cost you, what else have you tried, what made you stop. Write down exact words. Count how many people said each thing, keep roles instead of names, and list what contradicts the plan first. Their words become headlines.
+
+## One channel
+Many channels fed a little teach nothing. List every plausible one with a one-line reason, keep three to five, and score each 0-3 with evidence on four things: buyers are already there, we have the hours and like doing it, it suits how this is bought and priced, it gives a signal within four weeks. A 0 on the first two removes it. Pick one, name the runner-up, and set the review date and the number that ends it before starting. If a channel already brings people, feed that one first.
+
+## AI answers
+Do assistants name us when a buyer asks? Write 10 or more real buyer questions, most of them without our name, and freeze the list. Ask each engine in a fresh signed-out chat, log every answer in a CSV (`engine,prompt_id,brands_mentioned,sources_cited`, lists separated by `;`), and track the same rivals each time. Run `market_numbers.py answers --log now.csv --brand NAME --domain SITE`; after changes, ask again and add `--before then.csv`. It compares only matching questions and says when a change could be chance. To be easier to quote: answer in the first paragraph, one question per heading, real figures with sources, a visible author and update date, and text that is in the page without scripts. Being named is not a sale.
+
+## Keeping customers
+Find the action people who stay take early and people who leave do not, from recorded events, and make it the first thing a new person does. When someone cancels, ask one question, match the offer to the answer (too dear: smaller plan; not using it: pause; missing feature: say honestly if it is coming), and keep cancelling as easy as joining. Failed card: tell them plainly, link to fix it, a few reminders, then stop.
+
+## Campaign plan
+One page feeds everything: who, the one promise, three or four supporting points with sources, the action, the goal number, the end date. Then list assets in a CSV (`name,audience,stage,status,link`) and run `market_numbers.py gaps --assets assets.csv --audiences a,b --stages discover,try,pay`. Fill the empty stage nearest to paying before making more of what exists. When the promise changes, check every asset again.
+
+## Red team
+Before anything goes out, someone who did not write it tries to break it. Run `market_copy.py`, then read it as the buyer. Each finding quotes the exact line, says what it costs, and gives the fix; no quote, no finding. **Critical**: false, unsourced, or harmful if followed. **Major**: vague enough for a rival to use, or a promise with no proof near it. **Minor**: wording. Do not pad the list; "nothing serious" is a valid result. End with the one fix that matters most.
+
+When a check is repeated, open with what changed since last time: fixed, new, still failing.
