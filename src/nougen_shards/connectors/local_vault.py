@@ -23,8 +23,10 @@ import logging
 import os
 import re
 import sqlite3
+import threading
 import time
 from pathlib import Path
+from typing import Optional
 
 from .. import machine
 
@@ -219,6 +221,160 @@ def _redact(text: str) -> str:
         return "<WITHHELD: redactor unavailable>"
 
 
+ENV_DEFER_REDACTION = "NOUGEN_LOCAL_VAULT_DEFER_REDACTION"
+
+
+def defer_redaction_enabled() -> bool:
+    """Whether the federated caller defers body redaction until after its cut.
+
+    On unless ``NOUGEN_LOCAL_VAULT_DEFER_REDACTION`` is 0/false/off/no. Read at
+    call time so an operator can fall back to redact-every-candidate without a
+    code change."""
+    raw = os.environ.get(ENV_DEFER_REDACTION, "").strip().lower()
+    if not raw:
+        return True
+    return raw not in ("0", "false", "off", "no")
+
+
+class DeferredRedaction:
+    """A raw vault body whose only readable form is its redacted text.
+
+    Why this exists: measured on blade 2026-12-25, one federated search for 5
+    rows redacted 5.94M characters across 56 candidate rows from 45 stores
+    (13.2 of 17.7 sweep seconds, GIL held, starving the grid scans in the same
+    process) while the weighted merge kept at most 5 of them, and usually none
+    because the core grid outranks side lanes. Redacting only what survives the
+    cut keeps the control and drops the waste.
+
+    What it guarantees: no attribute of this object holds the raw text. The raw
+    text lives in a closure that only ``resolve()`` runs, so code that walks an
+    object's attributes or ``__slots__`` (a generic JSON ``default``, a debug
+    dump, ``vars()``) finds no body to copy. ``str()`` and ``resolve()`` return
+    the redacted text, ``repr()`` shows state only, pickling or copying raises,
+    and a row that reaches ``json.dumps`` unmaterialised fails with TypeError
+    instead of serialising. The raw text is dropped once it has been redacted.
+
+    What it does not claim: Python has no hard privacy, and code that
+    deliberately digs through closure cells can still reach the raw text before
+    resolution. The guard is against accidental exits, which is how the 2026-08-29
+    leak happened, not against hostile code already running in this process.
+    """
+
+    __slots__ = ("_take", "_text", "_lock")
+
+    def __init__(self, raw: str):
+        cell = [raw]
+
+        def _take() -> str:
+            # _redact never raises (it withholds instead); the type check keeps
+            # that promise even if a future redactor returns something odd.
+            try:
+                text = _redact(cell[0])
+            except Exception as exc:  # pylint: disable=broad-except
+                logger.error("deferred redaction failed (%s); withholding body",
+                             type(exc).__name__)
+                text = None
+            finally:
+                cell[0] = None
+            return text if isinstance(text, str) else "<WITHHELD: redactor unavailable>"
+
+        self._take = _take
+        self._text = None
+        self._lock = threading.Lock()
+
+    def resolve(self) -> str:
+        """Redact once, drop the raw text, return the redacted text."""
+        with self._lock:
+            if self._text is None:
+                self._text = self._take()
+                self._take = None
+            return self._text
+
+    def withhold(self) -> str:
+        """Drop the raw text without redacting it and return a withheld marker.
+
+        For a caller that has run out of time: the body leaves as a marker,
+        never as raw text. A body that was already redacted keeps its text."""
+        with self._lock:
+            if self._text is None:
+                self._text = WITHHELD_OVER_BUDGET
+                take, self._take = self._take, None
+                # The raw text lives in the closure; release it with the closure.
+                del take
+            return self._text
+
+    def __str__(self) -> str:
+        return self.resolve()
+
+    def __repr__(self) -> str:
+        return "<DeferredRedaction %s>" % ("resolved" if self._text is not None else "pending")
+
+    def __reduce__(self):
+        raise TypeError("DeferredRedaction cannot be pickled or copied; "
+                        "call materialize_bodies() on the rows first")
+
+
+#: What a kept body becomes when the redaction time budget ran out before it.
+WITHHELD_OVER_BUDGET = "<WITHHELD: redaction time budget spent>"
+
+ENV_MATERIALIZE_FLOOR_S = "NOUGEN_LOCAL_VAULT_MATERIALIZE_FLOOR_S"
+_MATERIALIZE_FLOOR_FALLBACK_S = 0.5
+
+
+def materialize_floor_s() -> float:
+    """Least time, in seconds, the caller grants body redaction after its cut.
+
+    A recall whose lanes used the whole deadline would otherwise withhold every
+    kept side-store body. This floor lets a few bodies through at the cost of a
+    bounded overrun. 0 makes the deadline strict. Read at call time."""
+    raw = os.environ.get(ENV_MATERIALIZE_FLOOR_S, "").strip()
+    if raw:
+        try:
+            value = float(raw)
+            if value >= 0:
+                return value
+        except ValueError:
+            pass
+        logger.warning("%s=%r is not a non-negative number; using fallback %.2fs",
+                       ENV_MATERIALIZE_FLOOR_S, raw, _MATERIALIZE_FLOOR_FALLBACK_S)
+    return _MATERIALIZE_FLOOR_FALLBACK_S
+
+
+def materialize_bodies(rows: list, deadline: Optional[float] = None,
+                       stats: Optional[dict] = None) -> list:
+    """Replace every deferred body in ``rows`` with its redacted text, in place.
+
+    Must run on any row list before it leaves the process that swept it. Rows
+    without a deferred body are left untouched, so this is safe to call twice
+    and safe on rows from other lanes.
+
+    ``deadline`` is a ``time.monotonic()`` value. It is checked before each
+    body: once it has passed, the remaining deferred bodies are withheld (a
+    marker, never raw text) instead of redacted, so the work this function does
+    after a caller's cut stays bounded. The check is between bodies, so one
+    large body that starts in time can still run past the deadline. With no
+    deadline every body is redacted.
+
+    ``stats``, when given, receives ``redacted`` and ``withheld`` counts."""
+    redacted = withheld = 0
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        body = row.get("content")
+        if not isinstance(body, DeferredRedaction):
+            continue
+        if deadline is not None and time.monotonic() >= deadline:
+            row["content"] = body.withhold()
+            withheld += 1
+        else:
+            row["content"] = body.resolve()
+            redacted += 1
+    if stats is not None:
+        stats["redacted"] = stats.get("redacted", 0) + redacted
+        stats["withheld"] = stats.get("withheld", 0) + withheld
+    return rows
+
+
 def _build_query(table: str, title_col: str, content_col: str, keywords: list, limit: int):
     """The ranked per-vault SELECT, plus its parameters in STATEMENT order.
 
@@ -333,13 +489,18 @@ def _has_fts(conn: sqlite3.Connection, table: str) -> str | None:
     return fts if row else None
 
 
-def _query_one_vault(conf: dict, keywords: list, limit: int) -> tuple:
+def _query_one_vault(conf: dict, keywords: list, limit: int,
+                     defer_bodies: bool = False) -> tuple:
     """Sweep a single vault. Never raises: a bad vault degrades to no rows.
 
     Returns ``(rows, error)`` — error is None on success, otherwise a short
     reason string ("timeout after 2.0s", "file missing", ...). Callers that
     only want the rows unpack index 0; query_local_vaults carries the error
-    into its sweep report so a dropped store is visible, not silent."""
+    into its sweep report so a dropped store is visible, not silent.
+
+    ``defer_bodies`` hands each body back as a DeferredRedaction instead of
+    redacting it here. Titles are always redacted eagerly: they are short, and
+    the dedupe key reads them."""
     vid = conf.get("id", "?")
     try:
         path = Path(conf["path"])
@@ -436,7 +597,11 @@ def _query_one_vault(conf: dict, keywords: list, limit: int) -> tuple:
             # ingest, because the vaults are read in place and were never
             # rewritten.
             title = _redact(item["title"] or "Untitled")
-            content = _redact(item["content"] or "")
+            raw_body = item["content"] or ""
+            # An empty body has nothing to redact; keep it a plain string so
+            # deferral never changes the type of a row that needs no work.
+            content = (DeferredRedaction(raw_body) if defer_bodies and raw_body
+                       else _redact(raw_body))
             machine_id = os.environ.get("NOUGEN_MACHINE_ID") or machine.machine_id() or "local"
             results.append({
                 "id": f"vault_{vid}_{_stable_hash(item['title'])[:16]}",
@@ -475,8 +640,13 @@ def _query_one_vault(conf: dict, keywords: list, limit: int) -> tuple:
 
 
 def query_local_vaults(query: str, vault_configs: list, limit: int = 3,
-                       sweep_report: dict | None = None) -> list:
+                       sweep_report: dict | None = None,
+                       defer_bodies: bool = False) -> list:
     """Keyword-sweep registered local vaults, mapped to the standard shard shape.
+
+    ``defer_bodies`` (default off, so a direct caller always gets redacted
+    strings) returns each body as a DeferredRedaction. A caller that turns it
+    on owns calling ``materialize_bodies`` on whatever it keeps.
 
     Vaults are swept CONCURRENTLY. Each is a separate file opened read-only on its
     own connection, so there is nothing to serialise them for, and a sequential
@@ -513,7 +683,7 @@ def query_local_vaults(query: str, vault_configs: list, limit: int = 3,
 
     results: list = []
     with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
-        futures = {pool.submit(_query_one_vault, conf, keywords, limit):
+        futures = {pool.submit(_query_one_vault, conf, keywords, limit, defer_bodies):
                    Path(str(conf.get("path", ""))).stem for conf in to_sweep}
         for fut, stem in futures.items():
             # _query_one_vault degrades internally; this catches anything that
