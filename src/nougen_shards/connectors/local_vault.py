@@ -245,17 +245,39 @@ class DeferredRedaction:
     because the core grid outranks side lanes. Redacting only what survives the
     cut keeps the control and drops the waste.
 
-    The safety property is structural, not a convention callers must remember:
-    there is no accessor for the raw text. ``str()`` and ``resolve()`` return
-    the redacted text, ``repr()`` never shows content, and pickling or copying
-    the object raises. A row that reaches ``json.dumps`` unmaterialised fails
-    with TypeError instead of serialising a secret. Fail closed in every form.
+    What it guarantees: no attribute of this object holds the raw text. The raw
+    text lives in a closure that only ``resolve()`` runs, so code that walks an
+    object's attributes or ``__slots__`` (a generic JSON ``default``, a debug
+    dump, ``vars()``) finds no body to copy. ``str()`` and ``resolve()`` return
+    the redacted text, ``repr()`` shows state only, pickling or copying raises,
+    and a row that reaches ``json.dumps`` unmaterialised fails with TypeError
+    instead of serialising. The raw text is dropped once it has been redacted.
+
+    What it does not claim: Python has no hard privacy, and code that
+    deliberately digs through closure cells can still reach the raw text before
+    resolution. The guard is against accidental exits, which is how the 2026-08-29
+    leak happened, not against hostile code already running in this process.
     """
 
-    __slots__ = ("_raw", "_text", "_lock")
+    __slots__ = ("_take", "_text", "_lock")
 
     def __init__(self, raw: str):
-        self._raw = raw
+        cell = [raw]
+
+        def _take() -> str:
+            # _redact never raises (it withholds instead); the type check keeps
+            # that promise even if a future redactor returns something odd.
+            try:
+                text = _redact(cell[0])
+            except Exception as exc:  # pylint: disable=broad-except
+                logger.error("deferred redaction failed (%s); withholding body",
+                             type(exc).__name__)
+                text = None
+            finally:
+                cell[0] = None
+            return text if isinstance(text, str) else "<WITHHELD: redactor unavailable>"
+
+        self._take = _take
         self._text = None
         self._lock = threading.Lock()
 
@@ -263,8 +285,8 @@ class DeferredRedaction:
         """Redact once, drop the raw text, return the redacted text."""
         with self._lock:
             if self._text is None:
-                self._text = _redact(self._raw)
-                self._raw = None
+                self._text = self._take()
+                self._take = None
             return self._text
 
     def __str__(self) -> str:

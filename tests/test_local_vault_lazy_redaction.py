@@ -12,10 +12,12 @@ These tests pin the two things that change must never break:
    not copy, not JSON.
 """
 # pylint: disable=protected-access
+import concurrent.futures
 import copy
 import json
 import pickle
 import sqlite3
+import time
 
 import pytest
 
@@ -67,9 +69,61 @@ def test_deferred_body_has_no_readable_raw_form():
     assert FAKE_TOKEN not in text
     assert MARKER in text
     assert body.resolve() == text
-    # The raw text is dropped once redacted: nothing left to leak.
-    assert body._raw is None
     assert "resolved" in repr(body)
+
+
+def _attribute_dump(obj):
+    """What a generic serialiser sees: every slot value, stringified."""
+    return " ".join(repr(getattr(obj, name, None)) for name in type(obj).__slots__)
+
+
+def test_deferred_body_holds_the_raw_text_in_no_attribute():
+    """A JSON ``default`` or debug dump that walks slots must find no body."""
+    body = DeferredRedaction(f"auth: '{FAKE_TOKEN}'")
+    assert not hasattr(body, "__dict__")
+    assert FAKE_TOKEN not in _attribute_dump(body)
+    leaked = json.dumps({"content": body}, default=_attribute_dump)
+    assert FAKE_TOKEN not in leaked
+
+    body.resolve()
+    # After resolution the only text it holds is the redacted one.
+    assert FAKE_TOKEN not in _attribute_dump(body)
+    assert MARKER in _attribute_dump(body)
+
+
+def test_deferred_body_withholds_when_the_redactor_returns_a_non_string(monkeypatch):
+    monkeypatch.setattr(local_vault, "_redact", lambda _text: None)
+    text = DeferredRedaction(f"auth: '{FAKE_TOKEN}'").resolve()
+    assert "WITHHELD" in text
+
+
+def test_deferred_body_withholds_when_redaction_raises_past_the_helper(monkeypatch):
+    def boom(_text):
+        raise RuntimeError("helper exploded")
+
+    monkeypatch.setattr(local_vault, "_redact", boom)
+    text = DeferredRedaction(f"auth: '{FAKE_TOKEN}'").resolve()
+    assert FAKE_TOKEN not in text
+    assert "WITHHELD" in text
+
+
+def test_concurrent_resolve_redacts_once(monkeypatch):
+    """Eight readers of one deferred body cost one redaction, not eight."""
+    calls = []
+    real = local_vault._redact
+
+    def counting(text):
+        calls.append(1)
+        time.sleep(0.05)
+        return real(text)
+
+    monkeypatch.setattr(local_vault, "_redact", counting)
+    body = DeferredRedaction(f"auth: '{FAKE_TOKEN}'")
+    with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+        out = list(pool.map(lambda _n: body.resolve(), range(8)))
+    assert len(calls) == 1
+    assert len(set(out)) == 1
+    assert FAKE_TOKEN not in out[0]
 
 
 def test_deferred_body_withholds_when_the_redactor_cannot_run(monkeypatch):
@@ -179,3 +233,40 @@ def test_federation_redacts_only_the_rows_it_keeps(vault, monkeypatch):
     assert len(calls) <= 4
     assert isinstance(rows[0]["content"], str)
     assert FAKE_TOKEN not in rows[0]["content"]
+
+
+def test_mixed_lanes_keep_core_rows_intact_and_vault_rows_redacted(vault, monkeypatch):
+    """Core rows carry plain strings; materialising must leave them alone."""
+    core_row = {"id": 7, "_db_index": 1, "title": "core zebra shard",
+                "content": "curated core body", "file_hash": "corehash",
+                "event_type": "KNOWLEDGE"}
+    monkeypatch.delenv("NOUGEN_LOCAL_ONLY", raising=False)
+    monkeypatch.setattr(core, "active_tenant_id", lambda: "owner")
+    monkeypatch.setattr(core, "retrieve", lambda *a, **k: [dict(core_row)])
+    monkeypatch.setattr(keymaker, "list_external_dbs", lambda: [])
+    monkeypatch.setattr(keymaker, "list_cloud_nodes", lambda: [])
+    monkeypatch.setattr(keymaker, "list_local_vaults", lambda: [vault])
+
+    rows = federation.federated_retrieve("zebra", limit=4)
+    assert len(rows) == 4
+    assert all(isinstance(r["content"], str) for r in rows)
+    assert rows[0]["content"] == "curated core body"
+    assert FAKE_TOKEN not in json.dumps(list(rows))
+
+
+def test_vault_lane_failure_returns_no_deferred_rows(vault, monkeypatch):
+    """A sweep that raises degrades to no vault rows, never to raw ones."""
+    def boom(*_a, **_k):
+        raise RuntimeError("sweep exploded")
+
+    monkeypatch.delenv("NOUGEN_LOCAL_ONLY", raising=False)
+    monkeypatch.setattr(core, "active_tenant_id", lambda: "owner")
+    monkeypatch.setattr(core, "retrieve", lambda *a, **k: [])
+    monkeypatch.setattr(keymaker, "list_external_dbs", lambda: [])
+    monkeypatch.setattr(keymaker, "list_cloud_nodes", lambda: [])
+    monkeypatch.setattr(keymaker, "list_local_vaults", lambda: [vault])
+    monkeypatch.setattr(federation, "query_local_vaults", boom)
+
+    rows = federation.federated_retrieve("zebra", limit=5)
+    assert not any(isinstance(r.get("content"), DeferredRedaction) for r in rows)
+    json.dumps(list(rows))
