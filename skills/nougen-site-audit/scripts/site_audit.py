@@ -17,6 +17,7 @@ from __future__ import annotations
 import argparse
 import datetime
 import html
+import http.client
 import ipaddress
 import json
 import os
@@ -37,7 +38,7 @@ TIMEOUT = float(os.environ.get("NOUGEN_AUDIT_TIMEOUT", 15))
 AREAS = {"found": "Get found", "clear": "Say it clearly", "act": "Get the action", "trust": "Earn trust",
          "measure": "Measure it"}
 # Pages a buyer looks for, most useful first: also the crawl order.
-KEY_PAGES = [("pricing", r"pric|plans?\b|packages|rates"), ("contact", r"contact|book|schedule|demo|quote"),
+KEY_PAGES = [("pricing", r"pric|plans?\b|packages|rates"), ("contact", r"contact|(?<![a-z])book(?![a-z])|booking|schedule|demo|quote"),
              ("about", r"about|team|story"), ("product", r"product|features?|services?|solutions?|portfolio|work\b"),
              ("proof", r"testimonial|review|case-stud|customers|stories"), ("faq", r"faq|help|support"),
              ("legal", r"privacy|terms"), ("blog", r"blog|news|articles|resources")]
@@ -112,12 +113,25 @@ def fetch(url: str, allow_local: bool = False) -> dict:
                 d = zlib.decompressobj(31)
                 raw = d.decompress(raw, MAX_BYTES * 4)
             out["body"] = raw.decode(r.headers.get_content_charset() or "utf-8", "replace")
-    except (AuditError, OSError, ValueError, LookupError, zlib.error, urllib.error.URLError) as exc:
+    except (AuditError, OSError, ValueError, LookupError, zlib.error, urllib.error.URLError, http.client.HTTPException) as exc:
         out["error"] = str(getattr(exc, "reason", exc))[:200]
     return out
 
 
 # ------------------------------------------------------------------- parsing
+PRINTABLE = "".join(map(chr, range(33, 127)))
+
+
+def join(base: str, href: str) -> str:
+    """The full address as a browser would ask for it (spaces encoded), or "" when it is not a usable address."""
+    try:
+        u = urllib.parse.urlsplit(urllib.parse.urljoin(base, href.strip()))
+        u.port  # an unusable port only raises when it is read
+    except ValueError:
+        return ""
+    return urllib.parse.urlunsplit((u.scheme, u.netloc, *(urllib.parse.quote(x, safe=PRINTABLE) for x in u[2:])))
+
+
 class Page(HTMLParser):
     def __init__(self, url: str):
         HTMLParser.__init__(self, convert_charrefs=True)
@@ -127,13 +141,18 @@ class Page(HTMLParser):
         self.og, self.heads, self.links, self.actions = {}, [], [], []
         self.images = self.images_no_alt = self.scripts = 0
         self.forms, self.jsonld, self.bad_jsonld, self.insecure = [], [], 0, []
-        self.labels, self.words, self.unnamed = set(), [], []
-        self._open, self._mute, self._form, self._label = [], [], None, 0
+        self.labels, self.words, self.unnamed, self.bad_links = set(), [], [], []
+        self._open, self._mute, self._form, self._label, self._icon = [], [], None, 0, False
 
     def handle_starttag(self, tag, attrs):
         a = {k: (v or "") for k, v in attrs}
         if tag in SILENT:
-            self._mute.append([tag, a.get("type", ""), ""])
+            hidden = tag == "svg" and a.get("aria-hidden") == "true"   # a hidden icon cannot name anything
+            self._mute.append([tag, "hidden" if hidden else a.get("type", ""), ""])
+            if tag == "svg" and not hidden:
+                self._name(a.get("aria-label", ""))
+        elif tag == "title" and self._mute and self._mute[-1][0] == "svg" and self._mute[-1][1] != "hidden":
+            self._icon = True                        # the title of an icon names the link or button around it
         if tag == "script":
             self.scripts += 1
         if self._mute and tag != "script":
@@ -141,19 +160,19 @@ class Page(HTMLParser):
         if tag == "html":
             self.lang = a.get("lang", "")
         elif tag == "base" and a.get("href"):
-            self.base = urllib.parse.urljoin(self.url, a["href"])
+            self.base = join(self.url, a["href"]) or self.url
         elif tag == "meta":
-            name = (a.get("name") or a.get("property", "")).lower()
-            if name == "description":
-                self.description = a.get("content", "").strip()
-            elif name in ("robots", "googlebot"):
-                self.robots += " " + a.get("content", "").lower()
-            elif name == "viewport":
-                self.viewport = True
-            elif name.startswith("og:"):
-                self.og[name] = a.get("content", "")
+            for name in {a.get("name", "").lower(), a.get("property", "").lower()}:  # one tag may carry both
+                if name == "description":
+                    self.description = a.get("content", "").strip()
+                elif name in ("robots", "googlebot"):
+                    self.robots += " " + a.get("content", "").lower()
+                elif name == "viewport":
+                    self.viewport = True
+                elif name.startswith("og:"):
+                    self.og[name] = a.get("content", "")
         elif tag == "link" and "canonical" in a.get("rel", "").lower().split():
-            self.canonical = urllib.parse.urljoin(self.base, a.get("href", ""))
+            self.canonical = join(self.base, a.get("href", ""))
         elif tag == "img":
             self.images += 1
             hidden = a.get("role") in ("presentation", "none") or a.get("aria-hidden") == "true"
@@ -162,7 +181,7 @@ class Page(HTMLParser):
             for o in self._open:
                 o["text"] += " " + a.get("alt", "")
         elif tag == "form":
-            self._form = {"action": urllib.parse.urljoin(self.base, a.get("action", "")), "fields": []}
+            self._form = {"action": join(self.base, a.get("action", "")), "fields": []}
             self.forms.append(self._form)
         elif tag == "label":
             self._label += 1
@@ -180,8 +199,15 @@ class Page(HTMLParser):
         if tag in ("title", "h1", "h2", "h3", "h4", "h5", "h6", "a", "button"):
             self._open.append({"tag": tag, "a": a, "text": a.get("aria-label", "") if tag in ("a", "button") else "", "named": bool(a.get("aria-label"))})
 
+    def _name(self, text):
+        for o in self._open:
+            if not o["named"]:
+                o["text"] += " " + text
+
     def handle_endtag(self, tag):
         if self._mute:
+            if tag in ("title", "svg"):
+                self._icon = False
             if tag == self._mute[-1][0]:
                 name, kind, body = self._mute.pop()
                 if name == "script" and kind.lower() == "application/ld+json":
@@ -211,8 +237,10 @@ class Page(HTMLParser):
             if not text and (o["tag"] == "button" or href) and not (o["a"].get("title") or o["a"].get("aria-labelledby")) \
                     and o["a"].get("aria-hidden") != "true":
                 self.unnamed.append(short(href or o["a"].get("id") or "button", 60))
-            full = urllib.parse.urljoin(self.base, href) if href else ""
-            if o["tag"] == "a" and href:
+            full = join(self.base, href) if href else ""
+            if href and not full:
+                self.bad_links.append(short(href, 60))
+            if o["tag"] == "a" and full:
                 self.links.append({"href": full, "text": text})
             if text and not CONTROL.search(text) and (o["tag"] == "button" or ACTION.match(text) or text.lower() in VAGUE):
                 self.actions.append({"text": text, "href": full})
@@ -229,6 +257,8 @@ class Page(HTMLParser):
     def handle_data(self, data):
         if self._mute:
             self._mute[-1][2] += data
+            if self._icon:
+                self._name(data)
             return
         for o in self._open:
             if not o["named"]:
@@ -332,7 +362,7 @@ def page_checks(rep: Report, p: Page, got: dict, kind: str) -> None:
             "Give the page one obvious next step that starts with a verb.")
     for i, f in enumerate(p.forms, 1):
         fields = f["fields"]
-        if not fields or all(x["kind"] == "search" for x in fields):
+        if not fields or all(x["kind"] == "search" for x in fields):   # not is_search: a plain text search box still needs a label
             continue
         bare = [x["name"] for x in fields if not x["named"] and x["id"] not in p.labels]
         add(f"form-{i}-labels", "act", 2, not bare, "no label: " + ", ".join(bare[:4]) if bare else f"{len(fields)} fields, all labelled",
@@ -342,6 +372,11 @@ def page_checks(rep: Report, p: Page, got: dict, kind: str) -> None:
     if urllib.parse.urlsplit(url).scheme == "https":
         add("no-insecure-files", "trust", 2, not p.insecure, f"{len(p.insecure)} files over http" + (f": {short(p.insecure[0])}" if p.insecure else ""),
             "Load every image, script and frame over https.")
+
+
+def is_search(form: dict) -> bool:
+    """A search box is not a way to reach a person."""
+    return all(x["kind"] == "search" or x["name"].lower() in ("q", "s", "query", "search") for x in form["fields"])
 
 
 def unanswered(got: dict) -> bool:
@@ -363,9 +398,10 @@ def crawl(start: str, limit: int, allow_local: bool, rendered: str = "") -> dict
 
     robots_got, robots, has_robots = rules(start)
     got = fetch(start, allow_local)
-    if rendered:
+    got["live"] = got["status"]
+    if rendered and (got["status"] == 200 or unanswered(got)):   # a refusal to scripts is when a saved page helps; a 404 is not
         with open(rendered, encoding="utf-8", errors="replace") as fh:
-            got.update(body=fh.read(), type="text/html", status=got["status"] or 200, error="")
+            got.update(body=fh.read(), type="text/html", status=200, error="")
     if got["status"] != 200 or "html" not in got["type"]:
         raise AuditError(f"{start}: " + (got["error"] or f"answered {got['status']} {got['type']}"))
     root = got["final"]
@@ -381,10 +417,10 @@ def crawl(start: str, limit: int, allow_local: bool, rendered: str = "") -> dict
     sitemap = next((s for s in tried if s["status"] == 200 and re.search(r"<(urlset|sitemapindex)\b", s["body"])), None)
     home = parse(root, got["body"])
     pages = [(home, got, "home")]
-    share = urllib.parse.urljoin(home.base, home.og["og:image"]) if home.og.get("og:image") else ""
+    share = (join(home.base, home.og["og:image"]) or home.og["og:image"]) if home.og.get("og:image") else ""
     queue, seen, text = [], {norm(root)}, {}
     listed = [html.unescape(x) for x in re.findall(r"<loc>\s*([^<\s]+)\s*</loc>", sitemap["body"])] if sitemap else []
-    for href, label in [(x["href"], x["text"]) for x in home.links] + [(x, "") for x in listed]:
+    for href, label in [(x["href"], x["text"]) for x in home.links] + [(join(root, x), "") for x in listed]:
         n = norm(href)
         if host(href) == host(root) and n not in seen and "/cdn-cgi/" not in n and urllib.parse.urlsplit(href).scheme in ("http", "https") \
                 and not re.search(r"\.(pdf|zip|png|jpe?g|gif|webp|svg|mp4|xml|ico|css|js|dmg|exe)$", urllib.parse.urlsplit(n).path, re.I):
@@ -411,6 +447,7 @@ def crawl(start: str, limit: int, allow_local: bool, rendered: str = "") -> dict
         else:
             skipped.append(f"{u} ({g['error'] or g['status']})")
         time.sleep(0.2)
+    skipped += dict.fromkeys(f"{x} (not a usable address)" for p, _, _ in pages for x in p.bad_links)
     return {"root": root, "pages": pages, "dead": dead, "skipped": skipped, "robots": True if has_robots else None if unanswered(robots_got) else False,
             "sitemap": True if sitemap else None if any(unanswered(s) for s in tried) else False,
             "robots_down": robots_down, "share": fetch(share, allow_local) if share else None,
@@ -444,7 +481,8 @@ def site_checks(rep: Report, c: dict) -> None:
     every = [x for p, _, _ in pages for x in p.links]
     paths = " ".join(x["href"].lower() + " " + x["text"].lower() for x in every)
     direct = [x["href"] for x in every if x["href"].startswith(("mailto:", "tel:")) or EMAIL_GUARD in x["href"]]
-    reach = bool(direct or "contact" in c["kinds"] or any(p.forms for p, _, _ in pages))
+    asks = [f for p, _, _ in pages for f in p.forms if f["fields"] and not is_search(f)]
+    reach = bool(direct or "contact" in c["kinds"] or asks)
     def unsure(ok):
         return None if shell and not ok else ok
     rep.add("reachable", "trust", 3, unsure(reach), "contact page, form, email or phone " + ("found" if reach else "not found"), "Give people an obvious way to reach a person.")
@@ -483,7 +521,7 @@ def audit(url: str, limit: int = 8, allow_local: bool = False, rendered: str = "
     return {"tool": AGENT, "url": c["root"], "when": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
             "score": total, "coverage": coverage, "areas": areas,
             "pages": [{"url": p.url, "kind": k, "title": p.title, "h1": next((t for n, t in p.heads if n == 1), ""), "words": len(p.words),
-                       "ms": g["ms"], "bytes": g["bytes"], "built_in_browser": is_shell(p), "actions": [a["text"] for a in p.actions][:12],
+                       "status": g.get("live", g["status"]), "ms": g["ms"], "bytes": g["bytes"], "built_in_browser": is_shell(p), "actions": [a["text"] for a in p.actions][:12],
                        "form_fields": [len(f["fields"]) for f in p.forms]} for p, g, k in c["pages"]],
             "not_read": c["skipped"], "pages_left": c["left"], "checks": rep.checks}
 
@@ -524,7 +562,7 @@ def to_md(r: dict) -> str:
                 where = "whole site" if not c["pages"] else (urllib.parse.urlsplit(c["pages"][0]).path or "/") + (f" and {len(c['pages']) - 1} more" if len(c["pages"]) > 1 else "")
                 out.append(f"| {LEVEL[c['weight']]} | {cell(c['fix'])} | {cell(c['evidence'])} | {cell(where)} |")
     out += ["", "## Pages read", "", "| Page | Main heading | Words | Server answer |", "|---|---|---|---|"]
-    out += [f"| {cell(urllib.parse.urlsplit(p['url']).path or '/')} | {cell(p['h1'] or 'none')} | {p['words']} | {p['ms']} ms |" for p in r["pages"]]
+    out += [f"| {cell(urllib.parse.urlsplit(p['url']).path or '/')} | {cell(p['h1'] or 'none')} | {p['words']} | {p['status'] or 'no answer'}, {p['ms']} ms |" for p in r["pages"]]
     if r["not_read"]:
         out += ["", "Not read: " + ", ".join(cell(u) for u in r["not_read"][:8])]
     return "\n".join(out) + "\n"

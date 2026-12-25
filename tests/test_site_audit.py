@@ -127,7 +127,7 @@ class Rules(unittest.TestCase):
         self.assertEqual([a["text"] for a in p.actions], ["Book a shoot"])
 
     def test_icon_only_controls_need_a_name(self):
-        p = sa.parse("https://x.example/", "<a href=/ig><svg><title>Instagram</title></svg></a><a href=/yt aria-label=YouTube><i></i></a><a href=/gh title=GitHub></a>"
+        p = sa.parse("https://x.example/", "<a href=/ig><svg><path/></svg></a><a href=/yt aria-label=YouTube><i></i></a><a href=/gh title=GitHub></a>"
                      "<a href=/pic><img src=a alt=Work></a><button id=go><i></i></button><a name=anchor></a>")
         self.assertEqual(p.unnamed, ["/ig", "go"])
 
@@ -226,6 +226,67 @@ class Rules(unittest.TestCase):
             self.assertIn("500", err.getvalue())
         finally:
             s.close()
+
+    def test_one_odd_link_does_not_end_the_audit(self):
+        odd = GOOD.replace("</body>", """<a href="/my page">Our work</a><a href="https://[your-domain]/x">Draft</a>
+<a href="http://host:port/">Port</a><form action="https://[your-domain]/y"><input name=email></form></body>""")
+        s = Site({"/": ok(odd.replace("content=b>", 'content="https://[your-domain]/z.png">').replace('href="/">', 'href="https://[your-domain]/">')),
+                  "/my%20page": ok(PRICING.replace("</body>", '<a href="http://inner:port/">In</a><a href="http://host:port/">Again</a></body>')), "/caf%C3%A9": ok(PRICING),
+                  "/sitemap.xml": ok("<urlset><url><loc>http://[bad]/</loc></url><url><loc>/caf\u00e9</loc></url></urlset>", "application/xml")})
+        try:
+            r = sa.audit(s.url, 10, allow_local=True)
+            self.assertIn("/my%20page", s.hits)
+            self.assertIn("/caf%C3%A9", s.hits)
+            for bad in ("http://host:port/", "http://inner:port/"):
+                self.assertEqual(len([x for x in r["not_read"] if x.startswith(bad)]), 1, bad)
+            self.assertEqual(result(r, "canonical"), "fail" if sa.join(s.url, "https://[your-domain]/") == "" else "pass")
+            sa.to_md(r), sa.to_html(r)
+        finally:
+            s.close()
+
+    def test_fetch_reports_an_address_it_cannot_send(self):
+        self.assertIn("control characters", sa.fetch("http://127.0.0.1:9/my page", allow_local=True)["error"])
+
+    def test_one_meta_tag_can_carry_a_name_and_a_property(self):
+        p = sa.parse("https://a.example/", """<meta name="image" property="og:image" content="/i.png">
+<meta name="description" property="og:description" content="Words">""")
+        self.assertEqual((p.og, p.description), ({"og:image": "/i.png", "og:description": "Words"}, "Words"))
+
+    def test_an_icon_can_name_its_link(self):
+        p = sa.parse("https://a.example/", """<title>Home</title><a href="/f"><svg><title>Facebook</title><path/></svg></a>
+<a href="/x"><svg aria-label="X"><path/></svg></a><a href="/n"><svg><text>no</text></svg></a>
+<a href="/h"><svg aria-hidden="true" aria-label="Hidden"><title>Hidden</title></svg></a><p>after</p>""")
+        self.assertEqual(([x["text"] for x in p.links], p.unnamed, p.title, p.words), (["Facebook", "X", "", ""], ["/n", "/h"], "Home", ["after"]))
+
+    def test_search_boxes_and_notebooks_are_not_contact_routes(self):
+        def reach(body):
+            s = Site({"/": ok(f"<title>t</title><h1>h</h1>{body}")})
+            try:
+                return result(sa.audit(s.url, 1, allow_local=True), "reachable")
+            finally:
+                s.close()
+        for body in ('<form action="/find"><input name=q></form>', '<form><input type=search name=x></form>', '<a href="/notebooks">Notebooks</a>'):
+            self.assertEqual(reach(body), "fail", body)
+        for body in ('<form><input type=email name=email></form>', '<a href="/book-a-call">Talk</a>', '<a href="/booking">Go</a>', '<a href="/contact">Hi</a>'):
+            self.assertEqual(reach(body), "pass", body)
+
+    def test_a_saved_page_answers_for_a_site_that_refuses_scripts(self):
+        with tempfile.TemporaryDirectory() as d:
+            f = os.path.join(d, "p.html")
+            with open(f, "w", encoding="utf-8") as fh:
+                fh.write(GOOD)
+            for status, works in ((403, True), (404, False)):
+                s = Site({"/": (status, "text/html", "no", {})})
+                try:
+                    if works:
+                        r = sa.audit(s.url, 1, allow_local=True, rendered=f)
+                        self.assertEqual((r["pages"][0]["status"], result(r, "title")), (403, "pass"))
+                        self.assertIn("403, ", sa.to_md(r))
+                    else:
+                        with self.assertRaises(sa.AuditError):
+                            sa.audit(s.url, 1, allow_local=True, rendered=f)
+                finally:
+                    s.close()
 
     def test_diff_and_money(self):
         def mk(res):
