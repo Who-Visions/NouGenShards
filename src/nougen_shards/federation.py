@@ -5,7 +5,8 @@ import threading
 from . import core
 from . import machine
 from .connectors.cloud import query_cloud_shards
-from .connectors.local_vault import query_local_vaults
+from .connectors.local_vault import (
+    defer_redaction_enabled, materialize_bodies, query_local_vaults)
 from .connectors import query_external_dbs
 from . import keymaker
 from typing import List, Optional
@@ -242,7 +243,11 @@ def federated_retrieve(query: str, limit: int = 3, query_embedding: Optional[Lis
         if not vault_configs:
             return []
         try:
-            return query_local_vaults(query, vault_configs, limit=limit, sweep_report=sweep_report)
+            # Bodies come back deferred and are redacted below, after the cut:
+            # the merge reads file_hash, rank and score, never the body, and
+            # side lanes are weighted so most of these rows are discarded.
+            return query_local_vaults(query, vault_configs, limit=limit, sweep_report=sweep_report,
+                                      defer_bodies=defer_redaction_enabled())
         except Exception as exc:
             logger.warning("local vaults skipped: %s: %s", type(exc).__name__, exc)
             _note_lane("vaults", f"{type(exc).__name__}: {exc}")
@@ -398,6 +403,10 @@ def federated_retrieve(query: str, limit: int = 3, query_embedding: Optional[Lis
                     for store in sweep_report.get("tier2_deferred", []))
     failures.extend({"store": f"lane:{name}", "error": "lane skipped"}
                     for name in sweep_report.get("lanes_skipped", []))
-    result = FederatedResult(combined[:limit], failures)
+    # Redact the vault bodies that survived the cut. This is the only exit for
+    # merged rows, so nothing deferred can leave unmaterialised; a row that
+    # somehow did would fail JSON serialisation rather than carry raw text.
+    kept = materialize_bodies(combined[:limit])
+    result = FederatedResult(kept, failures)
     result.coverage = dict(sweep_report)
     return result
