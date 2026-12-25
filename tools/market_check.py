@@ -36,10 +36,15 @@ GENERIC = re.compile(r"^(submit|click here|learn more|next|ok|go|continue|contin
 OFFER = re.compile(r"\bfree\b|\btrial\b|\bcredits?\b|\bdiscount\b|% off", re.I)
 REASSURE = re.compile(r"\bno (credit )?card\b|\bcancel any ?time\b|\bmoney[- ]back\b|\brefund|\bno sign[- ]?up\b|"
                       r"\bdeleted? after\b|\bno password\b", re.I)
-# "No refunds" and "refunds are not given" raise a worry, they do not take one away.
-DENIED_BEFORE = re.compile(r"(?:\b(?:no|not|non|never|cannot|without)|n't)[\s-]+"
-                           r"(?:(?:offer|give|issue|provide|accept|any|an?|be|full|partial|cash)\s+){0,3}$", re.I)
-DENIED_AFTER = re.compile(r"\w*\s+(?:(?:are|is|will|can)\s+(?:not|never)\b|cannot\b|(?:are|is|wo|ca)n't\b)", re.I)
+# "No refunds" and "refunds are not given" raise a worry, they do not take one away. Only plain refusals count:
+# "refunds are not a problem" and "we never refuse a refund" are good news, so an unclear phrase passes.
+DENIED_BEFORE = re.compile(r"(?:\b(?:no|(?<!why )not|non|never|cannot|neither|zero|unable to)|n't)(?:\s+|[-\u2010\u2011\u2013])"
+                           r"(?:(?:offer|give|issue|provide|accept|process|do|get|receive|eligible for|entitled to|any|an?|be|"
+                           r"full|partial|cash|monthly|exchanges?|returns?|cancellations?|or|and)\s+){0,4}$", re.I)
+DENIED_AFTER = re.compile(r"\w*(?: requests?| guarantee)?(?:\s*:\s*(?:none|no)\s*(?:[.!]|$)|\s+(?:(?:are|is|will be) )?unavailable\b|"
+                          r"\s+(?:(?:(?:are|is|will|can|do|does)\s+)?(?:not|never|no longer)|cannot|(?:are|is|wo|ca|do|does)n't)\s+(?:be\s+)?"
+                          r"(?:available|possible|allowed|offered|given|issued|provided|accepted|apply|processed|made)\b)", re.I)
+NO_CATCH = re.compile(r"\w*\s+(?:fees?|charges?|costs?|forms?|deadlines?|limits?|hassle)\b", re.I)  # "no refund fees"
 QUOTES = str.maketrans("\u2018\u2019\u201c\u201d", "''\"\"")  # one for one, so positions stay right
 PRESSURE = re.compile(r"\bonly \d+ (left|spots?|remaining)|\d+ (people|others) (are )?(viewing|watching)|"
                       r"\blast chance\b|\bends (in|soon|tonight)\b|\bhurry\b", re.I)
@@ -215,9 +220,12 @@ def _source_for(hit: re.Match, claims: dict) -> str | None:
 
 
 def _reassurance(text: str) -> re.Match | None:
-    text = text.translate(QUOTES)
-    return next((m for m in REASSURE.finditer(text) if not DENIED_BEFORE.search(text[:m.start()])
-                 and not DENIED_AFTER.match(text, m.end())), None)
+    for line in text.translate(QUOTES).splitlines():  # one piece of copy at a time: a "No" above is not about this one
+        for m in REASSURE.finditer(line):
+            before, after = line[max(0, m.start() - 80):m.start()], line[m.end():m.end() + 80]
+            if (NO_CATCH.match(after) or not DENIED_BEFORE.search(before)) and not DENIED_AFTER.match(after):
+                return m
+    return None
 
 
 def _area(item: dict) -> int:

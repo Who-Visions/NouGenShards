@@ -188,10 +188,21 @@ def test_a_bad_hand_written_screen_gets_a_plain_message(tmp_path, bad, why):
     ("We do not give any refunds.", "fail"), ("Refunds are not available.", "fail"), ("You can't cancel anytime.", "fail"),
     ("Full refund within 30 days.", "pass"), ("No questions asked refund.", "pass"), ("Not happy? Get a refund.", "pass"),
     ("Refund if you are not happy.", "pass"), ("No refunds after 30 days. No credit card needed.", "pass"),
-    ("No card. Cancel anytime.", "pass")])
+    ("No card. Cancel anytime.", "pass"), ("Refunds not available", "fail"), ("We do not process refunds", "fail"),
+    ("You won't get a refund", "fail"), ("No exchanges or refunds", "fail"), ("Refunds: none", "fail"),
+    ("All sales are non\u2011refundable", "fail"), ("Refunds are no longer available", "fail"),
+    ("Refunds are not a problem", "pass"), ("Refunds are never questioned", "pass"), ("Never pay without a refund", "pass"),
+    ("We never refuse a refund", "pass"), ("Why not get a refund?", "pass"), ("No refund fees", "pass"),
+    ("Refunds: no questions asked", "pass"), ("We don't make refunds hard", "pass")])
 def test_refusing_a_refund_does_not_take_away_a_worry(copy, expected):
     s = screen(("heading", "Hi", None), ("text", copy, None), ("action", "Try it", None))
     assert results(mc.check(s))["Takes away a worry"] == expected
+
+
+@pytest.mark.parametrize("html", [
+    "<h3>Is there a contract? No</h3><p>Cancel anytime.</p>", "<h2>Full refund</h2><p>Can't decide? Try three looks.</p>"])
+def test_a_refusal_in_one_piece_of_copy_is_not_about_the_next(html):
+    assert results(mc.check(mc.read_html(html + "<button>Try it</button>")))["Takes away a worry"] == "pass"
 
 
 @pytest.mark.parametrize("claim, copy", [
