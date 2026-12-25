@@ -148,9 +148,24 @@ def _rates(tallies) -> dict[str, float | None]:
 
 
 def answers(rows: list[dict], brands: list[str], domains: list[str], before: list[dict] | None = None) -> dict:
+    dice, draws = random.Random(0), defaultdict(list)
+
+    def resample(prompts, measure):
+        """95% range per rate. Answers to one prompt move together, so draw whole prompts, not answers."""
+        for _ in range(RESAMPLES if len(prompts) >= FEW_PROMPTS else 0):
+            for name, value in measure(dice.choices(prompts, k=len(prompts))).items():
+                if value is not None:
+                    draws[name].append(value)
+        return {name: (sorted(v)[int(0.025 * len(v))], sorted(v)[int(0.975 * len(v)) - 1])
+                for name, v in draws.items() if len(v) == RESAMPLES}
+
     if before is None:
-        return {"answers": len(rows), "prompts": len({r["prompt_id"] for r in rows}),
-                "rates": _rates(_tally(rows, brands, domains).values())}
+        tally = _tally(rows, brands, domains)
+        rates = _rates(tally.values())
+        spread = resample(sorted(tally), lambda pick: _rates([tally[p] for p in pick]))
+        return {"answers": len(rows), "prompts": len(tally), "rates": {
+            name: {"percent": rates[name], "likely_range": list(spread[name]) if name in spread
+                   else f"unknown: needs {FEW_PROMPTS} prompts with data"} for name in RATES}}
 
     def keyed(table):
         out = defaultdict(list)
@@ -164,25 +179,21 @@ def answers(rows: list[dict], brands: list[str], domains: list[str], before: lis
     now = _tally([r for k in shared for r in new[k]], brands, domains)
     prompts = sorted(then)
     was, are = _rates(then.values()), _rates(now.values())
-    # Answers to one prompt move together, so resample whole prompts, not single answers.
-    dice, moves = random.Random(0), defaultdict(list)
-    for _ in range(RESAMPLES if len(prompts) >= FEW_PROMPTS else 0):
-        pick = dice.choices(prompts, k=len(prompts))
+
+    def move(pick):
         a, b = _rates([then[p] for p in pick]), _rates([now[p] for p in pick])
-        for name in RATES:
-            if a[name] is not None and b[name] is not None:
-                moves[name].append(b[name] - a[name])
+        return {n: None if a[n] is None or b[n] is None else b[n] - a[n] for n in RATES}
+    spread = resample(prompts, move)
     out = {}
     for name in RATES:
         change = None if was[name] is None or are[name] is None else are[name] - was[name]
         row = {"before": was[name], "after": are[name], "change_points": change}
-        seen = sorted(moves[name])
         if change is None:
             row["verdict"] = "no data"
-        elif len(seen) < RESAMPLES:
+        elif name not in spread:
             row["verdict"] = f"too few prompts to tell ({len(prompts)}; need {FEW_PROMPTS})"
         else:
-            low, high = seen[int(0.025 * len(seen))], seen[int(0.975 * len(seen)) - 1]
+            low, high = spread[name]
             row["likely_range_points"] = [low, high]
             row["verdict"] = "up" if low > 0 else "down" if high < 0 else "could be chance"
         out[name] = row

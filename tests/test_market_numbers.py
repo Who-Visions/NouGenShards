@@ -65,9 +65,12 @@ def test_answer_rates_count_links_spellings_and_missing_data():
              "sources_cited": "https://www.yuki.example/page;notyuki.example;art.yuki.example"},
             {"engine": "a", "prompt_id": "2", "brands_mentioned": "", "sources_cited": ""}]
     rates = mn.answers(rows, ["yuki", "Yuki Lab"], ["yuki.example"])["rates"]
-    assert rates["Answers that name us"] == 50 and rates["Our share of names"] == 50
-    assert rates["Our share of sources"] == pytest.approx(200 / 3)
-    assert mn.answers(rows[1:], ["yuki"], [])["rates"]["Our share of names"] is None
+    assert rates["Answers that name us"]["percent"] == 50 and rates["Our share of names"]["percent"] == 50
+    assert rates["Our share of sources"]["percent"] == pytest.approx(200 / 3)
+    assert rates["Our share of names"]["likely_range"].startswith("unknown")
+    assert mn.answers(rows[1:], ["yuki"], [])["rates"]["Our share of names"]["percent"] is None
+    low, high = mn.answers(log(9, 30), ["yuki"], [])["rates"]["Answers that name us"]["likely_range"]
+    assert low < 20 and high > 40  # 9 of 30 is 30 percent, but a small sample leaves it wide open
 
 
 def test_answer_changes_need_enough_matching_prompts():
