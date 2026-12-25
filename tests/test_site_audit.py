@@ -141,6 +141,32 @@ class Rules(unittest.TestCase):
         finally:
             s.close()
 
+    def test_unreadable_is_unknown_and_missing_is_a_failure(self):
+        big = "<urlset>" + "<url><loc>/x</loc></url>" * 200
+        cases = (({}, "fail", "fail"),
+                 ({"/robots.txt": (503, "text/plain", "", {}), "/sitemap.xml": (403, "text/html", "", {})}, "unknown", "unknown"),
+                 ({"/robots.txt": ok("User-agent: *", "text/plain"), "/sitemap.xml": ok(big, "application/xml")}, "pass", "pass"))
+        old, sa.MAX_BYTES = sa.MAX_BYTES, 2000                # the last sitemap is larger than the limit
+        try:
+            for pages, robots, sitemap in cases:
+                s = Site({"/": ok("<h1>Hi</h1><a href=/a>A</a>"), "/a": ok("<h1>A</h1>"), **pages})
+                try:
+                    r = sa.audit(s.url, 5, allow_local=True)
+                    self.assertEqual((result(r, "robots-file"), result(r, "sitemap")), (robots, sitemap))
+                    self.assertEqual("/a" in s.hits, robots != "unknown")   # no rules to read, so no crawl
+                finally:
+                    s.close()
+        finally:
+            sa.MAX_BYTES = old
+
+    def test_share_image_is_opened(self):
+        for answer, want in ((ok("png", "image/png"), "pass"), (ok("<html>", "text/html"), "fail"), ((404, "image/png", "", {}), "fail"), ((503, "", "", {}), "unknown")):
+            s = Site({"/": ok("<meta property=og:image content=/i.png><h1>Hi</h1>"), "/i.png": answer})
+            try:
+                self.assertEqual(result(sa.audit(s.url, 1, allow_local=True), "share-image-loads"), want)
+            finally:
+                s.close()
+
     def test_private_addresses_are_refused_directly_and_by_redirect(self):
         for u in ("http://127.0.0.1/", "http://169.254.169.254/", "http://10.0.0.1/", "http://[::1]/", "file:///etc/passwd", "https://a:b@example.com/"):
             with self.assertRaises(sa.AuditError, msg=u):

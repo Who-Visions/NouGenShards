@@ -344,6 +344,11 @@ def page_checks(rep: Report, p: Page, got: dict, kind: str) -> None:
             "Load every image, script and frame over https.")
 
 
+def unanswered(got: dict) -> bool:
+    """The server did not settle the question: no answer, an error of its own, or a refusal to a script."""
+    return got["status"] in (0, 401, 403, 429) or got["status"] >= 500
+
+
 def crawl(start: str, limit: int, allow_local: bool, rendered: str = "") -> dict:
     """Read robots.txt, the start page, then the pages a buyer would look for. One host only."""
     got = fetch(start, allow_local)
@@ -357,13 +362,17 @@ def crawl(start: str, limit: int, allow_local: bool, rendered: str = "") -> dict
     robots = urllib.robotparser.RobotFileParser()
     has_robots = robots_got["status"] == 200 and "html" not in robots_got["type"]
     robots.parse(robots_got["body"].splitlines() if has_robots else [])
+    robots_down = robots_got["status"] == 0 or robots_got["status"] >= 500
+    if robots_down:                                  # the rules exist but cannot be read: look at the one page asked for
+        limit = 1
     if not rendered and not robots.can_fetch(AGENT, root):
         raise AuditError(f"{root}: robots.txt asks audit tools to stay out")
     maps = [m.strip() for m in re.findall(r"(?im)^sitemap:\s*(\S+)", robots_got["body"])] if has_robots else []
-    sitemap = next((s for s in (fetch(m, allow_local) for m in (maps or [urllib.parse.urljoin(root, "/sitemap.xml")])[:2])
-                    if s["status"] == 200 and re.search(r"<(urlset|sitemapindex)\b", s["body"])), None)
+    tried = [fetch(m, allow_local) for m in (maps or [urllib.parse.urljoin(root, "/sitemap.xml")])[:2]]
+    sitemap = next((s for s in tried if s["status"] == 200 and re.search(r"<(urlset|sitemapindex)\b", s["body"])), None)
     home = parse(root, got["body"])
     pages = [(home, got, "home")]
+    share = urllib.parse.urljoin(home.base, home.og["og:image"]) if home.og.get("og:image") else ""
     queue, seen, text = [], {norm(root)}, {}
     listed = [html.unescape(x) for x in re.findall(r"<loc>\s*([^<\s]+)\s*</loc>", sitemap["body"])] if sitemap else []
     for href, label in [(x["href"], x["text"]) for x in home.links] + [(x, "") for x in listed]:
@@ -393,7 +402,9 @@ def crawl(start: str, limit: int, allow_local: bool, rendered: str = "") -> dict
         else:
             skipped.append(f"{u} ({g['error'] or g['status']})")
         time.sleep(0.2)
-    return {"root": root, "pages": pages, "dead": dead, "skipped": skipped, "robots": has_robots, "sitemap": bool(sitemap),
+    return {"root": root, "pages": pages, "dead": dead, "skipped": skipped, "robots": True if has_robots else None if unanswered(robots_got) else False,
+            "sitemap": True if sitemap else None if any(unanswered(s) for s in tried) else False,
+            "robots_down": robots_down, "share": fetch(share, allow_local) if share else None,
             "kinds": kinds, "left": max(0, len(queue) - limit + 1)}
 
 
@@ -402,8 +413,15 @@ def site_checks(rep: Report, c: dict) -> None:
     home = pages[0][0]
     shell = is_shell(home)
     rep.add("https", "trust", 3, root.startswith("https:"), root, "Serve the site over https.")
-    rep.add("robots-file", "found", 1, c["robots"], "robots.txt " + ("found" if c["robots"] else "missing"), "Add robots.txt and point it at the sitemap.")
-    rep.add("sitemap", "found", 2, c["sitemap"], "sitemap " + ("found" if c["sitemap"] else "missing"), "Publish a sitemap of the pages you want found.")
+    state = {True: "found", False: "missing", None: "could not be read"}
+    rep.add("robots-file", "found", 1, c["robots"], "robots.txt " + state[c["robots"]] + (", so only the first page was read" if c["robots_down"] else ""), "Add robots.txt and point it at the sitemap.")
+    rep.add("sitemap", "found", 2, c["sitemap"], "sitemap " + state[c["sitemap"]], "Publish a sitemap of the pages you want found.")
+    if c["share"]:
+        s = c["share"]
+        good = s["status"] == 200 and s["type"].startswith("image/")
+        rep.add("share-image-loads", "found", 2, True if good else None if unanswered(s) else False,
+                f"{short(s['url'])}: " + (s["type"] if good else s["error"] or f"answered {s['status']} {s['type']}"),
+                "Point og:image at a picture that loads.")
     checked = len(pages) + len(c["dead"])
     if checked > 1:
         rep.add("no-dead-links", "trust", 2, not c["dead"], f"{len(c['dead'])} of {checked} pages opened were missing" + (f": {', '.join(c['dead'][:3])}" if c["dead"] else ""),
