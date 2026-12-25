@@ -16,7 +16,17 @@
 .NOTES
   Idempotent and safe to run on a schedule. Takes no action when the API answers.
   Exits non-zero only when it tried to start the server and the port still did
-  not come up -- so a scheduled-task "last result" of 0 genuinely means healthy.
+  not come up, or when the install is broken -- so a scheduled-task "last result"
+  of 0 genuinely means healthy (or an installer is mid-run and the guard stood down).
+
+  Two more invariants, from the 2026-12-25 outage on WhoArt:
+  1. NEVER START OLLAMA WHILE ITS INSTALLER IS RUNNING. A silent auto-update
+     could not replace ollama.exe because a fresh copy had been started mid-install;
+     it aborted, rolled back, and left the install without lib\ollama.
+  2. /api/tags ANSWERING IS NOT PROOF INFERENCE WORKS. After that rollback the API
+     listed every model while each call failed with "llama-server binary not
+     found". The guard logged OK for half an hour. It now checks the runner
+     folder and exits 5 when it is missing or empty.
 #>
 [CmdletBinding()]
 param(
@@ -24,6 +34,8 @@ param(
     [int]    $TimeoutSec   = 4,
     [int]    $StartWaitSec = 30,
     [string] $LogPath      = "$env:USERPROFILE\.nougen\ollama_guard.log",
+    [string] $InstallDir   = '',
+    [switch] $DryRun,
     [switch] $Quiet
 )
 
@@ -63,16 +75,48 @@ function Get-OllamaExe {
     return $null
 }
 
+function Get-OllamaInstaller {
+    # Inno Setup runs as OllamaSetup.exe plus a child OllamaSetup.tmp.
+    return @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Name -like 'OllamaSetup*' })
+}
+
+function Test-OllamaRunners {
+    # True when the install folder still has its runner libraries. A rolled-back
+    # update leaves <install>\lib with no "ollama" folder (or an empty one).
+    param([string]$Dir)
+    if (-not $Dir -or -not (Test-Path $Dir)) { return $true }   # unknown layout: do not guess
+    $lib = Join-Path $Dir 'lib\ollama'
+    if (-not (Test-Path $lib)) { return $false }
+    return [bool](Get-ChildItem -Path $lib -Recurse -File -ErrorAction SilentlyContinue | Select-Object -First 1)
+}
+
+$exe = Get-OllamaExe
+if (-not $InstallDir -and $exe) { $InstallDir = Split-Path -Parent $exe }
+
 $probe = Test-OllamaApi
 if ($probe.Up) {
+    if ((Get-OllamaInstaller).Count -eq 0 -and -not (Test-OllamaRunners -Dir $InstallDir)) {
+        Write-Log 'FAIL' "api answers on $Port but runner folder is missing or empty: $InstallDir\lib\ollama. Every model call will fail. Re-run OllamaSetup.exe."
+        exit 5
+    }
     Write-Log 'OK' "api healthy on $Port ($($probe.Models) models); no action"
     exit 0
 }
 
-$exe = Get-OllamaExe
+$installer = Get-OllamaInstaller
+if ($installer.Count -gt 0) {
+    Write-Log 'WAIT' "api DOWN on $Port but an Ollama installer is running (PID $(($installer | ForEach-Object { $_.Id }) -join ',')); standing down so it can replace ollama.exe"
+    exit 0
+}
+
 if (-not $exe) {
     Write-Log 'FAIL' 'ollama.exe not found -- cannot start. Is Ollama installed?'
     exit 2
+}
+
+if ($DryRun) {
+    Write-Log 'DRYRUN' "api DOWN on $Port; would start: $exe serve"
+    exit 0
 }
 
 Write-Log 'WARN' "api DOWN on $Port (tray process presence is irrelevant); starting: $exe serve"
