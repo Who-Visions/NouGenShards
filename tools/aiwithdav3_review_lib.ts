@@ -76,13 +76,13 @@ const wasBenched = (s: any) => !s.ok && String(s.err || "").startsWith("benched"
  *  is not a failure: counting it kept a lane benched forever once it failed five times. A benched
  *  lane is tried again once its last real failure is BENCH_RETRY_MS old. */
 export function laneRecord(runs: any[], now = Date.now()) {
-  const stat: Record<string, { n: number; fail: number; fp: number; streak: number; last: number }> = {};
+  const stat: Record<string, { n: number; fail: number; fp: number; streak: number; lastFailure: number }> = {};
   for (const r of runs) for (const [lane, s] of Object.entries<any>(r.lanes || {})) {
     if (wasBenched(s)) continue;
-    const x = (stat[lane] ||= { n: 0, fail: 0, fp: 0, streak: 0, last: 0 });
-    x.n++; x.last = Date.parse(r.at) || 0; x.fp += s.false_positives || 0;
-    if (s.ok) x.streak = 0; else { x.fail++; x.streak++; }
+    const x = (stat[lane] ||= { n: 0, fail: 0, fp: 0, streak: 0, lastFailure: 0 });
+    x.n++; x.fp += s.false_positives || 0;
+    if (s.ok) x.streak = 0; else { x.fail++; x.streak++; x.lastFailure = Date.parse(r.at) || 0; }
   }
-  const benched = new Set(Object.entries(stat).filter(([, s]) => s.streak >= BENCH_AFTER && now - s.last < BENCH_RETRY_MS).map(([l]) => l));
+  const benched = new Set(Object.entries(stat).filter(([, s]) => s.streak >= BENCH_AFTER && now - s.lastFailure < BENCH_RETRY_MS).map(([l]) => l));
   return { stat, benched };
 }

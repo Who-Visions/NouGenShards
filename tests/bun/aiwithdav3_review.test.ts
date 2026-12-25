@@ -63,3 +63,8 @@ test("a failed retry benches it again, a good one clears it", () => {
   expect(laneRecord([...five, run(8, fail)], T0 + 9 * HOUR).benched.has("nv")).toBe(true);
   expect(laneRecord([...five, run(8, { ok: true }), run(9, fail)], T0 + 9 * HOUR).benched.has("nv")).toBe(false);
 });
+test("only a real failure moves the retry clock", () => {
+  const five = [0, 0, 0, 0, 0].map((h) => run(h, fail));
+  expect(laneRecord([...five, run(5, skip), run(5, skip)], T0 + 7 * HOUR).stat.nv.lastFailure).toBe(T0);
+  expect(laneRecord([run(0, fail), run(3, { ok: true })], T0 + 4 * HOUR).stat.nv.lastFailure).toBe(T0);
+});
