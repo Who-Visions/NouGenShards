@@ -31,6 +31,7 @@ import urllib.request
 import urllib.robotparser
 import zlib
 from html.parser import HTMLParser
+from xml.parsers import expat
 
 AGENT = "nougen-site-audit/1"
 MAX_BYTES = int(os.environ.get("NOUGEN_AUDIT_MAX_BYTES", 4_000_000))
@@ -285,13 +286,20 @@ def host(url: str) -> str:
     return re.sub(r"^www\.", "", (urllib.parse.urlsplit(url).hostname or "").lower())
 
 
-def same_page(a: str, b: str) -> bool:
+def upper_hex(text: str) -> str:
+    return re.sub(r"%[0-9a-fA-F]{2}", lambda m: m.group().upper(), text)
+
+
+def page_key(url: str) -> tuple:
     """One page, whatever the scheme, query, last slash, letter encoding or index file name."""
-    def key(url: str) -> tuple:
-        u = urllib.parse.urlsplit(url)
-        path = re.sub(r"/index\.(html?|php)$", "/", urllib.parse.unquote(u.path), flags=re.I)
-        return re.sub(r":(80|443)$", "", u.netloc.lower()), path.rstrip("/")
-    return key(a) == key(b)
+    u = urllib.parse.urlsplit(url)
+    path = re.sub(r"%(?=2F|3F|23|25)", "%25", upper_hex(u.path))      # an encoded / ? # or % is not the plain one
+    path = re.sub(r"/index\.(html?|php)$", "/", urllib.parse.unquote(path), flags=re.I)
+    return re.sub(r":(80|443)$", "", u.netloc.lower()), path.rstrip("/")
+
+
+def same_page(a: str, b: str) -> bool:
+    return page_key(a) == page_key(b)
 
 
 def rule_hits(rule: str, path: str) -> bool:
@@ -324,17 +332,18 @@ def google_rule(text: str, url: str) -> tuple:
         if key == "user-agent":
             if in_rules:
                 agents, in_rules = [], False
-            agents.append(value.split("/")[0].strip().lower())
+            name = re.match(r"[a-z_-]*", value.lower()).group()      # Googlebot/2.1 and Googlebot* are both googlebot
+            agents.append("*" if value.startswith("*") else name)
             groups.setdefault(agents[-1], [])
         elif key in ("allow", "disallow"):
             in_rules = True
             for agent in agents if value else []:
                 groups[agent].append((key == "allow", value))
     u = urllib.parse.urlsplit(url)
-    path = urllib.parse.quote((u.path or "/") + (f"?{u.query}" if u.query else ""), safe=PRINTABLE)
+    path = upper_hex(urllib.parse.quote((u.path or "/") + (f"?{u.query}" if u.query else ""), safe=PRINTABLE))
     best = (0, True, "")
     for allow, rule in groups.get("googlebot", groups.get("*", [])):
-        if rule_hits(urllib.parse.quote(rule, safe=PRINTABLE), path):
+        if rule_hits(upper_hex(urllib.parse.quote(rule, safe=PRINTABLE)), path):
             best = max(best, (len(rule), allow, f"{'Allow' if allow else 'Disallow'}: {rule}"))
     return best[1:]
 
@@ -443,15 +452,44 @@ def unanswered(got: dict) -> bool:
     return got["status"] in (0, 401, 403, 429) or got["status"] >= 500
 
 
+def sitemap_entries(body: str) -> tuple:
+    """(root element, addresses, whether the file is complete). A cut-off or broken file gives what came before."""
+    path, found, text = [], [], []
+    root = ""
+
+    def start(name, _attrs):
+        nonlocal root
+        path.append(name.rsplit(":", 1)[-1])
+        root = root or path[0]
+        text.clear()
+
+    def end(_name):
+        if path[-1] == "loc" and path[-2:-1] in (["url"], ["sitemap"]):      # image and video entries have their own loc
+            found.append("".join(text).strip())
+        path.pop()
+
+    def no_doctype(*_):
+        raise ValueError("a sitemap needs no DOCTYPE, and one can hide an entity bomb")
+
+    p = expat.ParserCreate()
+    p.buffer_text = True
+    p.StartElementHandler, p.EndElementHandler, p.CharacterDataHandler, p.StartDoctypeDeclHandler = start, end, text.append, no_doctype
+    try:
+        p.Parse(body.lstrip("\ufeff \t\r\n"), True)
+        whole = True
+    except (expat.ExpatError, ValueError):
+        whole = False
+    return root, [x for x in found if x], whole
+
+
 def read_sitemaps(answers: list, base: str, allow_local: bool) -> tuple:
     """(every page address listed, whether all of it was read), following a sitemap index to its parts."""
     pages, queue, seen, whole = [], list(answers), {a["url"] for a in answers}, True
     while queue:
         got = queue.pop(0)
-        body = got["body"]
-        locs = [html.unescape(x) for x in re.findall(r"<loc>\s*(?:<!\[CDATA\[)?\s*([^<\]\s]+)\s*(?:\]\]>)?\s*</loc>", body)]
-        whole = whole and got["status"] == 200 and bool(re.search(r"</(urlset|sitemapindex)\s*>", body))   # no end: cut off
-        if "<sitemapindex" not in body:
+        root, locs, complete = sitemap_entries(got["body"])
+        whole = whole and got["status"] == 200 and complete
+        if root != "sitemapindex":
             pages += [join(base, x) for x in locs]
             continue
         for url in (join(base, x) for x in locs):
@@ -496,12 +534,12 @@ def crawl(start: str, limit: int, allow_local: bool, rendered: str = "") -> dict
     maps = [m.strip() for m in re.findall(r"(?im)^sitemap:\s*(\S+)", robots_got["body"])] if has_robots else []
     maps = list(dict.fromkeys(maps))
     tried = [fetch(m, allow_local) for m in (maps or [urllib.parse.urljoin(root, "/sitemap.xml")])[:2]]
-    sitemap = next((s for s in tried if s["status"] == 200 and re.search(r"<(urlset|sitemapindex)\b", s["body"])), None)
+    sitemap = next((s for s in tried if s["status"] == 200 and re.search(r"<(?:[\w.-]{1,40}:)?(urlset|sitemapindex)\b", s["body"])), None)
     home = parse(root, got["body"])
     pages = [(home, got, "home")]
     share = (join(home.base, home.og["og:image"]) or home.og["og:image"]) if home.og.get("og:image") else ""
     queue, seen, text = [], {norm(root)}, {}
-    listed = [html.unescape(x) for x in re.findall(r"<loc>\s*([^<\s]+)\s*</loc>", sitemap["body"])] if sitemap else []
+    listed = sitemap_entries(sitemap["body"])[1] if sitemap else []
     for href, label in [(x["href"], x["text"]) for x in home.links] + [(join(root, x), "") for x in listed]:
         n = norm(href)
         if host(href) == host(root) and n not in seen and "/cdn-cgi/" not in n and urllib.parse.urlsplit(href).scheme in ("http", "https") \
@@ -585,7 +623,7 @@ def site_checks(rep: Report, c: dict) -> None:
 def search_checks(rep: Report, c: dict) -> None:
     """Can a search engine read this page, find it, and take it as the main copy? A valid file can still say no."""
     listed, whole = c["in_sitemap"]
-    whole = whole and not c["more_maps"]
+    whole, keys = whole and not c["more_maps"], {page_key(x) for x in listed}
     for p, got, kind in c["pages"]:
         weight = 3 if kind in ("home", "pricing", "product") else 1
         if c["robots"] is None or urllib.parse.urlsplit(p.url).netloc != urllib.parse.urlsplit(c["root"]).netloc:
@@ -599,7 +637,7 @@ def search_checks(rep: Report, c: dict) -> None:
             rep.add("canonical-self", "found", weight, mine, "names itself as the main copy" if mine else f"says the main copy is {short(p.canonical)}",
                     "Point the canonical link at this page, unless it is a deliberate copy.", p.url)
         if c["sitemap"] and not is_noindex(p, got):
-            there = any(same_page(x, p.url) for x in listed)
+            there = page_key(p.url) in keys
             rep.add("in-sitemap", "found", 1, there or (False if whole else None),
                     f"{'listed' if there else 'not found'} among {len(listed)} sitemap addresses" + ("" if there or whole else "; not all of the sitemap was read"),
                     "Add this page to the sitemap, unless it is a deliberate copy.", p.url)

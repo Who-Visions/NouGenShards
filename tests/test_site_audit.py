@@ -329,6 +329,10 @@ class Search(unittest.TestCase):
                 ("User-agent: *\nDisallow: /*.pdf$", "/x/y.pdf", False),
                 ("User-agent: *\nDisallow: /*.pdf$", "/x/y.pdf?a", True),
                 ("User-agent: *\nDisallow: /a$", "/ab", True),
+                ("User-agent: Googlebot*\nDisallow: /\n\nUser-agent: *\nAllow: /", "/a", False),
+                ("User-agent: Googlebot/2.1\nDisallow: /", "/a", False),
+                ("User-agent: Googlebot-News\nDisallow: /", "/a", True),
+                ("User-agent: *\nDisallow: /caf%c3%a9", "/caf%C3%A9", False),
                 ("User-agent: *\nDisallow: /*?src=", "/a?src=nav", False),
                 ("\ufeffUser-agent: *  # all\nDisallow: /caf\u00e9 # x", "/caf%C3%A9", False)):
             self.assertEqual(may(rules, path), want, (rules, path))
@@ -341,7 +345,7 @@ class Search(unittest.TestCase):
     def test_same_page(self):
         a = "https://x.example/"
         for b, want in ((a + "index.html", True), ("http://x.example", True), (a + "?src=nav", True), ("https://X.example:443/", True),
-                        (a + "b", False), ("https://y.example/", False)):
+                        (a + "b", False), (a + "%2F", False), ("https://y.example/", False)):
             self.assertEqual(sa.same_page(a, b), want, b)
 
     def test_a_valid_file_can_still_say_no(self):
@@ -376,6 +380,27 @@ class Search(unittest.TestCase):
                 ("third sitemap not read", {"/robots.txt": "Sitemap: @a.xml\nSitemap: @c.xml\nSitemap: @b.xml", "/a.xml": a, "/c.xml": a, "/b.xml": b}, "unknown"),
                 ("no sitemap", {}, None)):
             self.assertEqual(result(self.run_site({"/": page, **extra}, limit=1), "in-sitemap"), want, name)
+
+    def test_sitemap_forms(self):
+        u = "https://x.example/a"
+        for name, body, want in (
+                ("prefixed", f"<sm:urlset><sm:url><sm:loc>{u}</sm:loc></sm:url></sm:urlset>", ("urlset", [u], True)),
+                ("prefixed children", f"<urlset><sm:url><sm:loc>{u}</sm:loc></sm:url></urlset>", ("urlset", [u], True)),
+                ("attribute", f'<urlset><url><loc xml:space="preserve"> {u} </loc></url></urlset>', ("urlset", [u], True)),
+                ("escaped and CDATA", f"<urlset><url><loc>{u}?x=1&amp;y=2</loc></url><url><loc><![CDATA[{u}?x&y]]></loc></url></urlset>",
+                 ("urlset", [u + "?x=1&y=2", u + "?x&y"], True)),
+                ("image", f"<urlset><url><loc>{u}</loc><image:image><image:loc>/i.png</image:loc></image:image></url></urlset>", ("urlset", [u], True)),
+                ("commented out", f"<urlset><!-- <url><loc>{u}</loc></url> --></urlset>", ("urlset", [], True)),
+                ("cut off", f"<urlset><url><loc>{u}</loc></url><url><loc>{u}b", ("urlset", [u], False)),
+                ("byte mark", f"\ufeff<?xml version='1.0' encoding='ISO-8859-1'?><urlset><url><loc>{u}\u00e9</loc></url></urlset>", ("urlset", [u + "\u00e9"], True)),
+                ("entity bomb", '<!DOCTYPE x [<!ENTITY a "b">]><urlset><url><loc>&a;</loc></url></urlset>', ("", [], False))):
+            self.assertEqual(sa.sitemap_entries(body), want, name)
+
+    def test_hostile_sitemaps_stay_fast(self):
+        t = time.perf_counter()
+        for body in ("<loc>" + " " * 1_000_000, "<urlset><url><loc>" + "x " * 500_000, "<!--" * 250_000, "<loc>" * 200_000, "<a " + "b" * 1_000_000):
+            sa.sitemap_entries(body)
+        self.assertLess(time.perf_counter() - t, 5)
 
     def test_sitemap_reading_is_bounded(self):
         s = Site({"/i.xml": ok("<sitemapindex>" + "".join(f"<sitemap><loc>/{n}.xml</loc></sitemap>" for n in range(50)) + "</sitemapindex>", "application/xml")})
