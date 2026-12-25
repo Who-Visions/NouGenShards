@@ -86,3 +86,11 @@ export function laneRecord(runs: any[], now = Date.now()) {
   const benched = new Set(Object.entries(stat).filter(([, s]) => s.streak >= BENCH_AFTER && now - s.lastFailure < BENCH_RETRY_MS).map(([l]) => l));
   return { stat, benched };
 }
+
+/** What a review needs from the whole run log. The bench is decided on all of it: skipped runs would
+ *  otherwise push the real failures out of the window and end a bench early. The track record shown
+ *  to reviewers covers only the newest ``window`` runs. */
+export function laneHistory(all: any[], now = Date.now(), window = 20) {
+  const runs = all.slice(-window);
+  return { runs, stat: laneRecord(runs, now).stat, benched: laneRecord(all, now).benched };
+}

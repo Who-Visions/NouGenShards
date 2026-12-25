@@ -23,7 +23,7 @@ import { $ } from "bun";
 import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { changedFiles, laneRecord, normalize, parseJson, playbookText, ungrounded, type Finding, type LaneOut, type Lesson } from "./aiwithdav3_review_lib.ts";
+import { changedFiles, laneHistory, normalize, parseJson, playbookText, ungrounded, type Finding, type LaneOut, type Lesson } from "./aiwithdav3_review_lib.ts";
 
 const HOME = process.env.HOME!;
 const SHARDS = `${HOME}/The Observatory/NouGen/nougenshards`;
@@ -61,8 +61,8 @@ function withTimeout<T>(p: Promise<T>, ms: number, label: string): Promise<T> {
 }
 function lessons(): { text: string; benched: Set<string> } {
   if (!existsSync(RSI)) return { text: "", benched: new Set() };
-  const runs = readFileSync(RSI, "utf8").trim().split("\n").slice(-20).flatMap((l) => { try { return [JSON.parse(l)]; } catch { return []; } });
-  const { stat, benched } = laneRecord(runs);
+  const all = readFileSync(RSI, "utf8").trim().split("\n").flatMap((l) => { try { return [JSON.parse(l)]; } catch { return []; } });
+  const { runs, stat, benched } = laneHistory(all);
   const lines = Object.entries(stat).map(([l, s]) => `${l}: answered ${s.n - s.fail}/${s.n}, findings overruled ${s.fp}`);
   return { text: lines.length ? `Track record of the review lanes over the last ${runs.length} runs (be more precise than the lanes that were overruled):\n${lines.join("\n")}` : "", benched };
 }

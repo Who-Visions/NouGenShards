@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { laneRecord, normalize, parseJson } from "../../tools/aiwithdav3_review_lib.ts";
+import { laneHistory, laneRecord, normalize, parseJson } from "../../tools/aiwithdav3_review_lib.ts";
 
 test("takes the last JSON verdict out of chatty output", () => {
   const o = parseJson('thinking {"x":1} ... final:\n{"verdict":"READY","findings":[]} trailing');
@@ -67,4 +67,11 @@ test("only a real failure moves the retry clock", () => {
   const five = [0, 0, 0, 0, 0].map((h) => run(h, fail));
   expect(laneRecord([...five, run(5, skip), run(5, skip)], T0 + 7 * HOUR).stat.nv.lastFailure).toBe(T0);
   expect(laneRecord([run(0, fail), run(3, { ok: true })], T0 + 4 * HOUR).stat.nv.lastFailure).toBe(T0);
+});
+test("many skipped runs neither end the bench early nor soften a failed retry", () => {
+  const five = [0, 0, 0, 0, 0].map((h) => run(h, fail)), skips = Array.from({ length: 30 }, () => run(1, skip));
+  expect(laneHistory([...five, ...skips], T0 + 2 * HOUR).benched.has("nv")).toBe(true);
+  expect(laneHistory([...five, ...skips], T0 + 7 * HOUR).benched.has("nv")).toBe(false);
+  expect(laneHistory([...five, ...skips, run(7, fail)], T0 + 8 * HOUR).benched.has("nv")).toBe(true);
+  expect(laneHistory([...five, ...skips], T0).runs.length).toBe(20);
 });
