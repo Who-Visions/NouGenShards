@@ -320,3 +320,139 @@ def test_duplicate_file_hash_across_lanes_matches_eager(vault, monkeypatch):
     monkeypatch.setenv(local_vault.ENV_DEFER_REDACTION, "0")
     eager = _comparable(_federate_with_core(monkeypatch, vault, core_rows, limit=5))
     assert deferred == eager
+
+
+# --- redaction after the cut is bounded by the recall deadline ---------------
+# Review of PR 1375 (phoebus, 2026-12-25): a date-bounded /search asks for up to
+# 250 rows, so "at most limit bodies" was not a bound on the work done after the
+# lanes were collected, and the overrun was not reported.
+
+def test_withhold_drops_raw_text_without_redacting(monkeypatch):
+    calls = []
+    monkeypatch.setattr(local_vault, "_redact", lambda text: calls.append(1) or "x")
+    body = DeferredRedaction(SECRET_BODY)
+
+    assert body.withhold() == local_vault.WITHHELD_OVER_BUDGET
+    assert str(body) == local_vault.WITHHELD_OVER_BUDGET
+    assert body.resolve() == local_vault.WITHHELD_OVER_BUDGET
+    assert calls == []
+    assert FAKE_TOKEN not in _attribute_dump(body)
+
+
+def test_withhold_after_resolve_keeps_the_redacted_text():
+    body = DeferredRedaction(SECRET_BODY)
+    redacted = body.resolve()
+
+    assert body.withhold() == redacted
+    assert MARKER in redacted
+
+
+def test_materialize_withholds_every_body_past_the_deadline():
+    rows = [{"id": i, "content": DeferredRedaction(SECRET_BODY)} for i in range(3)]
+    stats = {}
+
+    materialize_bodies(rows, deadline=time.monotonic() - 1, stats=stats)
+
+    assert [r["content"] for r in rows] == [local_vault.WITHHELD_OVER_BUDGET] * 3
+    assert stats == {"redacted": 0, "withheld": 3}
+    assert FAKE_TOKEN not in json.dumps(rows)
+
+
+def test_materialize_stops_redacting_once_a_slow_redactor_spends_the_budget(monkeypatch):
+    """A fake clock that each redaction advances by one second: with 2.5
+    seconds of budget, three bodies are redacted and the rest are withheld."""
+    clock = [0.0]
+
+    class _Clock:
+        def __getattr__(self, name):
+            return getattr(time, name)
+
+        @staticmethod
+        def monotonic():
+            return clock[0]
+
+    real_redact = local_vault._redact
+
+    def slow_redact(text):
+        clock[0] += 1.0
+        return real_redact(text)
+
+    monkeypatch.setattr(local_vault, "time", _Clock())
+    monkeypatch.setattr(local_vault, "_redact", slow_redact)
+    rows = [{"id": i, "content": DeferredRedaction(SECRET_BODY)} for i in range(6)]
+    stats = {}
+
+    materialize_bodies(rows, deadline=2.5, stats=stats)
+
+    assert stats == {"redacted": 3, "withheld": 3}
+    assert all(MARKER in r["content"] for r in rows[:3])
+    assert [r["content"] for r in rows[3:]] == [local_vault.WITHHELD_OVER_BUDGET] * 3
+    assert FAKE_TOKEN not in json.dumps(rows)
+
+
+def test_materialize_without_a_deadline_redacts_everything():
+    rows = [{"id": i, "content": DeferredRedaction(SECRET_BODY)} for i in range(4)]
+    stats = {}
+
+    materialize_bodies(rows, stats=stats)
+
+    assert stats == {"redacted": 4, "withheld": 0}
+    assert all(MARKER in r["content"] for r in rows)
+
+
+def test_materialize_floor_reads_the_environment(monkeypatch):
+    monkeypatch.delenv(local_vault.ENV_MATERIALIZE_FLOOR_S, raising=False)
+    fallback = local_vault.materialize_floor_s()
+    assert fallback >= 0
+
+    monkeypatch.setenv(local_vault.ENV_MATERIALIZE_FLOOR_S, "0")
+    assert local_vault.materialize_floor_s() == 0
+    monkeypatch.setenv(local_vault.ENV_MATERIALIZE_FLOOR_S, "2.5")
+    assert local_vault.materialize_floor_s() == 2.5
+    for bad in ("soon", "-1"):
+        monkeypatch.setenv(local_vault.ENV_MATERIALIZE_FLOOR_S, bad)
+        assert local_vault.materialize_floor_s() == fallback
+
+
+def test_federation_withholds_and_reports_bodies_past_the_recall_deadline(vault, monkeypatch):
+    """Slow redactor, deadline spent after the first kept body: the next
+    body leaves withheld, never raw, and the recall says so. The fixture has
+    two deferred bodies; its third row is empty and is never deferred."""
+    import threading
+
+    real_monotonic = time.monotonic
+    jump = [0.0]
+    real_redact = local_vault._redact
+
+    def slow_redact(text):
+        # Titles are redacted on the lane's pool thread. Bodies are redacted on
+        # the caller's thread after the cut; each one costs an hour of clock.
+        if threading.current_thread() is threading.main_thread():
+            jump[0] += 3600.0
+        return real_redact(text)
+
+    monkeypatch.setattr(time, "monotonic", lambda: real_monotonic() + jump[0])
+    monkeypatch.setattr(local_vault, "_redact", slow_redact)
+    monkeypatch.setenv(local_vault.ENV_MATERIALIZE_FLOOR_S, "0")
+
+    rows = _federate(monkeypatch, vault)
+
+    bodies = [r["content"] for r in rows]
+    withheld = [b for b in bodies if b == local_vault.WITHHELD_OVER_BUDGET]
+    assert len(rows) == 3
+    assert all(isinstance(b, str) for b in bodies)
+    assert len(withheld) == 1
+    assert "" in bodies
+    assert FAKE_TOKEN not in json.dumps(list(rows))
+    assert rows.coverage["bodies_withheld"] == 1
+    assert rows.coverage["deadline_exceeded"] is True
+    assert any(f.get("store") == "lane:vaults" and "withheld" in f.get("error", "")
+               for f in rows.coverage["errored"])
+
+
+def test_federation_reports_nothing_when_bodies_fit_the_deadline(vault, monkeypatch):
+    rows = _federate(monkeypatch, vault)
+
+    assert local_vault.WITHHELD_OVER_BUDGET not in [r["content"] for r in rows]
+    assert "bodies_withheld" not in rows.coverage
+    assert not rows.coverage.get("deadline_exceeded")

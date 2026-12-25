@@ -26,6 +26,7 @@ import sqlite3
 import threading
 import time
 from pathlib import Path
+from typing import Optional
 
 from .. import machine
 
@@ -289,6 +290,19 @@ class DeferredRedaction:
                 self._take = None
             return self._text
 
+    def withhold(self) -> str:
+        """Drop the raw text without redacting it and return a withheld marker.
+
+        For a caller that has run out of time: the body leaves as a marker,
+        never as raw text. A body that was already redacted keeps its text."""
+        with self._lock:
+            if self._text is None:
+                self._text = WITHHELD_OVER_BUDGET
+                take, self._take = self._take, None
+                # The raw text lives in the closure; release it with the closure.
+                del take
+            return self._text
+
     def __str__(self) -> str:
         return self.resolve()
 
@@ -300,15 +314,64 @@ class DeferredRedaction:
                         "call materialize_bodies() on the rows first")
 
 
-def materialize_bodies(rows: list) -> list:
+#: What a kept body becomes when the redaction time budget ran out before it.
+WITHHELD_OVER_BUDGET = "<WITHHELD: redaction time budget spent>"
+
+ENV_MATERIALIZE_FLOOR_S = "NOUGEN_LOCAL_VAULT_MATERIALIZE_FLOOR_S"
+_MATERIALIZE_FLOOR_FALLBACK_S = 0.5
+
+
+def materialize_floor_s() -> float:
+    """Least time, in seconds, the caller grants body redaction after its cut.
+
+    A recall whose lanes used the whole deadline would otherwise withhold every
+    kept side-store body. This floor lets a few bodies through at the cost of a
+    bounded overrun. 0 makes the deadline strict. Read at call time."""
+    raw = os.environ.get(ENV_MATERIALIZE_FLOOR_S, "").strip()
+    if raw:
+        try:
+            value = float(raw)
+            if value >= 0:
+                return value
+        except ValueError:
+            pass
+        logger.warning("%s=%r is not a non-negative number; using fallback %.2fs",
+                       ENV_MATERIALIZE_FLOOR_S, raw, _MATERIALIZE_FLOOR_FALLBACK_S)
+    return _MATERIALIZE_FLOOR_FALLBACK_S
+
+
+def materialize_bodies(rows: list, deadline: Optional[float] = None,
+                       stats: Optional[dict] = None) -> list:
     """Replace every deferred body in ``rows`` with its redacted text, in place.
 
     Must run on any row list before it leaves the process that swept it. Rows
     without a deferred body are left untouched, so this is safe to call twice
-    and safe on rows from other lanes."""
+    and safe on rows from other lanes.
+
+    ``deadline`` is a ``time.monotonic()`` value. It is checked before each
+    body: once it has passed, the remaining deferred bodies are withheld (a
+    marker, never raw text) instead of redacted, so the work this function does
+    after a caller's cut stays bounded. The check is between bodies, so one
+    large body that starts in time can still run past the deadline. With no
+    deadline every body is redacted.
+
+    ``stats``, when given, receives ``redacted`` and ``withheld`` counts."""
+    redacted = withheld = 0
     for row in rows:
-        if isinstance(row, dict) and isinstance(row.get("content"), DeferredRedaction):
-            row["content"] = row["content"].resolve()
+        if not isinstance(row, dict):
+            continue
+        body = row.get("content")
+        if not isinstance(body, DeferredRedaction):
+            continue
+        if deadline is not None and time.monotonic() >= deadline:
+            row["content"] = body.withhold()
+            withheld += 1
+        else:
+            row["content"] = body.resolve()
+            redacted += 1
+    if stats is not None:
+        stats["redacted"] = stats.get("redacted", 0) + redacted
+        stats["withheld"] = stats.get("withheld", 0) + withheld
     return rows
 
 

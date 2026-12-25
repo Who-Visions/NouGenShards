@@ -6,7 +6,7 @@ from . import core
 from . import machine
 from .connectors.cloud import query_cloud_shards
 from .connectors.local_vault import (
-    defer_redaction_enabled, materialize_bodies, query_local_vaults)
+    defer_redaction_enabled, materialize_bodies, materialize_floor_s, query_local_vaults)
 from .connectors import query_external_dbs
 from . import keymaker
 from typing import List, Optional
@@ -397,16 +397,40 @@ def federated_retrieve(query: str, limit: int = 3, query_embedding: Optional[Lis
         if isinstance(hit, dict) and "machine_id" not in hit:
             hit["machine_id"] = default_machine
 
+    # Redact the vault bodies that survived the cut. This is the only exit for
+    # merged rows, so nothing deferred can leave unmaterialised; a row that
+    # somehow did would fail JSON serialisation rather than carry raw text.
+    #
+    # This runs on the caller's thread after the lanes were collected, so it
+    # gets what is left of the recall deadline and no more (a date-bounded
+    # /search asks for up to 250 rows, not 5). When the lanes already spent the
+    # deadline, the floor grants a short, bounded extension so a normal small
+    # recall still returns its bodies. Bodies past the budget leave withheld,
+    # never raw, and the shortfall is reported like any other coverage hole.
+    body_stats: dict = {}
+    body_deadline = max(started + deadline_s, _time.monotonic() + materialize_floor_s())
+    kept = materialize_bodies(combined[:limit], deadline=body_deadline, stats=body_stats)
+    if body_stats.get("withheld"):
+        logger.warning("vault body redaction ran out of the %.1fs recall deadline; "
+                       "%d of %d kept bodies withheld", deadline_s,
+                       body_stats["withheld"],
+                       body_stats["withheld"] + body_stats.get("redacted", 0))
+        _note_lane(
+            "vaults",
+            "redaction ran out of the %.1fs recall deadline; %d kept bodies withheld"
+            % (deadline_s, body_stats["withheld"]),
+            "transport_timeout",
+        )
+        sweep_report["bodies_withheld"] = body_stats["withheld"]
+        sweep_report["deadline_s"] = deadline_s
+        sweep_report["deadline_exceeded"] = True
+
     # Ship coverage WITH the rows, never only in a log line.
     failures = list(sweep_report.get("errored") or [])
     failures.extend({"store": "deferred", "error": str(store)}
                     for store in sweep_report.get("tier2_deferred", []))
     failures.extend({"store": f"lane:{name}", "error": "lane skipped"}
                     for name in sweep_report.get("lanes_skipped", []))
-    # Redact the vault bodies that survived the cut. This is the only exit for
-    # merged rows, so nothing deferred can leave unmaterialised; a row that
-    # somehow did would fail JSON serialisation rather than carry raw text.
-    kept = materialize_bodies(combined[:limit])
     result = FederatedResult(kept, failures)
     result.coverage = dict(sweep_report)
     return result
