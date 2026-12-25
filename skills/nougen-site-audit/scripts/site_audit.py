@@ -302,6 +302,12 @@ def same_page(a: str, b: str) -> bool:
     return page_key(a) == page_key(b)
 
 
+def names_itself(canonical: str, url: str) -> bool:
+    """A canonical with no query may drop the page's own (tracking tags). One with a query must be this page's."""
+    said, own = (sorted(urllib.parse.parse_qsl(urllib.parse.urlsplit(x).query, keep_blank_values=True)) for x in (canonical, url))
+    return same_page(canonical, url) and (not said or all(own.count(pair) >= said.count(pair) for pair in said))
+
+
 def rule_hits(rule: str, path: str) -> bool:
     """Google's robots.txt matching: `*` is anything, a last `$` is the end. No regex, so no rule can make it slow."""
     end = rule.endswith("$")
@@ -343,8 +349,9 @@ def google_rule(text: str, url: str) -> tuple:
     path = upper_hex(urllib.parse.quote((u.path or "/") + (f"?{u.query}" if u.query else ""), safe=PRINTABLE))
     best = (0, True, "")
     for allow, rule in groups.get("googlebot", groups.get("*", [])):
-        if rule_hits(upper_hex(urllib.parse.quote(rule, safe=PRINTABLE)), path):
-            best = max(best, (len(rule), allow, f"{'Allow' if allow else 'Disallow'}: {rule}"))
+        coded = upper_hex(urllib.parse.quote(rule, safe=PRINTABLE))
+        if rule_hits(coded, path):                                       # Google measures the encoded rule
+            best = max(best, (len(coded), allow, f"{'Allow' if allow else 'Disallow'}: {rule}"))
     return best[1:]
 
 
@@ -633,7 +640,7 @@ def search_checks(rep: Report, c: dict) -> None:
             why = f"Googlebot {'may' if may else 'may not'} read it" + (f" ({short(rule)})" if rule else ", no rule against it")
         rep.add("google-may-read", "found", weight, may, why, "Change the Disallow rule in robots.txt.", p.url)
         if p.canonical:
-            mine = same_page(p.canonical, p.url)
+            mine = names_itself(p.canonical, p.url)
             rep.add("canonical-self", "found", weight, mine, "names itself as the main copy" if mine else f"says the main copy is {short(p.canonical)}",
                     "Point the canonical link at this page, unless it is a deliberate copy.", p.url)
         if c["sitemap"] and not is_noindex(p, got):
