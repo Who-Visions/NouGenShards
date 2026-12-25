@@ -1,11 +1,13 @@
 ---
 name: nougen-market
-description: Use when a page, app screen, store listing, ad, email, launch or offer has to sell - "this doesn't sell", "make people want it", landing page, first screen, onboarding or sign-in screen, headline, button text, copy, conversion, marketing audit, funnel, launch plan, ad copy, email sequence, social posts, competitor comparison, brand voice or client proposal. Covers one method for all of them, the market_check.py first-screen checker for web pages and Android screens, and the rule that every claim needs a source. Does not cover visual tokens (design), site build quality (premium-web) or technical SEO on repos (github-seo).
+description: Use when a page, app screen, store listing, ad, email, launch or offer has to sell - "this doesn't sell", "make people want it", landing page, first screen, onboarding or sign-in screen, headline, button text, copy, conversion, marketing audit, funnel, launch plan, ad copy, email sequence, social posts, competitor comparison, brand voice, client proposal, customer interviews, choosing a channel, A/B test size or result, break-even, cost of a free plan, app store text limits, or whether AI answers mention us. Covers one method for all of them, the market_check.py first-screen checker, market_copy.py for words and length limits, market_numbers.py for the arithmetic, and the rule that every claim needs a source. Does not cover visual tokens (design), site build quality (premium-web) or technical SEO on repos (github-seo).
 ---
 
 # NouGen Market: show the change, prove the claim, then ask
 
 Adapted from [ai-marketing-claude](https://github.com/zubair-trabzada/ai-marketing-claude) at `e5aa0ea` (MIT, Copyright (c) 2026 Zubair Trabzada): its checklists, copy frameworks and playbooks, rewritten and shortened. The checker and its scoring are new.
+
+The number, copy, interview, channel, AI-answer and campaign parts adapt ideas from four more MIT projects: [adaptico-os](https://github.com/adaptico/adaptico-os) at `7060801` (Copyright (c) 2026 Adaptico), [OpenAdKit](https://github.com/IamRamgarhia/OpenAdKit-Open-Source-AI-Marketing-Tool) at `6428c47` (Copyright (c) 2026 DiceCodes and OpenAdKit contributors), [seo-geo-ai-marketing-kit](https://github.com/mansi-panchal10/seo-geo-ai-marketing-kit) at `81c6837` (Copyright (c) 2026 Mansi Panchal) and [babel-system](https://github.com/desireem-seb/babel-system) at `7c9c82c` (its campaign-builder-public folder carries the MIT license). No code was copied.
 
 ## Three rules above everything else
 
@@ -50,9 +52,21 @@ Proof ranks: result shown on screen, then named customer with a specific outcome
 
 Headline angles: **before to after** ("From selfie to Gojo"), **outcome** (what they walk away with), **problem removed** ("Know it fits before you sew it"), **range** ("One selfie. Any character."). Read each one alone: if a competitor could use it unchanged, it is too vague. Turn features into results by asking "so what?" until the answer is about the reader. Match the product's existing voice on four scales: formal to casual, serious to playful, technical to simple, reserved to bold. Quote the lines that show it.
 
+## Words and numbers
+
+```
+python tools/market_copy.py draft.md --claims claims.json                    # claims, pressure, filler
+python tools/market_copy.py listing.json --as play-store --claims claims.json # also google-ad, app-store, x
+python tools/market_numbers.py abtest --rate 2 --lift 25 --daily 300         # is a test even possible
+python tools/market_numbers.py abresult --a 40/2000 --b 62/2000              # did it settle anything
+python tools/market_numbers.py unit --price 9.99 --cost 2 --churn 8 --free-cost 0.16 --convert 3
+```
+
+Never do this arithmetic in your head, and never fill a missing input with an industry average: leave it out and say what is missing. Run `abtest` before promising a test; a small product often can not reach the number, and then the honest move is one bold change judged by talking to people. "Not settled" and "could be chance" mean exactly that.
+
 ## Other jobs
 
-Same three rules and method. Details that change per job are in [playbooks.md](playbooks.md): full audit, funnel, launch, email, ads, social, competitors, brand voice, SEO copy, proposal.
+Same three rules and method. Details that change per job are in [playbooks.md](playbooks.md): full audit, funnel, launch, email, ads, social, competitors, brand voice, SEO copy, proposal, customer interviews, one channel, AI answers, keeping customers, campaign plan, red team.
 
 ## Limits
 
