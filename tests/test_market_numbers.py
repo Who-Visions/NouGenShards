@@ -178,3 +178,9 @@ def test_copy_command_reports_and_fails_on_a_fix(tmp_path, capsys):
     f.write_text("{", encoding="utf-8")
     with pytest.raises(SystemExit, match="Could not read"):
         copy.main([str(f), "--as", "play-store"])
+
+
+def test_copy_claims_file_may_use_curly_quotes():
+    line = "It cut the shop\u2019s returns by 12%"
+    assert copy.lint(line)
+    assert copy.lint(line, {"the shop\u2019s returns by 12%": "report.pdf"}) == []
