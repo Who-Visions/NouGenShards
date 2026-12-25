@@ -582,6 +582,15 @@ def manifest_from_mcp(repo: str, server: str, *, pythonpath: Optional[List[str]]
 
 
 # ---------------------------------------------------------------- setup
+def _keep_beside(path: Path, suffix: str) -> None:
+    """Copy a file beside itself, numbering later copies so the first original survives."""
+    kept, n = path.with_name(path.name + suffix), 1
+    while kept.exists():
+        n += 1
+        kept = path.with_name(f"{path.name}{suffix}.{n}")
+    shutil.copy2(path, kept)
+
+
 def setup(*, machine_name: Optional[str] = None, agent_name: Optional[str] = None, node_name: Optional[str] = None,
           repos_dir: Optional[str] = None, near: Optional[str] = None, force: bool = False) -> Dict[str, Any]:
     """First run: write <home>/mesh.json with this tester's own identity.
@@ -600,9 +609,9 @@ def setup(*, machine_name: Optional[str] = None, agent_name: Optional[str] = Non
         if not force:
             raise MeshError(f"{path} is not a JSON object, so setup left it alone: fix it, "
                             "or rerun with force to replace it (the old file is kept beside it)")
-        shutil.copy2(path, path.with_name(path.name + ".unreadable"))
+        _keep_beside(path, ".unreadable")
     elif existing.strip() and force:
-        shutil.copy2(path, path.with_name(path.name + ".replaced"))
+        _keep_beside(path, ".replaced")
     cfg = {} if force else load()
     cfg["schema"] = CONFIG_SCHEMA
     ident = cfg.get("identity") if isinstance(cfg.get("identity"), dict) else {}

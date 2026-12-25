@@ -496,6 +496,10 @@ def test_forced_setup_starts_over_and_keeps_the_old_file(tmp_path):
     assert cfg["repos"] == {}
     assert path.with_name(path.name + ".replaced").read_text(encoding="utf-8") == before
     assert mesh.machine() == "tester-laptop"             # the file is read again afterwards
+    second = path.read_text(encoding="utf-8")
+    mesh.setup(force=True)                               # a second force keeps both earlier files
+    assert path.with_name(path.name + ".replaced").read_text(encoding="utf-8") == before
+    assert path.with_name(path.name + ".replaced.2").read_text(encoding="utf-8") == second
 
 
 @pytest.mark.parametrize("before", [None, "/elsewhere"])
