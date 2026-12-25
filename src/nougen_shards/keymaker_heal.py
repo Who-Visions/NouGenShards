@@ -15,14 +15,16 @@ One pass (`heal`) does, in this order:
    still open it.
 6. Sealing: plaintext rows are encrypted, each one decrypted again and compared
    before it is written, all in one transaction, then the file is rebuilt so no
-   plaintext remains in its free pages.
+   plaintext remains in its free pages or its write-ahead log. A program with
+   the store open can prevent that cleanup; it is then reported and tried again
+   on every pass until it succeeds.
 7. Snapshot: kept only from a healthy store with no plaintext rows.
 
 Reports carry counts and key names, never values. Sealing protects a copied or
 leaked store file. The key lives beside the store so that background jobs can
 read it, so a program running as the same user can still read secrets.
 
-    python -m nougen_shards.keymaker_heal --check
+    nougen auth heal --check
     python -m nougen_shards.keymaker_heal --reader ~/src/checkout --state heal.json
 """
 from __future__ import annotations
@@ -86,6 +88,17 @@ def _db_ok(path: Path) -> bool:
         return False
 
 
+def _digest(path: Path) -> str:
+    """Fingerprint of a store's contents; empty when it cannot be read."""
+    try:
+        with closing(_connect(path)) as conn:
+            return hashlib.sha256("\n".join(conn.iterdump()).encode("utf-8")).hexdigest()[:16]
+    except sqlite3.OperationalError:
+        raise
+    except sqlite3.DatabaseError:
+        return ""
+
+
 def _kind(stored: str) -> str:
     if stored.startswith(ENC):
         return "enc1"
@@ -141,6 +154,7 @@ class Healer:
         self.store, self.escrow, self.apply = Path(store), Path(escrow), apply
         self.db = self.store / "shards_secrets.db"
         self.key_path = self.store / KEY_NAME
+        self.unscrubbed = self.escrow / ".unscrubbed"
         self.readers = [Path(r).expanduser() for r in readers]
         self.fixed: list = []
         self.problems: list = []
@@ -289,6 +303,10 @@ class Healer:
 
     def seal(self) -> None:
         plain = [r for r in _rows(self.db) if _kind(str(r[2])) == "plain"]
+        if not plain and self.unscrubbed.exists():
+            if self._fix("leftover plaintext cleaned out of the store file"):
+                self._scrub()
+            return
         if not plain or not self._fix(f"plaintext values encrypted: {len(plain)}"):
             return
         key = None
@@ -309,10 +327,27 @@ class Healer:
             if back != value:
                 raise RuntimeError(f"{name}: did not read back the same; nothing was changed")
             changes.append((row_id, value, sealed))
+        # Written first, so a pass that dies half way is still finished later.
+        _write_private(self.unscrubbed, b"")
         self._swap(changes)
-        with closing(_connect(self.db, write=True)) as conn:
-            conn.execute("VACUUM")
-            conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        self._scrub()
+
+    def _scrub(self) -> None:
+        """Rebuild the file and empty its log; both can still hold old plaintext."""
+        try:
+            with closing(_connect(self.db, write=True)) as conn:
+                conn.execute("VACUUM")
+                # A blocked checkpoint does not raise, it returns busy=1.
+                busy = conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0]
+        except sqlite3.OperationalError as exc:
+            if "locked" not in str(exc) and "busy" not in str(exc):
+                raise
+            busy = 1
+        if busy:
+            self.problems.append("values are encrypted, but another program has the store open, so old "
+                                 "plaintext may remain in its file or log; the next pass tries again")
+        else:
+            self.unscrubbed.unlink(missing_ok=True)
 
     def _is_active(self) -> bool:
         return km.vault_dir().resolve() == self.store.resolve()
@@ -327,18 +362,22 @@ class Healer:
         key = _read_key(self.key_path)
         if key and self.apply:
             self._escrow_key(key)
-        with closing(_connect(self.db)) as conn:
-            digest = hashlib.sha256("\n".join(conn.iterdump()).encode("utf-8")).hexdigest()[:16]
-        if any(p.name.endswith(f"-{digest}.db") for p in self._snapshots()[:1]):
-            return
-        if not self._fix("snapshot saved"):
+        digest = _digest(self.db)
+        target = self.escrow / f"store-{_stamp()}-{digest}.db"
+        newest = next(iter(self._snapshots()), None)
+        if newest and newest.name.endswith(f"-{digest}.db"):
+            # The name only says what it held when it was written.
+            if _db_ok(newest) and _digest(newest) == digest:
+                return
+            target = newest
+        if not self._fix("damaged snapshot replaced" if target == newest else "snapshot saved"):
             return
         tmp = self.escrow / f".snap-{os.getpid()}.tmp"
         with closing(_connect(self.db)) as src, closing(sqlite3.connect(str(tmp))) as dst:
             src.backup(dst)
         if os.name != "nt":
             os.chmod(tmp, 0o600)
-        os.replace(tmp, self.escrow / f"store-{_stamp()}-{digest}.db")
+        os.replace(tmp, target)
         for old in self._snapshots()[KEEP_SNAPSHOTS:]:
             old.unlink()
 

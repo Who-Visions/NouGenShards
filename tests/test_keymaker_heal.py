@@ -198,6 +198,54 @@ def test_lock_blocks_a_second_pass(store):
         heal(store)
 
 
+def test_blocked_cleanup_is_reported_and_retried(store, monkeypatch):
+    db = store / "shards_secrets.db"
+    real = sqlite3.connect
+    monkeypatch.setattr(kh, "_connect", lambda p, write=False: real(
+        f"{p.resolve().as_uri()}?mode={'rw' if write else 'ro'}", uri=True, timeout=0.1))
+
+    def leftovers():
+        return [p.name for p in store.iterdir() if b"plain-value-" in p.read_bytes()]
+
+    with closing(real(db, isolation_level=None)) as reader:
+        reader.execute("PRAGMA journal_mode=WAL")
+        reader.execute("BEGIN")
+        reader.execute("SELECT count(*) FROM secrets").fetchone()
+        for _ in range(2):
+            report = heal(store)
+            assert not report["ok"] and "tries again" in report["problems"][0]
+            assert "plain" not in report["rows"]
+        assert leftovers()
+        reader.execute("ROLLBACK")
+        report = heal(store)
+        assert report["ok"], report
+        assert not leftovers()
+    assert heal(store)["fixed"] == []
+    assert read_all(store) == VALUES
+
+
+def test_damaged_snapshot_is_replaced_while_the_store_is_healthy(enc1):
+    heal(enc1)
+    snap, = (enc1.parent / "recovery").glob("store-*.db")
+    snap.write_bytes(snap.read_bytes()[:100])
+    assert heal(enc1)["fixed"] == ["damaged snapshot replaced"]
+    (enc1 / "shards_secrets.db").unlink()
+    assert heal(enc1)["ok"]
+    assert read_all(enc1) == VALUES
+
+
+def test_cli_runs_a_check(store, monkeypatch, capsys):
+    from nougen_shards import cli
+    monkeypatch.setattr("sys.argv", ["nougen", "auth", "heal", "--check"])
+    try:
+        code = cli.main()
+    except SystemExit as exc:
+        code = exc.code
+    assert code == 1  # plaintext rows found, nothing changed
+    assert '"applied": false' in capsys.readouterr().out
+    assert not (store.parent / "secrets-recovery").exists()
+
+
 def test_snapshots_are_bounded(enc1):
     for i in range(kh.KEEP_SNAPSHOTS + 4):
         with closing(sqlite3.connect(enc1 / "shards_secrets.db")) as conn:

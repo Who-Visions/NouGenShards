@@ -533,6 +533,11 @@ def cmd_auth(args):
             print(key_usage.format_usage(args.provider))
         return 0
 
+    elif args.action == "heal":
+        from . import keymaker_heal
+        # main() drops return values, and a repair that failed must exit non-zero.
+        sys.exit(keymaker_heal.main(["--check"] if getattr(args, "check", False) else []))
+
     elif args.action == "check":
         from . import auth_check
         keys = keymaker.list_providers()
@@ -2793,10 +2798,11 @@ def get_parser():
                         help="Persona to embody (NouGen, Sol-Ai, Rhea, DavOs, Iris, Kaedra, Griot, Kronos)")
 
     p_auth = subparsers.add_parser("auth", help="Manage keys")
-    p_auth.add_argument("action", choices=["set-key", "list", "check", "auto-env", "usage"])
+    p_auth.add_argument("action", choices=["set-key", "list", "check", "auto-env", "usage", "heal"])
     p_auth.add_argument("provider", nargs="?")
     p_auth.add_argument("input", nargs="?")
     p_auth.add_argument("--all", action="store_true", help="Auto-env all Outpost repositories")
+    p_auth.add_argument("--check", action="store_true", help="Report only, change nothing (auth heal)")
     p_auth.add_argument("--force", action="store_true", help="Overwrite existing environment variables")
     p_auth.add_argument("--json", action="store_true", help="Machine-readable output")
     p_auth.add_argument("--timeout", type=float, default=10.0,
