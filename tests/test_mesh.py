@@ -416,3 +416,102 @@ def test_setup_refuses_to_replace_an_unreadable_config(tmp_path):
 
     path.write_text("   \n", encoding="utf-8")              # an empty file is not somebody's config
     assert mesh.setup()["identity"]["machine"]
+
+
+# --- the mesh token never leaves the service it was meant for ----------------------------------
+
+@pytest.fixture
+def http_box():
+    """Start small loopback servers; each records the Authorization header it was sent."""
+    import http.server
+    import threading
+    servers = []
+
+    def make(redirect_to=None):
+        seen = []
+
+        class H(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                seen.append((self.path, self.headers.get("Authorization")))
+                target = redirect_to(self) if redirect_to and self.path.startswith("/start") else None
+                self.send_response(302 if target else 200)
+                if target:
+                    self.send_header("Location", target)
+                self.end_headers()
+                if not target:
+                    self.wfile.write(b'{"ok": true}')
+
+            def log_message(self, *a):
+                pass
+
+        srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        servers.append(srv)
+        return srv.server_address[1], seen
+
+    yield make
+    for srv in servers:
+        srv.shutdown()
+        srv.server_close()
+
+
+def _http_tool(tmp_path):
+    return _fake_repo(tmp_path / "repos", "NouGenOpen", "open",
+                      [{"name": "ping", "transport": "http", "method": "GET", "path": "/start"}])
+
+
+def test_token_is_dropped_when_a_redirect_leaves_the_service(tmp_path, monkeypatch, http_box):
+    other, other_seen = http_box()
+    port, seen = http_box(lambda h: f"http://127.0.0.1:{other}/landed")
+    monkeypatch.setenv("NOUGEN_OPEN_URL", f"http://127.0.0.1:{port}")
+    monkeypatch.setenv("NOUGEN_OPEN_TOKEN", "t0ken")
+    assert mesh.call("open.ping", {}, near=str(_http_tool(tmp_path))) == {"ok": True}
+    assert seen == [("/start", "Bearer t0ken")]
+    assert other_seen == [("/landed", None)]
+
+
+def test_token_is_kept_when_a_redirect_stays_on_the_service(tmp_path, monkeypatch, http_box):
+    port, seen = http_box(lambda h: "/moved")
+    monkeypatch.setenv("NOUGEN_OPEN_URL", f"http://127.0.0.1:{port}")
+    monkeypatch.setenv("NOUGEN_OPEN_TOKEN", "t0ken")
+    assert mesh.call("open.ping", {}, near=str(_http_tool(tmp_path))) == {"ok": True}
+    assert seen == [("/start", "Bearer t0ken"), ("/moved", "Bearer t0ken")]
+
+
+def test_origin_covers_scheme_host_and_port():
+    assert mesh._origin("https://A.example/x") == mesh._origin("https://a.example:443/y")
+    for other in ("http://a.example/x", "https://b.example/x", "https://a.example:8443/x"):
+        assert mesh._origin("https://a.example/x") != mesh._origin(other)
+
+
+def test_forced_setup_starts_over_and_keeps_the_old_file(tmp_path):
+    path = mesh.config_path()
+    _write(path, {"identity": {"machine": "old-box", "agent": "old-agent", "node": "old-node"},
+                  "repos": {"relay": str(tmp_path)}})
+    before = path.read_text(encoding="utf-8")
+    assert mesh.setup()["identity"]["machine"] == "old-box"
+    path.write_text(before, encoding="utf-8")
+    cfg = mesh.setup(force=True)
+    assert cfg["identity"] == {"machine": "tester-laptop", "agent": "unknown-agent", "node": "standalone"}
+    assert cfg["repos"] == {}
+    assert path.with_name(path.name + ".replaced").read_text(encoding="utf-8") == before
+    assert mesh.machine() == "tester-laptop"             # the file is read again afterwards
+
+
+@pytest.mark.parametrize("before", [None, "/elsewhere"])
+def test_setup_and_install_leave_the_environment_as_it_was(tmp_path, monkeypatch, before):
+    import os
+    if before:
+        monkeypatch.setenv("NOUGEN_REPOS_DIR", before)
+    root = tmp_path / "repos"
+    _fake_repo(root, "NouGenRelay", "relay", [])
+    assert set(mesh.setup(repos_dir=str(root))["repos"]) == {"relay"}
+    assert os.environ.get("NOUGEN_REPOS_DIR") == before
+    assert mesh.install(str(root), only=["relay"], dry_run=True)["relay"]["state"] == "present"
+    assert os.environ.get("NOUGEN_REPOS_DIR") == before
+
+
+def test_remote_call_without_the_repo_says_why():
+    with pytest.raises(mesh.MeshError, match="manifest is needed to call it on south") as err:
+        mesh.call("tracker.anything", {}, at="south")
+    assert "at=<node>" not in str(err.value)

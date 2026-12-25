@@ -23,6 +23,8 @@ resolves at runtime, in this order:
 """
 from __future__ import annotations
 
+import contextlib
+import contextvars
 import hashlib
 import json
 import os
@@ -35,7 +37,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Iterator, List, Optional
 
 MESH_VERSION = "1"
 MANIFEST_FILE = "nougen.tools.json"
@@ -92,8 +94,15 @@ def _read_json(path: Path) -> Any:
         return None
 
 
+#: Set while setup(force=True) works out a new identity, so the file it is
+#: about to replace cannot supply the answers.
+_IGNORE_FILE: contextvars.ContextVar[bool] = contextvars.ContextVar("nougen_mesh_ignore_file", default=False)
+
+
 def load() -> Dict[str, Any]:
     """The mesh file as a dict; {} when absent or unreadable."""
+    if _IGNORE_FILE.get():
+        return {}
     data = _read_json(config_path())
     return data if isinstance(data, dict) else {}
 
@@ -253,6 +262,23 @@ def _norm(name: str) -> str:
     return re.sub(r"[^a-z0-9]", "", name.lower())
 
 
+@contextlib.contextmanager
+def _repos_dir(path: Optional[str]) -> Iterator[None]:
+    """Look for repos beside ``path`` for this block only; the caller's environment is put back."""
+    if not path:
+        yield
+        return
+    before = os.environ.get("NOUGEN_REPOS_DIR")
+    os.environ["NOUGEN_REPOS_DIR"] = path
+    try:
+        yield
+    finally:
+        if before is None:
+            os.environ.pop("NOUGEN_REPOS_DIR", None)
+        else:
+            os.environ["NOUGEN_REPOS_DIR"] = before
+
+
 def repo_dir(name: str, near: Optional[str] = None) -> Optional[Path]:
     """Where repo ``name`` is checked out on this box, or None.
 
@@ -332,8 +358,9 @@ def call(qualified: str, args: Optional[Dict[str, Any]] = None, *, near: Optiona
     """Run tool ``repo.tool`` with ``args`` and return its JSON result.
 
     A repo installed on this box is called locally (python or cli transport).
-    Otherwise, or when ``at`` names another node, an http tool goes to that
-    repo's service endpoint.
+    An http tool goes to that repo's service endpoint, on node ``at`` when given.
+    Either way the repo has to be installed here: its manifest says what the
+    tool is and which path it answers on.
     """
     args = dict(args or {})
     reg = tools(near)
@@ -341,7 +368,8 @@ def call(qualified: str, args: Optional[Dict[str, Any]] = None, *, near: Optiona
     repo = qualified.split(".", 1)[0]
     if spec is None or at:
         if spec is None:
-            raise MeshError(f"{qualified}: not installed here; install {REPOS.get(repo, repo)} or call an http tool with at=<node>")
+            raise MeshError(f"{qualified}: not installed here; install {REPOS.get(repo, repo)}"
+                            + (f" (its manifest is needed to call it on {at} too)" if at else ""))
         if spec.get("transport") != "http":
             raise MeshError(f"{qualified}: only http tools can run on another node")
     transport = spec.get("transport")
@@ -434,6 +462,21 @@ def _call_cli(spec: Dict[str, Any], args: Dict[str, Any], timeout: float) -> Any
         return out.stdout.strip()
 
 
+def _origin(url: str) -> tuple:
+    u = urllib.parse.urlsplit(url)
+    return u.scheme.lower(), (u.hostname or "").lower(), u.port or {"http": 80, "https": 443}.get(u.scheme.lower())
+
+
+class _TokenStaysHome(urllib.request.HTTPRedirectHandler):
+    """Follow redirects, but never carry the token to another scheme, host or port."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        new = urllib.request.HTTPRedirectHandler.redirect_request(self, req, fp, code, msg, headers, newurl)
+        if new is not None and _origin(new.full_url) != _origin(req.full_url):
+            new.remove_header("Authorization")
+        return new
+
+
 def _call_http(spec: Dict[str, Any], args: Dict[str, Any], at: Optional[str], timeout: float) -> Any:
     service = spec.get("service") or spec["repo"]
     base = endpoint(service, at)
@@ -461,8 +504,8 @@ def _call_http(spec: Dict[str, Any], args: Dict[str, Any], at: Optional[str], ti
         data = json.dumps(payload).encode()
         headers["Content-Type"] = "application/json"
     try:
-        with urllib.request.urlopen(urllib.request.Request(url, data=data, headers=headers, method=method),
-                                    timeout=timeout) as r:
+        opener = urllib.request.build_opener(_TokenStaysHome)
+        with opener.open(urllib.request.Request(url, data=data, headers=headers, method=method), timeout=timeout) as r:
             body = r.read().decode("utf-8", "replace")
     except urllib.error.HTTPError as exc:
         raise MeshError(f"{spec['repo']}.{spec['name']}: HTTP {exc.code} from {service}") from exc
@@ -543,7 +586,8 @@ def setup(*, machine_name: Optional[str] = None, agent_name: Optional[str] = Non
           repos_dir: Optional[str] = None, near: Optional[str] = None, force: bool = False) -> Dict[str, Any]:
     """First run: write <home>/mesh.json with this tester's own identity.
 
-    Keeps anything already in the file unless ``force``. Never copies another
+    Keeps anything already in the file unless ``force``, which starts over and
+    keeps the old file beside the new one. Never copies another
     box's names: the defaults come from this box (hostname, git config).
     """
     path = config_path()
@@ -557,18 +601,23 @@ def setup(*, machine_name: Optional[str] = None, agent_name: Optional[str] = Non
             raise MeshError(f"{path} is not a JSON object, so setup left it alone: fix it, "
                             "or rerun with force to replace it (the old file is kept beside it)")
         shutil.copy2(path, path.with_name(path.name + ".unreadable"))
+    elif existing.strip() and force:
+        shutil.copy2(path, path.with_name(path.name + ".replaced"))
     cfg = {} if force else load()
     cfg["schema"] = CONFIG_SCHEMA
     ident = cfg.get("identity") if isinstance(cfg.get("identity"), dict) else {}
-    ident["machine"] = machine_name or ident.get("machine") or machine()
-    ident["agent"] = agent_name or ident.get("agent") or agent()
-    ident["node"] = node_name or ident.get("node") or node()
-    cfg["identity"] = ident
-    if repos_dir:
-        os.environ["NOUGEN_REPOS_DIR"] = repos_dir
     found = cfg.get("repos") if isinstance(cfg.get("repos"), dict) else {}
-    for name, d in installed(near).items():
-        found.setdefault(name, str(d))
+    ignoring = _IGNORE_FILE.set(force)
+    try:
+        ident["machine"] = machine_name or ident.get("machine") or machine()
+        ident["agent"] = agent_name or ident.get("agent") or agent()
+        ident["node"] = node_name or ident.get("node") or node()
+        with _repos_dir(repos_dir):
+            for name, d in installed(near).items():
+                found.setdefault(name, str(d))
+    finally:
+        _IGNORE_FILE.reset(ignoring)
+    cfg["identity"] = ident
     cfg["repos"] = found
     cfg.setdefault("ports", {})
     cfg.setdefault("endpoints", {})
@@ -626,9 +675,14 @@ def install(dest: str, *, source: Optional[str] = None, only: Optional[List[str]
     ``pip install -e`` for repos that have a pyproject.toml.
     """
     pkg = package(source, near)
+    with _repos_dir(str(Path(dest).expanduser())):
+        return _install(dest, pkg, only, near, deps, dry_run)
+
+
+def _install(dest: str, pkg: Dict[str, Any], only: Optional[List[str]], near: Optional[str],
+             deps: bool, dry_run: bool) -> Dict[str, Any]:
     entries = pkg.get("repos") if isinstance(pkg.get("repos"), dict) else {}
     root = Path(dest).expanduser()
-    os.environ["NOUGEN_REPOS_DIR"] = str(root)
     out: Dict[str, Any] = {}
     for name in only or list(REPOS):
         have = repo_dir(name, near)
