@@ -1,0 +1,241 @@
+"""Run: python -m unittest -v test_site_audit   (loopback only, no internet)"""
+import http.server
+import io
+import json
+import os
+import sys
+import tempfile
+import threading
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path[:0] = [HERE, os.path.join(HERE, "..", "skills", "nougen-site-audit", "scripts")]
+import site_audit as sa  # noqa: E402
+
+GOOD = """<!doctype html><html lang=en><head><title>Fix leaky roofs in Brooklyn</title>
+<meta name=description content="Book a roof repair."><meta name=viewport content="width=device-width">
+<link rel=canonical href="/"><meta property="og:title" content=a><meta property="og:image" content=b>
+<script type="application/ld+json">{"@graph":[{"@type":"LocalBusiness"}]}</script></head><body>
+<h1>Roof repair, done this week</h1><h2>How it works</h2><p>%s</p><img src=a.png alt=""><img src=b.png alt="A roof">
+<a href="/pricing">See pricing</a><a href="/contact">Contact us</a><a href="/privacy">Privacy</a><a href="/gone">Old page</a>
+<a href="/secret">Secret</a><a href="https://elsewhere.example/">Else</a></body></html>""" % ("word " * 60)
+PRICING = """<html lang=en><head><title>Pricing</title><meta name=robots content="noindex"></head><body><h1>Pricing</h1><h3>Plans</h3>
+<p>%s</p><img src=x.png><form action="/buy"><input name=email placeholder=Email><label>Name <input name=who></label>
+<input type=submit value=Submit></form></body></html>""" % ("word " * 60)
+SHELL = "<html><head><title>App</title></head><body><div id=root></div><script src=/a.js></script></body></html>"
+
+
+class Site:
+    def __init__(self, pages):
+        self.hits, outer = [], self
+
+        class H(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                outer.hits.append(self.path)
+                status, kind, body, extra = pages.get(self.path, (404, "text/html", "gone", {}))
+                self.send_response(status)
+                self.send_header("Content-Type", kind)
+                for k, v in extra.items():
+                    self.send_header(k, v)
+                self.end_headers()
+                self.wfile.write(body.encode())
+
+            def log_message(self, *a):
+                pass
+
+        self.srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+        self.url = f"http://127.0.0.1:{self.srv.server_address[1]}/"
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+
+    def close(self):
+        self.srv.shutdown()
+        self.srv.server_close()
+
+
+def ok(body, kind="text/html"):
+    return (200, kind, body, {})
+
+
+def result(report, cid, path=None):
+    found = [c for c in report["checks"] if c["id"] == cid and (path is None or c["page"].endswith(path))]
+    return found[0]["result"] if found else None
+
+
+class Audit(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.site = Site({"/": ok(GOOD), "/pricing": ok(PRICING), "/contact": ok(GOOD), "/privacy": ok(GOOD), "/secret": ok(GOOD),
+                         "/robots.txt": ok("User-agent: *\nDisallow: /secret\n", "text/plain"),
+                         "/sitemap.xml": ok("<urlset><url><loc>/x</loc></url></urlset>", "application/xml")})
+        cls.r = sa.audit(cls.site.url, 10, allow_local=True)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.site.close()
+
+    def test_finds_real_faults_and_passes_real_strengths(self):
+        r = self.r
+        for cid in ("indexable", "image-alt", "form-1-labels", "heading-order", "mobile-viewport"):
+            self.assertEqual(result(r, cid, "/pricing"), "fail", cid)
+        for cid in ("one-h1", "title", "description", "image-alt", "clear-action", "heading-order"):
+            self.assertEqual(result(r, cid, self.site.url), "pass", cid)
+        for cid, want in (("sitemap", "pass"), ("robots-file", "pass"), ("no-dead-links", "fail"), ("structured-data", "pass"),
+                          ("privacy-page", "pass"), ("specific-buttons", "fail"), ("unique-titles", "fail"), ("https", "fail")):
+            self.assertEqual(result(r, cid), want, cid)
+
+    def test_missing_analytics_is_unknown_not_a_failure(self):
+        self.assertEqual(result(self.r, "analytics"), "unknown")
+
+    def test_robots_and_other_hosts_are_left_alone(self):
+        self.assertNotIn("/secret", self.site.hits)
+        self.assertTrue(any("secret" in s for s in self.r["not_read"]))
+        self.assertFalse(any("elsewhere" in p["url"] for p in self.r["pages"]))
+
+    def test_reports_render_and_escape(self):
+        r = json.loads(json.dumps(self.r))
+        r["checks"].append({"id": "x", "area": "found", "weight": 3, "result": "fail", "evidence": "<script>|a", "fix": "f", "page": ""})
+        self.assertNotIn("<script>", sa.to_html(r))
+        self.assertIn(r"\<script\>\|a", sa.to_md(r))
+
+
+class Rules(unittest.TestCase):
+    def test_unknown_changes_coverage_not_score(self):
+        def c(res, w):
+            return {"result": res, "weight": w}
+        self.assertEqual(sa.score([c("pass", 1), c("fail", 1)]), (50, 100))
+        self.assertEqual(sa.score([c("pass", 1), c("fail", 1), c("unknown", 2)]), (50, 50))
+        self.assertEqual(sa.score([c("unknown", 2)]), (None, 0))
+
+    def test_browser_built_page_is_unknown_until_rendered(self):
+        s = Site({"/": ok(SHELL)})
+        try:
+            r = sa.audit(s.url, 1, allow_local=True)
+            self.assertEqual(result(r, "one-h1"), "unknown")
+            self.assertEqual(result(r, "clear-action"), "unknown")
+            with tempfile.TemporaryDirectory() as d:
+                f = os.path.join(d, "p.html")
+                with open(f, "w", encoding="utf-8") as fh:
+                    fh.write(GOOD)
+                r = sa.audit(s.url, 1, allow_local=True, rendered=f)
+            self.assertEqual(result(r, "one-h1"), "pass")
+        finally:
+            s.close()
+
+    def test_page_furniture_is_not_a_call_to_action(self):
+        p = sa.parse("https://x.example/", "<button>Open menu</button><button aria-label='Close menu'>x</button><button>Search</button><a href=/b>Book a shoot</a>")
+        self.assertEqual([a["text"] for a in p.actions], ["Book a shoot"])
+
+    def test_icon_only_controls_need_a_name(self):
+        p = sa.parse("https://x.example/", "<a href=/ig><svg><title>Instagram</title></svg></a><a href=/yt aria-label=YouTube><i></i></a><a href=/gh title=GitHub></a>"
+                     "<a href=/pic><img src=a alt=Work></a><button id=go><i></i></button><a name=anchor></a>")
+        self.assertEqual(p.unnamed, ["/ig", "go"])
+
+    def test_cloudflare_email_links_are_contact_not_dead_pages(self):
+        s = Site({"/": ok("<h1>Hi</h1><p>" + "word " * 60 + "</p><a href='/cdn-cgi/l/email-protection#ab'>Write to us</a>")})
+        try:
+            r = sa.audit(s.url, 5, allow_local=True)
+            self.assertFalse(any("cdn-cgi" in h for h in s.hits))
+            self.assertEqual(result(r, "reachable"), "pass")
+            self.assertIsNone(result(r, "no-dead-links"))
+        finally:
+            s.close()
+
+    def test_unreadable_is_unknown_and_missing_is_a_failure(self):
+        big = "<urlset>" + "<url><loc>/x</loc></url>" * 200
+        cases = (({}, "fail", "fail"),
+                 ({"/robots.txt": (503, "text/plain", "", {}), "/sitemap.xml": (403, "text/html", "", {})}, "unknown", "unknown"),
+                 ({"/robots.txt": ok("User-agent: *", "text/plain"), "/sitemap.xml": ok(big, "application/xml")}, "pass", "pass"))
+        old, sa.MAX_BYTES = sa.MAX_BYTES, 2000                # the last sitemap is larger than the limit
+        try:
+            for pages, robots, sitemap in cases:
+                s = Site({"/": ok("<h1>Hi</h1><a href=/a>A</a>"), "/a": ok("<h1>A</h1>"), **pages})
+                try:
+                    r = sa.audit(s.url, 5, allow_local=True)
+                    self.assertEqual((result(r, "robots-file"), result(r, "sitemap")), (robots, sitemap))
+                    self.assertEqual("/a" in s.hits, robots != "unknown")   # no rules to read, so no crawl
+                finally:
+                    s.close()
+        finally:
+            sa.MAX_BYTES = old
+
+    def test_share_image_is_opened(self):
+        for answer, want in ((ok("png", "image/png"), "pass"), (ok("<html>", "text/html"), "fail"), ((404, "image/png", "", {}), "fail"), ((503, "", "", {}), "unknown")):
+            s = Site({"/": ok("<meta property=og:image content=/i.png><h1>Hi</h1>"), "/i.png": answer})
+            try:
+                self.assertEqual(result(sa.audit(s.url, 1, allow_local=True), "share-image-loads"), want)
+            finally:
+                s.close()
+
+    def test_robots_is_read_before_any_page(self):
+        s = Site({"/": ok(GOOD), "/robots.txt": ok("User-agent: *\nDisallow: /", "text/plain")})
+        try:
+            with self.assertRaisesRegex(sa.AuditError, "stay out"):
+                sa.audit(s.url, 5, allow_local=True)
+            self.assertEqual(s.hits, ["/robots.txt"])
+        finally:
+            s.close()
+
+    def test_a_redirect_to_another_host_follows_that_hosts_rules(self):
+        there = Site({"/": ok(GOOD), "/robots.txt": ok("User-agent: *\nDisallow: /", "text/plain")})
+        here = Site({"/": (302, "text/html", "", {"Location": there.url})})
+        try:
+            with self.assertRaisesRegex(sa.AuditError, "stay out"):
+                sa.audit(here.url, 5, allow_local=True)
+        finally:
+            here.close()
+            there.close()
+
+    def test_diff_sees_a_repair(self):
+        reports = []
+        for block, action in (("{broken", "http://x.example/go"), ('{"@type":"Thing"}', "https://x.example/go")):
+            s = Site({"/": ok(f'<h1>Hi</h1><script type="application/ld+json">{block}</script><form action="{action}"><input name=q aria-label=Q></form>')})
+            try:
+                r = sa.audit(s.url, 1, allow_local=True)
+            finally:
+                s.close()
+            for c in r["checks"]:
+                c["page"] = ""
+            reports.append(r)
+        fixed = sa.diff(*reports)["fixed"]
+        self.assertIn("structured-data-valid", fixed)
+        self.assertIn("form-1-secure", fixed)
+
+    def test_private_addresses_are_refused_directly_and_by_redirect(self):
+        for u in ("http://127.0.0.1/", "http://169.254.169.254/", "http://10.0.0.1/", "http://[::1]/", "file:///etc/passwd", "https://a:b@example.com/"):
+            with self.assertRaises(sa.AuditError, msg=u):
+                sa.check_target(u, False)
+        inner = Site({"/": ok(GOOD)})
+        outer = Site({"/": (302, "text/html", "", {"Location": inner.url})})
+        real = sa.check_target
+        sa.check_target = lambda u, allow: None if u == outer.url else real(u, allow)
+        try:
+            self.assertIn("private address", sa.fetch(outer.url)["error"])
+            self.assertEqual(inner.hits, [])
+        finally:
+            sa.check_target = real
+            inner.close()
+            outer.close()
+
+    def test_errors_are_reported(self):
+        s = Site({"/": (500, "text/html", "boom", {})})
+        try:
+            err = io.StringIO()
+            with redirect_stderr(err), redirect_stdout(io.StringIO()):
+                self.assertEqual(sa.main(["audit", s.url, "--allow-local"]), 1)
+            self.assertIn("500", err.getvalue())
+        finally:
+            s.close()
+
+    def test_diff_and_money(self):
+        def mk(res):
+            return {"score": 1, "checks": [{"id": i, "page": "", "result": x} for i, x in res.items()]}
+        d = sa.diff(mk({"a": "fail", "b": "pass", "c": "fail"}), mk({"a": "pass", "b": "fail", "c": "fail", "d": "pass"}))
+        self.assertEqual((d["fixed"], d["broke"], d["still_failing"], d["checked_only_now"]), (["a"], ["b"], ["c"], 1))
+        self.assertEqual(sa.money(10000, 2, 100, 2.5)["difference"], 5000)
+        with self.assertRaises(sa.AuditError):
+            sa.money(1, 200, 1, 1)
+
+
+if __name__ == "__main__":
+    unittest.main()
