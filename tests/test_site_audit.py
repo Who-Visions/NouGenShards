@@ -6,6 +6,7 @@ import os
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 
@@ -28,7 +29,7 @@ SHELL = "<html><head><title>App</title></head><body><div id=root></div><script s
 
 class Site:
     def __init__(self, pages):
-        self.hits, outer = [], self
+        self.hits, self.pages, outer = [], pages, self
 
         class H(http.server.BaseHTTPRequestHandler):
             def do_GET(self):
@@ -296,6 +297,127 @@ class Rules(unittest.TestCase):
         self.assertEqual(sa.money(10000, 2, 100, 2.5)["difference"], 5000)
         with self.assertRaises(sa.AuditError):
             sa.money(1, 200, 1, 1)
+
+
+class Search(unittest.TestCase):
+    """A valid robots.txt, sitemap or canonical link can still keep a page out of search."""
+    PAGE = "<html lang=en><head><title>T</title>%s</head><body><h1>Hi</h1><p>" + "word " * 60 + "</p>%s</body></html>"
+
+    def run_site(self, pages, start="", limit=5):
+        s = Site({})
+        try:
+            pages = {k: (v if isinstance(v, tuple) else ok(v, "text/html" if "<html" in v else "text/plain" if "robots" in k else "application/xml"))
+                     for k, v in pages.items()}
+            pages = {k: (v[0], v[1], v[2].replace("@", s.url), v[3]) for k, v in pages.items()}
+            s.pages.update(pages)
+            return sa.audit(s.url + start, limit, allow_local=True)
+        finally:
+            s.close()
+
+    def test_google_rules(self):
+        def may(text, path):
+            return sa.google_rule(text, "https://x.example" + path)[0]
+        for rules, path, want in (
+                ("User-agent: *\nDisallow: /", "/", False),
+                ("User-agent: *\nDisallow:", "/a", True),
+                ("User-agent: Googlebot\nDisallow: /\n\nUser-agent: *\nAllow: /", "/a", False),
+                ("User-agent: *\nDisallow: /\n\nUser-agent: Googlebot\nAllow: /", "/a", True),
+                ("User-agent: Bingbot\nUser-agent: googlebot\nDisallow: /a", "/a/b", False),
+                ("User-agent: *\nDisallow: /a\nAllow: /a/b", "/a/b", True),        # longest wins, whatever the order
+                ("User-agent: *\nAllow: /a/b\nDisallow: /a", "/a/b", True),
+                ("User-agent: *\nDisallow: /a\nAllow: /a", "/a", True),            # a tie goes to Allow
+                ("User-agent: *\nDisallow: /*.pdf$", "/x/y.pdf", False),
+                ("User-agent: *\nDisallow: /*.pdf$", "/x/y.pdf?a", True),
+                ("User-agent: *\nDisallow: /a$", "/ab", True),
+                ("User-agent: Googlebot*\nDisallow: /\n\nUser-agent: *\nAllow: /", "/a", False),
+                ("User-agent: Googlebot/2.1\nDisallow: /", "/a", False),
+                ("User-agent: Googlebot-News\nDisallow: /", "/a", True),
+                ("User-agent: *\nDisallow: /caf%c3%a9", "/caf%C3%A9", False),
+                ("User-agent: *\nDisallow: /*?src=", "/a?src=nav", False),
+                ("\ufeffUser-agent: *  # all\nDisallow: /caf\u00e9 # x", "/caf%C3%A9", False)):
+            self.assertEqual(may(rules, path), want, (rules, path))
+
+    def test_many_stars_stay_fast(self):
+        t = time.perf_counter()
+        self.assertFalse(sa.rule_hits("/" + "*a" * 200 + "*b$", "/" + "a" * 5000))
+        self.assertLess(time.perf_counter() - t, 1)
+
+    def test_same_page(self):
+        a = "https://x.example/"
+        for b, want in ((a + "index.html", True), ("http://x.example", True), (a + "?src=nav", True), ("https://X.example:443/", True),
+                        (a + "b", False), (a + "%2F", False), ("https://y.example/", False)):
+            self.assertEqual(sa.same_page(a, b), want, b)
+
+    def test_a_valid_file_can_still_say_no(self):
+        r = self.run_site({"/": self.PAGE % ('<link rel=canonical href="/other">', ""),
+                           "/robots.txt": "User-agent: Googlebot\nDisallow: /\n\nUser-agent: *\nAllow: /",
+                           "/sitemap.xml": "<urlset><url><loc>@elsewhere</loc></url></urlset>"})
+        for cid in ("robots-file", "sitemap", "canonical"):
+            self.assertEqual(result(r, cid), "pass", cid)
+        for cid in ("google-may-read", "canonical-self", "in-sitemap"):
+            self.assertEqual(result(r, cid), "fail", cid)
+
+    def test_a_page_is_not_listed_because_the_one_it_names_is(self):
+        r = self.run_site({"/contact": self.PAGE % ('<link rel=canonical href="/">', ""), "/sitemap.xml": "<urlset><url><loc>@</loc></url></urlset>"}, "contact", 1)
+        self.assertEqual((result(r, "canonical-self"), result(r, "in-sitemap")), ("fail", "fail"))
+
+    def test_a_healthy_page_passes(self):
+        r = self.run_site({"/contact?src=nav": self.PAGE % ('<link rel=canonical href="/contact">', ""),
+                           "/sitemap.xml": "<urlset><url><loc><![CDATA[@contact]]></loc></url></urlset><!-- made by a plugin -->"}, "contact?src=nav", 1)
+        for cid in ("google-may-read", "canonical-self", "in-sitemap"):
+            self.assertEqual(result(r, cid), "pass", cid)
+
+    def test_not_listed_needs_the_whole_sitemap(self):
+        page, index = self.PAGE % ("", ""), "<sitemapindex><sitemap><loc>@a.xml</loc></sitemap><sitemap><loc>@b.xml</loc></sitemap></sitemapindex>"
+        a, b = "<urlset><url><loc>@a</loc></url></urlset>", "<urlset><url><loc>@</loc></url></urlset>"
+        for name, extra, want in (
+                ("listed in a part", {"/sitemap.xml": index, "/a.xml": a, "/b.xml": b}, "pass"),
+                ("every part read", {"/sitemap.xml": index, "/a.xml": a, "/b.xml": a}, "fail"),
+                ("a part is missing", {"/sitemap.xml": index, "/a.xml": a}, "unknown"),
+                ("cut off", {"/sitemap.xml": "<urlset><url><loc>@a</loc></url><url><loc>@"}, "unknown"),
+                ("a bracket in an address", {"/sitemap.xml": "<urlset><url><loc>@a[1]</loc></url><url><loc>@</loc></url></urlset>"}, "pass"),
+                ("empty", {"/sitemap.xml": "<urlset></urlset>"}, "fail"),
+                ("third sitemap not read", {"/robots.txt": "Sitemap: @a.xml\nSitemap: @c.xml\nSitemap: @b.xml", "/a.xml": a, "/c.xml": a, "/b.xml": b}, "unknown"),
+                ("no sitemap", {}, None)):
+            self.assertEqual(result(self.run_site({"/": page, **extra}, limit=1), "in-sitemap"), want, name)
+
+    def test_sitemap_forms(self):
+        u = "https://x.example/a"
+        for name, body, want in (
+                ("prefixed", f"<sm:urlset><sm:url><sm:loc>{u}</sm:loc></sm:url></sm:urlset>", ("urlset", [u], True)),
+                ("prefixed children", f"<urlset><sm:url><sm:loc>{u}</sm:loc></sm:url></urlset>", ("urlset", [u], True)),
+                ("attribute", f'<urlset><url><loc xml:space="preserve"> {u} </loc></url></urlset>', ("urlset", [u], True)),
+                ("escaped and CDATA", f"<urlset><url><loc>{u}?x=1&amp;y=2</loc></url><url><loc><![CDATA[{u}?x&y]]></loc></url></urlset>",
+                 ("urlset", [u + "?x=1&y=2", u + "?x&y"], True)),
+                ("image", f"<urlset><url><loc>{u}</loc><image:image><image:loc>/i.png</image:loc></image:image></url></urlset>", ("urlset", [u], True)),
+                ("commented out", f"<urlset><!-- <url><loc>{u}</loc></url> --></urlset>", ("urlset", [], True)),
+                ("cut off", f"<urlset><url><loc>{u}</loc></url><url><loc>{u}b", ("urlset", [u], False)),
+                ("byte mark", f"\ufeff<?xml version='1.0' encoding='ISO-8859-1'?><urlset><url><loc>{u}\u00e9</loc></url></urlset>", ("urlset", [u + "\u00e9"], True)),
+                ("entity bomb", '<!DOCTYPE x [<!ENTITY a "b">]><urlset><url><loc>&a;</loc></url></urlset>', ("", [], False))):
+            self.assertEqual(sa.sitemap_entries(body), want, name)
+
+    def test_hostile_sitemaps_stay_fast(self):
+        t = time.perf_counter()
+        for body in ("<loc>" + " " * 1_000_000, "<urlset><url><loc>" + "x " * 500_000, "<!--" * 250_000, "<loc>" * 200_000, "<a " + "b" * 1_000_000):
+            sa.sitemap_entries(body)
+        self.assertLess(time.perf_counter() - t, 5)
+
+    def test_sitemap_reading_is_bounded(self):
+        s = Site({"/i.xml": ok("<sitemapindex>" + "".join(f"<sitemap><loc>/{n}.xml</loc></sitemap>" for n in range(50)) + "</sitemapindex>", "application/xml")})
+        try:
+            _, whole = sa.read_sitemaps([sa.fetch(s.url + "i.xml", True)], s.url, True)
+            self.assertFalse(whole)
+            self.assertLessEqual(len(s.hits), sa.MAX_SITEMAPS)
+        finally:
+            s.close()
+
+    def test_noindex_page_is_not_sent_to_the_sitemap(self):
+        r = self.run_site({"/": self.PAGE % ("<meta name=robots content=noindex>", ""), "/sitemap.xml": "<urlset><url><loc>@a</loc></url></urlset>"})
+        self.assertIsNone(result(r, "in-sitemap"))
+
+    def test_refused_robots_file_is_unknown(self):
+        r = self.run_site({"/": self.PAGE % ("", ""), "/robots.txt": (403, "text/plain", "no", {})})
+        self.assertEqual(result(r, "google-may-read"), "unknown")
 
 
 if __name__ == "__main__":

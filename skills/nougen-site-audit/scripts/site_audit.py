@@ -31,9 +31,11 @@ import urllib.request
 import urllib.robotparser
 import zlib
 from html.parser import HTMLParser
+from xml.parsers import expat
 
 AGENT = "nougen-site-audit/1"
 MAX_BYTES = int(os.environ.get("NOUGEN_AUDIT_MAX_BYTES", 4_000_000))
+MAX_SITEMAPS = int(os.environ.get("NOUGEN_AUDIT_MAX_SITEMAPS", 12))   # one page can point at thousands
 TIMEOUT = float(os.environ.get("NOUGEN_AUDIT_TIMEOUT", 15))
 AREAS = {"found": "Get found", "clear": "Say it clearly", "act": "Get the action", "trust": "Earn trust",
          "measure": "Measure it"}
@@ -284,6 +286,68 @@ def host(url: str) -> str:
     return re.sub(r"^www\.", "", (urllib.parse.urlsplit(url).hostname or "").lower())
 
 
+def upper_hex(text: str) -> str:
+    return re.sub(r"%[0-9a-fA-F]{2}", lambda m: m.group().upper(), text)
+
+
+def page_key(url: str) -> tuple:
+    """One page, whatever the scheme, query, last slash, letter encoding or index file name."""
+    u = urllib.parse.urlsplit(url)
+    path = re.sub(r"%(?=2F|3F|23|25)", "%25", upper_hex(u.path))      # an encoded / ? # or % is not the plain one
+    path = re.sub(r"/index\.(html?|php)$", "/", urllib.parse.unquote(path), flags=re.I)
+    return re.sub(r":(80|443)$", "", u.netloc.lower()), path.rstrip("/")
+
+
+def same_page(a: str, b: str) -> bool:
+    return page_key(a) == page_key(b)
+
+
+def rule_hits(rule: str, path: str) -> bool:
+    """Google's robots.txt matching: `*` is anything, a last `$` is the end. No regex, so no rule can make it slow."""
+    end = rule.endswith("$")
+    first, *rest = re.split(r"\*+", rule[:-1] if end else rule)
+    if not path.startswith(first):
+        return False
+    if end and not rest:
+        return path == first
+    last, at = rest.pop() if end else "", len(first)
+    for part in rest:
+        at = path.find(part, at)
+        if at < 0:
+            return False
+        at += len(part)
+    return not end or (path.endswith(last) and len(path) - len(last) >= at)
+
+
+def google_rule(text: str, url: str) -> tuple:
+    """(may Googlebot read this address, the rule that decided it).
+
+    The longest rule wins and Allow wins a tie, as Google does it. The standard library takes the first match
+    and has no wildcards, so it is only used for this tool's own manners.
+    """
+    groups, agents, in_rules = {}, [], False
+    for line in text.lstrip("\ufeff").splitlines():
+        key, _, value = line.split("#", 1)[0].partition(":")
+        key, value = key.strip().lower(), value.strip()
+        if key == "user-agent":
+            if in_rules:
+                agents, in_rules = [], False
+            name = re.match(r"[a-z_-]*", value.lower()).group()      # Googlebot/2.1 and Googlebot* are both googlebot
+            agents.append("*" if value.startswith("*") else name)
+            groups.setdefault(agents[-1], [])
+        elif key in ("allow", "disallow"):
+            in_rules = True
+            for agent in agents if value else []:
+                groups[agent].append((key == "allow", value))
+    u = urllib.parse.urlsplit(url)
+    path = upper_hex(urllib.parse.quote((u.path or "/") + (f"?{u.query}" if u.query else ""), safe=PRINTABLE))
+    best = (0, True, "")
+    for allow, rule in groups.get("googlebot", groups.get("*", [])):
+        if rule_hits(upper_hex(urllib.parse.quote(rule, safe=PRINTABLE)), path):
+            best = max(best, (len(rule), allow, f"{'Allow' if allow else 'Disallow'}: {rule}"))
+    return best[1:]
+
+
 def kind_of(url: str, text: str = "") -> str:
     path = urllib.parse.urlsplit(url).path.lower()
     if path in ("", "/"):
@@ -315,6 +379,10 @@ def is_shell(p: Page) -> bool:
     return len(p.words) < 40 and p.scripts > 0
 
 
+def is_noindex(p: Page, got: dict) -> bool:
+    return "noindex" in p.robots or "none" in p.robots.split() or "noindex" in got["robots"]
+
+
 def page_checks(rep: Report, p: Page, got: dict, kind: str) -> None:
     url, shell, home = p.url, is_shell(p), kind == "home"
     sell = kind in ("home", "pricing", "product")
@@ -324,7 +392,7 @@ def page_checks(rep: Report, p: Page, got: dict, kind: str) -> None:
 
     def add(*a):
         return rep.add(*a, url)
-    noindex = "noindex" in p.robots or "none" in p.robots.split() or "noindex" in got["robots"]
+    noindex = is_noindex(p, got)
     add("indexable", "found", 3 if sell else 1, not noindex, "noindex is set" if noindex else "search engines may index it",
         "Remove noindex unless this page is meant to stay out of search.")
     add("title", "found", 3 if home else 2, seen(bool(p.title)), f"title: {short(p.title) or 'none'}",
@@ -384,6 +452,57 @@ def unanswered(got: dict) -> bool:
     return got["status"] in (0, 401, 403, 429) or got["status"] >= 500
 
 
+def sitemap_entries(body: str) -> tuple:
+    """(root element, addresses, whether the file is complete). A cut-off or broken file gives what came before."""
+    path, found, text = [], [], []
+    root = ""
+
+    def start(name, _attrs):
+        nonlocal root
+        path.append(name.rsplit(":", 1)[-1])
+        root = root or path[0]
+        text.clear()
+
+    def end(_name):
+        if path[-1] == "loc" and path[-2:-1] in (["url"], ["sitemap"]):      # image and video entries have their own loc
+            found.append("".join(text).strip())
+        path.pop()
+
+    def no_doctype(*_):
+        raise ValueError("a sitemap needs no DOCTYPE, and one can hide an entity bomb")
+
+    p = expat.ParserCreate()
+    p.buffer_text = True
+    p.StartElementHandler, p.EndElementHandler, p.CharacterDataHandler, p.StartDoctypeDeclHandler = start, end, text.append, no_doctype
+    try:
+        p.Parse(body.lstrip("\ufeff \t\r\n"), True)
+        whole = True
+    except (expat.ExpatError, ValueError):
+        whole = False
+    return root, [x for x in found if x], whole
+
+
+def read_sitemaps(answers: list, base: str, allow_local: bool) -> tuple:
+    """(every page address listed, whether all of it was read), following a sitemap index to its parts."""
+    pages, queue, seen, whole = [], list(answers), {a["url"] for a in answers}, True
+    while queue:
+        got = queue.pop(0)
+        root, locs, complete = sitemap_entries(got["body"])
+        whole = whole and got["status"] == 200 and complete
+        if root != "sitemapindex":
+            pages += [join(base, x) for x in locs]
+            continue
+        for url in (join(base, x) for x in locs):
+            if not url or url in seen:
+                continue
+            if len(seen) >= MAX_SITEMAPS:
+                whole = False
+                break
+            seen.add(url)
+            queue.append(fetch(url, allow_local))
+    return [x for x in pages if x], whole
+
+
 def crawl(start: str, limit: int, allow_local: bool, rendered: str = "") -> dict:
     """Read robots.txt, the start page, then the pages a buyer would look for. One host only."""
     def rules(url: str) -> tuple:
@@ -413,13 +532,14 @@ def crawl(start: str, limit: int, allow_local: bool, rendered: str = "") -> dict
     if not rendered and not robots.can_fetch(AGENT, root):
         raise AuditError(f"{root}: robots.txt asks audit tools to stay out")
     maps = [m.strip() for m in re.findall(r"(?im)^sitemap:\s*(\S+)", robots_got["body"])] if has_robots else []
+    maps = list(dict.fromkeys(maps))
     tried = [fetch(m, allow_local) for m in (maps or [urllib.parse.urljoin(root, "/sitemap.xml")])[:2]]
-    sitemap = next((s for s in tried if s["status"] == 200 and re.search(r"<(urlset|sitemapindex)\b", s["body"])), None)
+    sitemap = next((s for s in tried if s["status"] == 200 and re.search(r"<(?:[\w.-]{1,40}:)?(urlset|sitemapindex)\b", s["body"])), None)
     home = parse(root, got["body"])
     pages = [(home, got, "home")]
     share = (join(home.base, home.og["og:image"]) or home.og["og:image"]) if home.og.get("og:image") else ""
     queue, seen, text = [], {norm(root)}, {}
-    listed = [html.unescape(x) for x in re.findall(r"<loc>\s*([^<\s]+)\s*</loc>", sitemap["body"])] if sitemap else []
+    listed = sitemap_entries(sitemap["body"])[1] if sitemap else []
     for href, label in [(x["href"], x["text"]) for x in home.links] + [(join(root, x), "") for x in listed]:
         n = norm(href)
         if host(href) == host(root) and n not in seen and "/cdn-cgi/" not in n and urllib.parse.urlsplit(href).scheme in ("http", "https") \
@@ -450,7 +570,8 @@ def crawl(start: str, limit: int, allow_local: bool, rendered: str = "") -> dict
     skipped += dict.fromkeys(f"{x} (not a usable address)" for p, _, _ in pages for x in p.bad_links)
     return {"root": root, "pages": pages, "dead": dead, "skipped": skipped, "robots": True if has_robots else None if unanswered(robots_got) else False,
             "sitemap": True if sitemap else None if any(unanswered(s) for s in tried) else False,
-            "robots_down": robots_down, "share": fetch(share, allow_local) if share else None,
+            "robots_text": robots_got["body"] if has_robots else "", "in_sitemap": read_sitemaps(tried, root, allow_local) if sitemap else ([], False),
+            "more_maps": len(maps) > len(tried), "robots_down": robots_down, "share": fetch(share, allow_local) if share else None,
             "kinds": kinds, "left": max(0, len(queue) - limit + 1)}
 
 
@@ -499,6 +620,29 @@ def site_checks(rep: Report, c: dict) -> None:
                 "Say what the person gets, not \"Submit\" or \"Learn more\".")
 
 
+def search_checks(rep: Report, c: dict) -> None:
+    """Can a search engine read this page, find it, and take it as the main copy? A valid file can still say no."""
+    listed, whole = c["in_sitemap"]
+    whole, keys = whole and not c["more_maps"], {page_key(x) for x in listed}
+    for p, got, kind in c["pages"]:
+        weight = 3 if kind in ("home", "pricing", "product") else 1
+        if c["robots"] is None or urllib.parse.urlsplit(p.url).netloc != urllib.parse.urlsplit(c["root"]).netloc:
+            may, why = None, "the robots.txt for this address could not be read"
+        else:
+            may, rule = google_rule(c["robots_text"], p.url)
+            why = f"Googlebot {'may' if may else 'may not'} read it" + (f" ({short(rule)})" if rule else ", no rule against it")
+        rep.add("google-may-read", "found", weight, may, why, "Change the Disallow rule in robots.txt.", p.url)
+        if p.canonical:
+            mine = same_page(p.canonical, p.url)
+            rep.add("canonical-self", "found", weight, mine, "names itself as the main copy" if mine else f"says the main copy is {short(p.canonical)}",
+                    "Point the canonical link at this page, unless it is a deliberate copy.", p.url)
+        if c["sitemap"] and not is_noindex(p, got):
+            there = page_key(p.url) in keys
+            rep.add("in-sitemap", "found", 1, there or (False if whole else None),
+                    f"{'listed' if there else 'not found'} among {len(listed)} sitemap addresses" + ("" if there or whole else "; not all of the sitemap was read"),
+                    "Add this page to the sitemap, unless it is a deliberate copy.", p.url)
+
+
 def score(checks: list) -> tuple:
     """(score out of 100 or None, percent of the weight that could be answered)."""
     known = sum(c["weight"] for c in checks if c["result"] != "unknown")
@@ -513,6 +657,7 @@ def audit(url: str, limit: int = 8, allow_local: bool = False, rendered: str = "
     site_checks(rep, c)
     for p, g, kind in c["pages"]:
         page_checks(rep, p, g, kind)
+    search_checks(rep, c)
     total, coverage = score(rep.checks)
     areas = {}
     for a, name in AREAS.items():
