@@ -21,6 +21,7 @@ import logging
 import os
 import platform
 import subprocess
+import sys
 import threading
 import time
 import urllib.request
@@ -56,7 +57,10 @@ OLLAMA_HOST = os.environ.get("OLLAMA_HOST", "http://127.0.0.1:11434")
 
 # Load libSystem on Darwin for native pthread QoS bindings
 _LIBSYSTEM: Optional[ctypes.CDLL] = None
-if platform.system() == "Darwin":
+# sys.platform, not platform.system(): this module is first imported on a pool
+# worker thread, and on Windows platform.system() starts a WMI query thread
+# that can kill the process when the machine is busy (issue #1376).
+if sys.platform == "darwin":
     try:
         _LIBSYSTEM = ctypes.CDLL("libSystem.B.dylib")
         _LIBSYSTEM.pthread_self.restype = ctypes.c_void_p

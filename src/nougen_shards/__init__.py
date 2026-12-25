@@ -12,6 +12,12 @@ from importlib.metadata import PackageNotFoundError, version as _pkg_version
 from . import vault_unify as _vault_unify
 _vault_unify.adopt_pointer_into_env()
 
+# Before any submodule asks `platform` what machine this is: on Windows that
+# goes through a WMI query thread that can kill the process when the machine
+# is busy (platform_guard.py, issue #1376). Stdlib-only and never raises.
+from . import platform_guard as _platform_guard
+_platform_guard.disable_platform_wmi()
+
 # Keep ordinary package imports light. In particular, the Tauri chat sidecar
 # must not initialize the complete 9-DB engine just to load chat_service.
 _EXPORTS = {
