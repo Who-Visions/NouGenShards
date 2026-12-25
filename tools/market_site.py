@@ -10,10 +10,9 @@ failure of the page, and there is no overall score: a missing title and a missin
 are not worth the same. This covers what a machine can read. Whether the page sells is
 `market_check.py`.
 
-The idea of a scripted page audit comes from ai-marketing-claude (MIT, (c) 2026 Zubair
-Trabzada). The code is new. It checks certificates, does not count a decorative image
-(alt="") as an error, and does not mistake a site's catch-all HTML page for a robots.txt
-or a sitemap.
+The idea of a scripted page audit comes from ai-marketing-claude (MIT). The code is new.
+It checks certificates, does not count a decorative image (alt="") as an error, and does not
+mistake a site's catch-all HTML page for a robots.txt or a sitemap.
 
 Exit code: 0 nothing failed, 1 something failed, 2 a page could not be read.
 """
@@ -25,11 +24,10 @@ import re
 import sys
 import urllib.error
 import urllib.request
-import urllib.robotparser
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import quote, urljoin, urlsplit
 
 MAX_BYTES = 5_000_000
 MAX_SITEMAPS = 10
@@ -139,6 +137,44 @@ def _is_html(reply: Reply) -> bool:
     return bool(re.match(r"\s*(<!doctype html|<html)", reply.text, re.I))
 
 
+def _robots(text: str, url: str) -> tuple[bool, str, list[str]]:
+    """Whether Googlebot may read `url`, the rule that decided it, and the sitemaps listed.
+
+    Follows Google's matching (RFC 9309): `*` and a final `$` are wildcards, the longest rule wins and
+    Allow wins a tie. The standard library's parser takes the first match and has no wildcards.
+    """
+    groups: dict[str, list[tuple[bool, str]]] = {}
+    agents: list[str] = []
+    maps: list[str] = []
+    in_rules = False
+    for line in text.lstrip("\ufeff").splitlines():
+        key, _, value = line.split("#", 1)[0].partition(":")
+        key, value = key.strip().lower(), value.strip()
+        if key == "sitemap" and value:
+            maps.append(value)
+        elif key == "user-agent":
+            if in_rules:
+                agents, in_rules = [], False
+            agents.append(value.split("/")[0].strip().lower())
+            groups.setdefault(agents[-1], [])
+        elif key in ("allow", "disallow"):
+            in_rules = True
+            for agent in agents if value else []:
+                groups[agent].append((key == "allow", value))
+
+    def plain(path):
+        return quote(path, safe="/%?&=*$:;,+@!~'()[]-._")
+
+    parts = urlsplit(url)
+    path = plain((parts.path or "/") + (f"?{parts.query}" if parts.query else ""))
+    best = (0, True, "")
+    for allow, rule in groups.get("googlebot", groups.get("*", [])):
+        body, end = (plain(rule[:-1]), r"\Z") if rule.endswith("$") else (plain(rule), "")
+        if re.match(".*".join(re.escape(p) for p in re.split(r"\*+", body)) + end, path, re.S):
+            best = max(best, (len(rule), allow, f"{'Allow' if allow else 'Disallow'}: {rule}"))
+    return best[1], best[2], maps
+
+
 def _schema_types(blocks: list[str]) -> tuple[list[str], int]:
     """Type names in the page's JSON-LD, and how many blocks are not valid JSON."""
     types, broken = [], 0
@@ -200,6 +236,8 @@ def check(url: str, get=fetch) -> dict:
     kind = reply.headers.get("content-type", "text/html")
     if "html" not in kind.lower():
         return {"url": url, "error": f"Not a web page ({kind})", "checks": out}
+    if reply.cut:  # what is missing may be past the end, so no answer about the content would be honest
+        return {"url": url, "error": f"Page is larger than {MAX_BYTES // 1_000_000} MB, not judged", "checks": out}
 
     page, here = Page(reply.text), reply.url
     root = "{0.scheme}://{0.netloc}".format(urlsplit(here))
@@ -216,11 +254,9 @@ def check(url: str, get=fetch) -> dict:
     robots = get(root + "/robots.txt")
     maps: list[str] = []
     if robots.status == 200 and not _is_html(robots):
-        parser = urllib.robotparser.RobotFileParser()
-        parser.parse(robots.text.lstrip("\ufeff").splitlines())
-        maps = parser.site_maps() or []
-        allowed = parser.can_fetch("Googlebot", here)
-        add("Crawlers may read it", allowed, f"robots.txt {'allows' if allowed else 'blocks'} Googlebot here",
+        allowed, rule, maps = _robots(robots.text, here)
+        add("Crawlers may read it", allowed, f"robots.txt {'allows' if allowed else 'blocks'} Googlebot here"
+            + (f" ({rule})" if rule else ""),
             "Change the Disallow rule in robots.txt.")
     elif robots.status == 200:
         add("Crawlers may read it", False, "/robots.txt returns an HTML page, not rules",

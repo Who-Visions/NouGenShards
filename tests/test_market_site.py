@@ -69,6 +69,16 @@ def test_noindex_in_the_page_or_the_header(html, headers, expected):
     ("User-agent: *\nDisallow: /hats", "fail"),
     ("User-agent: Googlebot\nAllow: /\n\nUser-agent: *\nDisallow: /", "pass"),
     ("\ufeffUser-agent: *\nDisallow: /", "fail"),
+    ("User-agent: *\nDisallow: /*hats$", "fail"),
+    ("User-agent: *\nDisallow: /*shoes$", "pass"),
+    ("User-agent: *\nDisallow: /hat$", "pass"),
+    ("User-agent: *\nDisallow: /\nAllow: /hats", "pass"),  # longest rule wins, whatever the order
+    ("User-agent: *\nDisallow: /hats\nAllow: /hats", "pass"),  # a tie goes to Allow
+    ("User-agent: *\nAllow: /\nDisallow: /hats", "fail"),
+    ("User-agent: *\nDisallow:", "pass"),
+    ("User-agent: Googlebot\nUser-agent: Bingbot\nDisallow: /hats # sale", "fail"),
+    ("User-agent: Googlebot-Image\nDisallow: /", "pass"),
+    ("User-agent: Googlebot\nDisallow: /a\n\nUser-agent: *\nDisallow: /\n\nUser-agent: googlebot\nDisallow: /hats", "fail"),
     ("<!DOCTYPE html><html>app</html>", "fail"),
     (ms.Reply(404, error="HTTP 404"), "pass"),
     (ms.Reply(503, error="HTTP 503"), "unknown"),
@@ -130,6 +140,20 @@ def test_a_page_that_did_not_load_is_an_error_with_no_checks(monkeypatch, capsys
     report = ms.Reply(200, URL, "%PDF", {"content-type": "application/pdf"})
     monkeypatch.undo()
     assert "Not a web page" in ms.check(URL, lambda _: report)["error"]
+
+
+def test_a_page_cut_short_is_not_judged():
+    report = ms.check(URL, lambda _: ms.Reply(200, URL, GOOD[:200], cut=True))
+    assert "larger than 5 MB" in report["error"] and report["checks"] == []
+
+
+def test_robots_matches_the_query_and_encoded_paths():
+    def allowed(rule, url):
+        return ms._robots(f"User-agent: *\nDisallow: {rule}", url)[0]
+    assert not allowed("/*?sort=", "https://shop.test/hats?sort=price")
+    assert allowed("/*?sort=", "https://shop.test/hats")
+    assert not allowed("/caf\u00e9", "https://shop.test/caf%C3%A9/menu")
+    assert not allowed("/", "https://shop.test")
 
 
 def test_cli_compares_sites_and_refuses_other_schemes(monkeypatch, capsys):
