@@ -231,13 +231,14 @@ class Rules(unittest.TestCase):
         odd = GOOD.replace("</body>", """<a href="/my page">Our work</a><a href="https://[your-domain]/x">Draft</a>
 <a href="http://host:port/">Port</a><form action="https://[your-domain]/y"><input name=email></form></body>""")
         s = Site({"/": ok(odd.replace("content=b>", 'content="https://[your-domain]/z.png">').replace('href="/">', 'href="https://[your-domain]/">')),
-                  "/my%20page": ok(PRICING), "/caf%C3%A9": ok(PRICING),
+                  "/my%20page": ok(PRICING.replace("</body>", '<a href="http://inner:port/">In</a><a href="http://host:port/">Again</a></body>')), "/caf%C3%A9": ok(PRICING),
                   "/sitemap.xml": ok("<urlset><url><loc>http://[bad]/</loc></url><url><loc>/caf\u00e9</loc></url></urlset>", "application/xml")})
         try:
             r = sa.audit(s.url, 10, allow_local=True)
             self.assertIn("/my%20page", s.hits)
             self.assertIn("/caf%C3%A9", s.hits)
-            self.assertTrue([x for x in r["not_read"] if x.startswith("http://host:port/")])
+            for bad in ("http://host:port/", "http://inner:port/"):
+                self.assertEqual(len([x for x in r["not_read"] if x.startswith(bad)]), 1, bad)
             self.assertEqual(result(r, "canonical"), "fail" if sa.join(s.url, "https://[your-domain]/") == "" else "pass")
             sa.to_md(r), sa.to_html(r)
         finally:
@@ -253,8 +254,9 @@ class Rules(unittest.TestCase):
 
     def test_an_icon_can_name_its_link(self):
         p = sa.parse("https://a.example/", """<title>Home</title><a href="/f"><svg><title>Facebook</title><path/></svg></a>
-<a href="/x"><svg aria-label="X"><path/></svg></a><a href="/n"><svg><text>no</text></svg></a><p>after</p>""")
-        self.assertEqual(([x["text"] for x in p.links], p.unnamed, p.title, p.words), (["Facebook", "X", ""], ["/n"], "Home", ["after"]))
+<a href="/x"><svg aria-label="X"><path/></svg></a><a href="/n"><svg><text>no</text></svg></a>
+<a href="/h"><svg aria-hidden="true" aria-label="Hidden"><title>Hidden</title></svg></a><p>after</p>""")
+        self.assertEqual(([x["text"] for x in p.links], p.unnamed, p.title, p.words), (["Facebook", "X", "", ""], ["/n", "/h"], "Home", ["after"]))
 
     def test_search_boxes_and_notebooks_are_not_contact_routes(self):
         def reach(body):

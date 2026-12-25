@@ -147,10 +147,11 @@ class Page(HTMLParser):
     def handle_starttag(self, tag, attrs):
         a = {k: (v or "") for k, v in attrs}
         if tag in SILENT:
-            self._mute.append([tag, a.get("type", ""), ""])
-            if tag == "svg":
+            hidden = tag == "svg" and a.get("aria-hidden") == "true"   # a hidden icon cannot name anything
+            self._mute.append([tag, "hidden" if hidden else a.get("type", ""), ""])
+            if tag == "svg" and not hidden:
                 self._name(a.get("aria-label", ""))
-        elif tag == "title" and self._mute and self._mute[-1][0] == "svg":
+        elif tag == "title" and self._mute and self._mute[-1][0] == "svg" and self._mute[-1][1] != "hidden":
             self._icon = True                        # the title of an icon names the link or button around it
         if tag == "script":
             self.scripts += 1
@@ -433,7 +434,7 @@ def crawl(start: str, limit: int, allow_local: bool, rendered: str = "") -> dict
         k = kind_of(u, text[u])
         (rest if k in kinds else first).append(u)
         kinds.add(k)
-    dead, skipped = [], [f"{x} (not a usable address)" for x in home.bad_links]
+    dead, skipped = [], []
     for u in (first + rest)[:max(0, limit - 1)]:
         if not robots.can_fetch(AGENT, u):
             skipped.append(u)
@@ -446,6 +447,7 @@ def crawl(start: str, limit: int, allow_local: bool, rendered: str = "") -> dict
         else:
             skipped.append(f"{u} ({g['error'] or g['status']})")
         time.sleep(0.2)
+    skipped += dict.fromkeys(f"{x} (not a usable address)" for p, _, _ in pages for x in p.bad_links)
     return {"root": root, "pages": pages, "dead": dead, "skipped": skipped, "robots": True if has_robots else None if unanswered(robots_got) else False,
             "sitemap": True if sitemap else None if any(unanswered(s) for s in tried) else False,
             "robots_down": robots_down, "share": fetch(share, allow_local) if share else None,
