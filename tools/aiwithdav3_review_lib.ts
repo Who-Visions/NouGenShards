@@ -67,3 +67,30 @@ export function playbookText(lessons: Lesson[], max = 10): string {
   }
   return out.length ? `Lessons from earlier reviews (findings like these were wrong, do not repeat them):\n${out.join("\n")}` : "";
 }
+
+const BENCH_AFTER = 5;
+const BENCH_RETRY_MS = 6 * 60 * 60_000;
+const wasBenched = (s: any) => !s.ok && String(s.err || "").startsWith("benched");
+
+/** Each lane's record over past runs, and which lanes to skip now. A run where the lane was skipped
+ *  is not a failure: counting it kept a lane benched forever once it failed five times. A benched
+ *  lane is tried again once its last real failure is BENCH_RETRY_MS old. */
+export function laneRecord(runs: any[], now = Date.now()) {
+  const stat: Record<string, { n: number; fail: number; fp: number; streak: number; lastFailure: number }> = {};
+  for (const r of runs) for (const [lane, s] of Object.entries<any>(r.lanes || {})) {
+    if (wasBenched(s)) continue;
+    const x = (stat[lane] ||= { n: 0, fail: 0, fp: 0, streak: 0, lastFailure: 0 });
+    x.n++; x.fp += s.false_positives || 0;
+    if (s.ok) x.streak = 0; else { x.fail++; x.streak++; x.lastFailure = Date.parse(r.at) || 0; }
+  }
+  const benched = new Set(Object.entries(stat).filter(([, s]) => s.streak >= BENCH_AFTER && now - s.lastFailure < BENCH_RETRY_MS).map(([l]) => l));
+  return { stat, benched };
+}
+
+/** What a review needs from the whole run log. The bench is decided on all of it: skipped runs would
+ *  otherwise push the real failures out of the window and end a bench early. The track record shown
+ *  to reviewers covers only the newest ``window`` runs. */
+export function laneHistory(all: any[], now = Date.now(), window = 20) {
+  const runs = all.slice(-window);
+  return { runs, stat: laneRecord(runs, now).stat, benched: laneRecord(all, now).benched };
+}

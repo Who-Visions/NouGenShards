@@ -16,14 +16,14 @@
 //      READY, zero confirmed blockers, head unchanged. Otherwise one COMMENT review.
 // Self-improvement: every run appends to ~/.nougen/state/review_rsi.jsonl (per-lane answered /
 // agreed-with-supervisor / false positives). Lanes that failed or were overruled most in the
-// last 20 runs are named in the next prompts, and a lane failing 5 runs in a row is benched.
+// last 20 runs are named in the next prompts, and a lane failing 5 runs in a row is benched for 6 hours.
 // Token: Keymaker GITHUB_TOKEN_AIWITHDAV3_REVIEW (fallback GITHUB_TOKEN_AIWITHDAV3). Never printed.
 
 import { $ } from "bun";
 import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { changedFiles, normalize, parseJson, playbookText, ungrounded, type Finding, type LaneOut, type Lesson } from "./aiwithdav3_review_lib.ts";
+import { changedFiles, laneHistory, normalize, parseJson, playbookText, ungrounded, type Finding, type LaneOut, type Lesson } from "./aiwithdav3_review_lib.ts";
 
 const HOME = process.env.HOME!;
 const SHARDS = `${HOME}/The Observatory/NouGen/nougenshards`;
@@ -61,13 +61,8 @@ function withTimeout<T>(p: Promise<T>, ms: number, label: string): Promise<T> {
 }
 function lessons(): { text: string; benched: Set<string> } {
   if (!existsSync(RSI)) return { text: "", benched: new Set() };
-  const runs = readFileSync(RSI, "utf8").trim().split("\n").slice(-20).flatMap((l) => { try { return [JSON.parse(l)]; } catch { return []; } });
-  const stat: Record<string, { n: number; fail: number; fp: number; streak: number }> = {};
-  for (const r of runs) for (const [lane, s] of Object.entries<any>(r.lanes || {})) {
-    const x = (stat[lane] ||= { n: 0, fail: 0, fp: 0, streak: 0 });
-    x.n++; if (!s.ok) { x.fail++; x.streak++; } else x.streak = 0; x.fp += s.false_positives || 0;
-  }
-  const benched = new Set(Object.entries(stat).filter(([, s]) => s.streak >= 5).map(([l]) => l));
+  const all = readFileSync(RSI, "utf8").trim().split("\n").flatMap((l) => { try { return [JSON.parse(l)]; } catch { return []; } });
+  const { runs, stat, benched } = laneHistory(all);
   const lines = Object.entries(stat).map(([l, s]) => `${l}: answered ${s.n - s.fail}/${s.n}, findings overruled ${s.fp}`);
   return { text: lines.length ? `Track record of the review lanes over the last ${runs.length} runs (be more precise than the lanes that were overruled):\n${lines.join("\n")}` : "", benched };
 }
@@ -152,7 +147,7 @@ Diff:\n${DIFF}\n\n${schema}`;
     nougenopen: async () => openAsk(brief("tests and guidelines: is the change tested, do tests prove the claim, does it follow the project guidelines above.")),
     // A second, independent model family through NouGenOpen, so one exhausted lane (Codex hits
     // usage limits) does not cost the quorum.
-    "nougenopen-nvidia": async () => openAsk(brief("correctness bugs: logic errors, off-by-one, wrong conditions, broken contracts, missing cases."), ["--provider", "nvidia"]),
+    "nougenopen-nvidia": async () => openAsk(brief("correctness bugs: logic errors, off-by-one, wrong conditions, broken contracts, missing cases."), ["--provider", "nvidia", "--max-tokens", "16000", "--timeout", "280"]),
   };
   const RAW = `${HOME}/.nougen/state/aiw_raw`; await $`mkdir -p ${RAW}`.quiet();
   const outs: LaneOut[] = await Promise.all(Object.entries(lanes).map(async ([lane, run]) => {
@@ -168,8 +163,10 @@ Diff:\n${DIFF}\n\n${schema}`;
         return normalize(lane, parseJson(fixed));
       }
     } catch (e: any) {
-      Bun.write(`${RAW}/${repo.replace("/", "_")}-${pr}-${lane}.txt`, raw || String(e?.stderr || e));
-      return { lane, ok: false, findings: [], err: String(e?.message || e).slice(0, 200) };
+      Bun.write(`${RAW}/${repo.replace("/", "_")}-${pr}-${lane}.txt`, raw || [e?.stdout, e?.stderr].map((x) => String(x ?? "")).join("\n").trim() || String(e));
+      // NouGenOpen prints why it failed on stdout; "exit code 1" alone hid retired models for weeks.
+      const why = String(e?.stdout ?? "").trim().replace(/\s+/g, " ").slice(0, 300);
+      return { lane, ok: false, findings: [], err: `${String(e?.message || e).slice(0, 200)}${why ? `: ${why}` : ""}` };
     }
   }));
   for (const o of outs) log(`lane ${o.lane}: ${o.ok ? `${o.verdict}, ${o.findings.length} finding(s)` : `failed (${o.err})`}`);
