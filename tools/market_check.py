@@ -12,7 +12,8 @@ Options: --claims claims.json   {"12 free credits": "plans.py:10"}
 
 Every check is pass, fail or unknown, with the evidence. Unknown never counts for or
 against, and there is no score until someone has looked at the picture (--seen), because
-the picture is most of a first screen. A number in the copy without a source in --claims is a failure, not a strength.
+the picture is most of a first screen. A number in the copy without a source in --claims is
+a failure, not a strength. Only digits are seen: check spelled-out ones ("four million") yourself.
 
 Checklist ideas adapted from ai-marketing-claude (MIT, (c) 2026 Zubair Trabzada); see
 skills/nougen-market/SKILL.md. The code and the scoring are new.
@@ -78,26 +79,43 @@ class _Page(HTMLParser):
     KINDS = {"h1": "heading", "button": "action", "a": "action", "p": "text", "li": "text", "h2": "text", "h3": "text"}
     # These may be left unclosed, or closed by the next one, without meaning anything is nested.
     LOOSE = {"p", "li"}
+    VOID = {"img", "input", "br", "hr", "meta", "link", "source", "area", "col", "embed", "track", "wbr", "base"}
 
     def __init__(self):
         super().__init__(convert_charrefs=True)
         self.items, self.skip, self.open, self.count = [], [], [], 0
 
     def handle_starttag(self, tag, attrs):
-        attrs = dict(attrs)
+        attrs = {k: v or "" for k, v in attrs}
         self.count += 1
+        hidden = ("hidden" in attrs or attrs.get("aria-hidden") == "true"
+                  or re.search(r"display\s*:\s*none|visibility\s*:\s*hidden", attrs.get("style", ""), re.I))
+        if self.skip and tag in self.LOOSE and self.skip[-1] == tag:
+            self.skip.pop()  # a hidden <p> or <li> left unclosed ends where the next one starts
         if tag == "body":
             self.skip.clear()  # </head> may be left out
-        elif tag in self.SKIP:
+        elif tag in self.VOID:
+            if not self.skip and not hidden:
+                self._void(tag, attrs)
+        elif tag in self.SKIP or hidden or tag in self.skip:
             self.skip.append(tag)
         elif self.skip:
             return
-        elif tag == "img" and (attrs.get("alt") or "").strip():
-            self.items.append({"kind": "image", "text": attrs["alt"].strip(), "box": None, "at": self.count})
         elif tag in self.KINDS:
             if tag in self.LOOSE and self.open and self.open[-1][0] == tag:
                 self._close()
-            self.open.append((tag, [], self.count))
+            self.open.append((tag, [], self.count, attrs.get("aria-label", "").strip()))
+
+    def _void(self, tag, attrs):
+        alt = attrs.get("alt", "").strip()
+        if tag == "img" and alt:
+            self.items.append({"kind": "image", "text": alt, "box": None, "at": self.count})
+            if self.open and self.KINDS[self.open[-1][0]] == "action":
+                self.open[-1][1].append(alt)  # a linked picture is a button named by its alt text
+        elif tag == "input" and attrs.get("type", "").lower() in ("submit", "button", "image"):
+            text = (attrs.get("aria-label") or attrs.get("value") or alt).strip()
+            if text or attrs["type"].lower() == "submit":
+                self.items.append({"kind": "action", "text": text or "Submit", "box": None, "at": self.count})
 
     def handle_endtag(self, tag):
         if self.skip:
@@ -114,8 +132,8 @@ class _Page(HTMLParser):
             self.open[-1][1].append(data)
 
     def _close(self):
-        tag, parts, at = self.open.pop()
-        text = " ".join(" ".join(parts).split())
+        tag, parts, at, label = self.open.pop()
+        text = label or " ".join(" ".join(parts).split())
         if text:
             self.items.append({"kind": self.KINDS[tag], "text": text, "box": None, "at": at})
         return tag
@@ -148,6 +166,32 @@ s=getComputedStyle(e);if(!r.width||!r.height||r.top>=innerHeight||r.bottom<=0||s
 const t=e.tagName;return{kind:t=='H1'?'heading':/^(IMG|VIDEO)$/.test(t)?'image':/^(BUTTON|A)$/.test(t)||
 e.getAttribute('role')=='button'?'action':'text',text:(e.innerText||e.alt||e.getAttribute('aria-label')||'').trim(),
 box:[r.left,r.top,r.right,r.bottom].map(Math.round)}}).filter(i=>i&&i.text)}))"""
+
+
+def validate(screen) -> dict:
+    """A hand-written or probed screen, or a plain message about what is wrong with it."""
+    def stop(why):
+        raise SystemExit(f"--screen: {why}")
+
+    def number(value):
+        return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+    if not isinstance(screen, dict) or not isinstance(screen.get("items"), list):
+        stop('needs "width", "height", "density" and a list of "items"')
+    for key, default in (("width", 0), ("height", 0), ("density", 1)):
+        if not number(screen.setdefault(key, default)) or screen[key] < 0:
+            stop(f'"{key}" must be a number, 0 or more')
+    if not screen["density"]:
+        stop('"density" must be more than 0')
+    for n, item in enumerate(screen["items"], 1):
+        if not isinstance(item, dict) or item.get("kind") not in ("heading", "text", "action", "image"):
+            stop(f'item {n} needs "kind": heading, text, action or image')
+        if not isinstance(item.get("text"), str) or not item["text"].strip():
+            stop(f"item {n} has no text")
+        box = item.setdefault("box", None)
+        if box is not None and not (isinstance(box, list) and len(box) == 4 and all(map(number, box))):
+            stop(f'item {n}: "box" must be [left, top, right, bottom]')
+    return screen
 
 
 # --- checks ---
@@ -217,9 +261,11 @@ def check(screen: dict, claims: dict | None = None, seen: dict | None = None) ->
             f"Without an account: {previews[:3]}" if previews else "Every action is a sign-in",
             "Let people touch an example before asking for an account.")
         box = main["box"]
-        on_screen = (box[1] >= 0 and box[3] <= screen["height"]) if screen["height"] else None
-        add("Main button is on the first screen", on_screen, f"bottom {box[3]} of {screen['height'] or 'unknown'}",
-            "Bring it up without scrolling.")
+        wide, high = screen["width"], screen["height"]
+        on_screen = (box[0] >= 0 and box[1] >= 0 and box[2] <= wide and box[3] <= high) if wide and high else None
+        add("Main button is on the first screen", on_screen,
+            f"right edge {box[2]} of {wide or 'unknown'}, bottom {box[3]} of {high or 'unknown'}",
+            "Fit all of it on the screen without scrolling.")
         tall = (box[3] - box[1]) / screen["density"]
         add("Main button is easy to tap", tall >= 48, f"{tall:.0f} units tall (48 needed)", "Make it at least 48 tall.")
     else:
@@ -289,7 +335,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.android:
         screen = read_android(load(args.android), args.density)
     elif args.screen:
-        screen = json.loads(load(args.screen))
+        screen = validate(json.loads(load(args.screen)))
     else:
         screen = read_html(fetch(args.url) if args.url else load(args.html))
     if not screen["items"]:

@@ -146,3 +146,38 @@ def test_every_pressure_line_is_checked_not_just_the_first():
 def test_sign_up_counts_as_an_account_wall():
     s = screen(("heading", "Hi", None), ("action", "Sign up", [0, 0, 300, 60]), ("action", "Log in", [0, 70, 100, 100]))
     assert results(mc.check(s))["Something to try before signing in"] == "fail"
+
+
+def page_items(html):
+    return [(i["kind"], i["text"]) for i in mc.read_html(html)["items"]]
+
+
+def test_buttons_named_by_value_label_or_picture_are_read():
+    html = ('<input type="submit" value="Get my photo"><button aria-label="Try it free"><svg><path/></svg></button>'
+            '<a href="/b"><img alt="Buy now"></a><input type="email" value="x"><a>Sign in</a>')
+    assert [t for k, t in page_items(html) if k == "action"] == ["Get my photo", "Try it free", "Buy now", "Sign in"]
+    got = results(mc.check(mc.read_html(html)))
+    assert got["Main button says what you get"] == got["Something to try before signing in"] == "unknown"
+
+
+def test_hidden_and_template_text_is_not_copy():
+    html = ('<h1 hidden>Old</h1><h1>New</h1><template><p>tpl</p></template><div aria-hidden="true"><div><p>a</p></div><p>b</p></div>'
+            '<div style="display: none"><p>c</p></div><img hidden alt="d"><p hidden>e<p>Seen</p>')
+    assert page_items(html) == [("heading", "New"), ("text", "Seen")]
+
+
+@pytest.mark.parametrize("box,expected", [([900, 100, 1200, 160], "fail"), ([-50, 100, 200, 160], "fail"),
+                                          ([20, 780, 380, 840], "fail"), ([20, 700, 380, 760], "pass")])
+def test_main_button_must_fit_on_every_side(box, expected):
+    assert results(mc.check(screen(("action", "Try it free", box))))["Main button is on the first screen"] == expected
+
+
+@pytest.mark.parametrize("bad,why", [
+    ({"items": [{"kind": "text", "text": " "}]}, "no text"), ({"density": 0, "items": []}, "density"),
+    ({"items": [{"kind": "link", "text": "a"}]}, "kind"), ({"items": [{"kind": "text", "text": "a", "box": [1]}]}, "box"),
+    ([], "items"), ({"width": "wide", "items": []}, "width")])
+def test_a_bad_hand_written_screen_gets_a_plain_message(tmp_path, bad, why):
+    f = tmp_path / "s.json"
+    f.write_text(json.dumps(bad), encoding="utf-8")
+    with pytest.raises(SystemExit, match=why):
+        mc.main(["check", "--screen", str(f)])
