@@ -39,7 +39,7 @@ PRESSURE = re.compile(r"\bonly \d+ (left|spots?|remaining)|\d+ (people|others) (
 HYPE = re.compile(r"\b(innovative|cutting[- ]edge|revolutionary|seamless(ly)?|unlock|unleash|elevate|supercharge|"
                   r"game[- ]chang\w+|next[- ]gen\w*|world[- ]class|leverag\w+|empower\w*|transformative)\b", re.I)
 SUPERLATIVE = re.compile(r"\b(best|fastest|#1|number one|most (popular|trusted|advanced)|guaranteed)\b", re.I)
-NUMBER = re.compile(r"(?<![\d.,])[$€£]?(?!0\d)\d[\d,.]*\s?(%|x\b|k\b|m\b)?", re.I)
+NUMBER = re.compile(r"(?<![\d.,])[$€£]?(?!0\d|\d+-bit\b)\d[\d,.]*\s?(%|x\b|k\b|m\b)?", re.I)
 
 
 # --- readers: each returns {"width", "height", "density", "items": [{"kind", "text", "box"}]} ---
@@ -169,7 +169,9 @@ def check(screen: dict, claims: dict | None = None, seen: dict | None = None) ->
     claims, seen, items = claims or {}, seen or {}, screen["items"]
     actions = [i for i in items if i["kind"] == "action" and not re.match(r"skip to\b", i["text"], re.I)]
     copy = [i for i in items if i["kind"] in ("heading", "text")]
-    headline = next((i for i in items if i["kind"] == "heading"), copy[0] if copy else None)
+    # Android dumps do not mark headings, so take the text with the most room per letter: the biggest type.
+    headline = next((i for i in items if i["kind"] == "heading"), None) or max(
+        copy, key=lambda i: _area(i) / len(i["text"]), default=None)
     blob = "\n".join(i["text"] for i in copy + actions)
     # The main action is the largest one. Without a layout nobody can say which that is.
     main = max(actions, key=_area) if actions else None

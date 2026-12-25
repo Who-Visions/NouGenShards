@@ -118,5 +118,13 @@ def test_without_layout_the_main_button_is_unknown_not_guessed():
 
 def test_step_labels_are_not_claims_but_real_numbers_are():
     assert results(mc.check(screen(("text", "01 / Streetwear", None))))["Every claim has a source"] == "pass"
-    for claim in ("Save 0.5 hours", "10 looks", "$1,200 saved"):
+    assert results(mc.check(screen(("text", "32-bit look", None))))["Every claim has a source"] == "pass"
+    for claim in ("30-day trial", "Save 0.5 hours", "10 looks", "$1,200 saved"):
         assert results(mc.check(screen(("text", claim, None))))["Every claim has a source"] == "fail"
+
+
+def test_android_headline_is_the_biggest_type_not_the_first_text():
+    s = screen(("text", "Before", [16, 923, 98, 956]), ("text", "One selfie. Any character.", [40, 1124, 511, 1302]),
+               ("text", "4 free previews a month. No card needed.", [40, 1322, 631, 1360]))
+    evidence = {c["check"]: c["evidence"] for c in mc.check(s)["checks"]}["Headline is short"]
+    assert "One selfie" in evidence
