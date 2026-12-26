@@ -608,3 +608,83 @@ def test_a_call_to_this_box_skips_the_proxy(monkeypatch):
             server.shutdown()
             server.server_close()
     assert seen == [("service", "Bearer t0ken")]
+
+
+# ---------------------------------------------------------------- review follow-up
+def _cli(tmp_path, code, *argv):
+    return {"repo": "open", "name": "say", "repo_dir": str(tmp_path), "argv": [sys.executable, "-c", code, *argv]}
+
+
+_ECHO = "import json,sys;print(json.dumps(sys.argv[1:]))"
+
+
+@pytest.mark.parametrize("value", ["--save", "-o", "--out=/etc/x y"])
+def test_a_caller_cannot_add_an_option_to_a_cli_tool(tmp_path, value):
+    with pytest.raises(mesh.MeshError, match="read as an option"):
+        mesh._call_cli(_cli(tmp_path, _ECHO, "{path}"), {"path": value}, 20)
+
+
+@pytest.mark.parametrize("value", ["-5", "- item", "-", "./-name", "a --b"])
+def test_values_that_only_start_with_a_dash_still_pass(tmp_path, value):
+    assert mesh._call_cli(_cli(tmp_path, _ECHO, "{path}"), {"path": value}, 20) == [value]
+
+
+def test_after_a_double_dash_every_value_passes(tmp_path):
+    assert mesh._call_cli(_cli(tmp_path, _ECHO, "--", "{q}"), {"q": "--save"}, 20)[-1] == "--save"
+
+
+@pytest.mark.parametrize("text", ["caf\u00e9 \u2713", "\u201cquoted\u201d", "\u0141\u00f3d\u017a"])
+def test_tool_output_keeps_its_letters(tmp_path, text):
+    python_child = f"print({ascii(text)})"
+    raw_bytes = f"import sys;sys.stdout.buffer.write({text.encode('utf-8')!r})"
+    for code in (python_child, raw_bytes):
+        assert mesh._call_cli(_cli(tmp_path, code), {}, 20) == text
+    with pytest.raises(mesh.MeshError, match=re.escape(text)):
+        mesh._call_cli(_cli(tmp_path, f"import sys;sys.exit({ascii(text)})"), {}, 20)
+
+
+def test_output_that_is_not_utf8_is_still_read(tmp_path, monkeypatch):
+    monkeypatch.setattr(mesh.locale, "getpreferredencoding", lambda do_setlocale=True: "cp1252")
+    assert mesh._call_cli(_cli(tmp_path, "import sys;sys.stdout.buffer.write(b'caf\\xe9')"), {}, 20) == "caf\u00e9"
+
+
+@pytest.mark.parametrize("at", ["../admin#", "..", "x?y=", "a/b", "a b", "evil@host"])
+def test_a_node_name_cannot_rewrite_the_address(monkeypatch, at):
+    monkeypatch.setenv("NOUGEN_INGRESS_URL", "https://door.example")
+    with pytest.raises(mesh.MeshError, match="not a node name"):
+        mesh.endpoint("open", at)
+    assert mesh.endpoint("open", "South") == "https://door.example/south/open"
+
+
+@pytest.mark.parametrize("encoding", ["utf-16", "utf-8-sig"])
+def test_setup_keeps_a_config_saved_by_a_windows_tool(encoding):
+    path = mesh.config_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(json.dumps({"identity": {"machine": "mine"}, "nodes": {"south": {}}}).encode(encoding))
+    assert mesh.machine() == "mine"
+    assert mesh.setup()["identity"]["machine"] == "mine"
+    assert "south" in json.loads(path.read_text(encoding="utf-8"))["nodes"]
+
+
+def test_setup_leaves_bytes_it_cannot_read_alone():
+    path = mesh.config_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"\x81\x8d\xff not text")
+    with pytest.raises(mesh.MeshError, match="left it alone"):
+        mesh.setup()
+    assert path.read_bytes() == b"\x81\x8d\xff not text"
+
+
+@pytest.mark.parametrize("alive,said,kept", [(True, "failed", True), (False, "not_running", False)])
+def test_a_failed_stop_keeps_the_record_while_the_service_runs(monkeypatch, alive, said, kept):
+    def refuse(pid, sig):
+        raise PermissionError("denied")
+    pidfile = mesh._run_dir() / "svc.pid"
+    pidfile.parent.mkdir(parents=True, exist_ok=True)
+    pidfile.write_text("4242\n", encoding="utf-8")
+    monkeypatch.setattr(mesh, "services", lambda near=None: {"svc": {"repo": "open"}})
+    monkeypatch.setattr(mesh, "_recorded_pid", lambda f: 4242)
+    monkeypatch.setattr(mesh, "_pid_alive", lambda pid: alive)
+    monkeypatch.setattr(mesh.os, "kill", refuse)
+    assert mesh.stop()["svc"].startswith(said)
+    assert pidfile.exists() is kept
