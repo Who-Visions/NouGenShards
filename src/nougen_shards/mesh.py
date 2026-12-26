@@ -19,6 +19,10 @@ resolves at runtime, in this order:
 4. what the box itself says (git config, hostname),
 5. ``standalone`` / ``None``: a fresh clone routes only to itself.
 
+One exception: a clone's own ``git config nougen.machine`` / ``nougen.agent``
+comes before the mesh file. The file names the whole box, and two clones on one
+box can be two lanes. The relay's records and commit hook use the same order.
+
 ``<home>`` is the runtime home: ``NOUGEN_ROOT``, else ``~/.nougen``.
 """
 from __future__ import annotations
@@ -135,6 +139,21 @@ def _git_config(key: str) -> str:
     return out.stdout.strip() if out.returncode == 0 else ""
 
 
+def _identity(key: str) -> str:
+    """``identity.<key>`` from the mesh file, or "" for a saved placeholder."""
+    value = str(_section("identity").get(key) or "").strip()
+    return "" if value in ("unknown-agent", "unknown-machine") else value
+
+
+def _box_name() -> str:
+    """The hostname without a suffix the local network added to it."""
+    host = _hostname()
+    for suffix in (".local", ".lan", ".home", ".internal", ".localdomain"):
+        if host.lower().endswith(suffix) and len(host) > len(suffix):
+            return host[:-len(suffix)]
+    return host
+
+
 def _hostname() -> str:
     return (os.environ.get("COMPUTERNAME") if os.name == "nt" else "") or socket.gethostname() or ""
 
@@ -186,12 +205,12 @@ def node() -> str:
 
 
 def machine() -> str:
-    v = _env("NOUGEN_MACHINE") or str(_section("identity").get("machine") or "") or _git_config("nougen.machine")
-    return _slug(v or _hostname()) or "unknown-machine"
+    v = _env("NOUGEN_MACHINE") or _git_config("nougen.machine") or _identity("machine")
+    return _slug(v or _box_name()) or "unknown-machine"
 
 
 def agent() -> str:
-    v = _env("NOUGEN_AGENT") or str(_section("identity").get("agent") or "") or _git_config("nougen.agent")
+    v = _env("NOUGEN_AGENT") or _git_config("nougen.agent") or _identity("agent")
     return v.strip() or "unknown-agent"
 
 
@@ -632,7 +651,11 @@ def setup(*, machine_name: Optional[str] = None, agent_name: Optional[str] = Non
     ignoring = _IGNORE_FILE.set(force)
     try:
         ident["machine"] = machine_name or ident.get("machine") or machine()
-        ident["agent"] = agent_name or ident.get("agent") or agent()
+        lane = agent_name or _identity("agent") or agent()
+        if lane == "unknown-agent":
+            ident.pop("agent", None)  # nobody named it, so there is nothing to save
+        else:
+            ident["agent"] = lane
         ident["node"] = node_name or ident.get("node") or node()
         with _repos_dir(repos_dir):
             for name, d in installed(near).items():

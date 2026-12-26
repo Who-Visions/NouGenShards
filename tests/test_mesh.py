@@ -492,7 +492,7 @@ def test_forced_setup_starts_over_and_keeps_the_old_file(tmp_path):
     assert mesh.setup()["identity"]["machine"] == "old-box"
     path.write_text(before, encoding="utf-8")
     cfg = mesh.setup(force=True)
-    assert cfg["identity"] == {"machine": "tester-laptop", "agent": "unknown-agent", "node": "standalone"}
+    assert cfg["identity"] == {"machine": "tester-laptop", "node": "standalone"}
     assert cfg["repos"] == {}
     assert path.with_name(path.name + ".replaced").read_text(encoding="utf-8") == before
     assert mesh.machine() == "tester-laptop"             # the file is read again afterwards
@@ -549,3 +549,26 @@ def test_a_withheld_token_is_not_sent_and_the_refusal_says_why(base, sent, monke
     assert (seen["auth"] == "Bearer t0ken") is sent
     assert ("token was not sent" in str(err.value)) is (not sent)
     assert "t0ken" not in str(err.value)
+
+
+def test_a_clones_own_name_wins_over_the_box_file(monkeypatch, tmp_path):
+    _write(tmp_path / "home" / "mesh.json", {"identity": {"machine": "box", "agent": "box-lane"}})
+    monkeypatch.setattr(mesh, "_git_config", {"nougen.machine": "clone", "nougen.agent": "clone-lane"}.get)
+    assert (mesh.machine(), mesh.agent()) == ("clone", "clone-lane")
+    monkeypatch.setenv("NOUGEN_AGENT", "env-lane")
+    assert mesh.agent() == "env-lane"
+
+
+def test_setup_never_saves_or_trusts_a_placeholder_lane(tmp_path):
+    assert "agent" not in mesh.setup()["identity"]
+    path = tmp_path / "home" / "mesh.json"
+    _write(path, {"identity": {"machine": "box", "agent": "unknown-agent"}})
+    assert "agent" not in mesh.setup()["identity"]
+    assert mesh.setup(agent_name="mine")["identity"]["agent"] == "mine"
+    assert mesh.setup()["identity"]["agent"] == "mine"
+
+
+def test_the_network_suffix_is_not_part_of_the_name(monkeypatch):
+    for host, want in (("Studio-Mac.local", "studio-mac"), ("box.corp.example", "box-corp-example"), (".local", "local")):
+        monkeypatch.setattr(mesh, "_hostname", lambda host=host: host)
+        assert mesh.machine() == want
