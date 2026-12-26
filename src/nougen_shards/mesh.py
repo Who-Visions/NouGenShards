@@ -496,6 +496,18 @@ class _TokenStaysHome(urllib.request.HTTPRedirectHandler):
         return new
 
 
+def _is_loopback(host: Optional[str]) -> bool:
+    return (host or "") in ("127.0.0.1", "localhost", "::1")
+
+
+def _handlers(url: str) -> list:
+    """A call to this box never goes through ``http_proxy``: the proxy may be another
+    machine, and it would get the token in clear."""
+    if _is_loopback(urllib.parse.urlsplit(url).hostname):
+        return [_TokenStaysHome, urllib.request.ProxyHandler({})]
+    return [_TokenStaysHome]
+
+
 def _token_safe(url: str) -> bool:
     """A mesh token only rides over TLS, or over plain http to this box's loopback.
 
@@ -503,7 +515,7 @@ def _token_safe(url: str) -> bool:
     parts = urllib.parse.urlsplit(url)
     if parts.scheme == "https" or _env("NOUGEN_MESH_ALLOW_CLEARTEXT_TOKEN") == "1":
         return True  # the env switch is for a trusted LAN with no TLS in front
-    return parts.scheme == "http" and (parts.hostname or "") in ("127.0.0.1", "localhost", "::1")
+    return parts.scheme == "http" and _is_loopback(parts.hostname)
 
 
 def _call_http(spec: Dict[str, Any], args: Dict[str, Any], at: Optional[str], timeout: float) -> Any:
@@ -534,7 +546,7 @@ def _call_http(spec: Dict[str, Any], args: Dict[str, Any], at: Optional[str], ti
         data = json.dumps(payload).encode()
         headers["Content-Type"] = "application/json"
     try:
-        opener = urllib.request.build_opener(_TokenStaysHome)
+        opener = urllib.request.build_opener(*_handlers(url))
         with opener.open(urllib.request.Request(url, data=data, headers=headers, method=method), timeout=timeout) as r:
             body = r.read().decode("utf-8", "replace")
     except urllib.error.HTTPError as exc:

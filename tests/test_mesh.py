@@ -572,3 +572,39 @@ def test_the_network_suffix_is_not_part_of_the_name(monkeypatch):
     for host, want in (("Studio-Mac.local", "studio-mac"), ("box.corp.example", "box-corp-example"), (".local", "local")):
         monkeypatch.setattr(mesh, "_hostname", lambda host=host: host)
         assert mesh.machine() == want
+
+
+def test_a_call_to_this_box_skips_the_proxy(monkeypatch):
+    """The real opener, with a listener standing in for a proxy on another machine."""
+    import http.server
+    import threading
+    seen = []
+
+    class Listener(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            seen.append((self.server.role, self.headers.get("Authorization")))
+            self.rfile.read(int(self.headers.get("Content-Length") or 0))
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b"{}")
+
+        def log_message(self, *args):
+            pass
+
+    servers = {}
+    for role in ("service", "proxy"):
+        servers[role] = http.server.HTTPServer(("127.0.0.1", 0), Listener)
+        servers[role].role = role
+        threading.Thread(target=servers[role].serve_forever, daemon=True).start()
+    try:
+        for var in ("no_proxy", "NO_PROXY"):
+            monkeypatch.delenv(var, raising=False)
+        monkeypatch.setenv("http_proxy", f"http://127.0.0.1:{servers['proxy'].server_port}")
+        monkeypatch.setenv("NOUGEN_MESH_TOKEN", "t0ken")
+        monkeypatch.setenv("NOUGEN_RELAY_URL", f"http://127.0.0.1:{servers['service'].server_port}")
+        mesh._call_http({"repo": "relay", "name": "ping", "path": "/ping"}, {}, None, 5)
+    finally:
+        for server in servers.values():
+            server.shutdown()
+            server.server_close()
+    assert seen == [("service", "Bearer t0ken")]
