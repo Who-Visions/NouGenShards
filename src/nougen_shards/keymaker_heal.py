@@ -13,7 +13,8 @@ One pass (`heal`) does, in this order:
    nothing: the pass stops there, restores nothing, and reports it.
 4. Encryption key: missing or damaged -> the escrowed copy that is proven to open
    the rows. A new key is never minted over rows that need the old one. Rows left
-   on an older escrowed key are moved to the current one.
+   on an older escrowed key are moved to the current one. A key file that cannot
+   be read just now is not replaced, and a damaged one is kept before it is.
 5. Rows: an unreadable `enc1:` row is restored from the newest snapshot that can
    still open it.
 6. Sealing: plaintext rows are encrypted, each one decrypted again and compared
@@ -37,6 +38,7 @@ import base64
 import hashlib
 import json
 import os
+import re
 import sqlite3
 import subprocess
 import sys
@@ -55,6 +57,7 @@ READER_FILE = Path("src/nougen_shards/keymaker.py")
 READER_MARK = "def _local_decrypt("
 KEY_NAME = ".vault_enc_key"
 ENC = "enc1:"
+SQLITE_CORRUPT = 11  # low byte of every "the contents are bad" result code
 
 
 class Busy(RuntimeError):
@@ -85,6 +88,17 @@ def _proves_damage(exc: sqlite3.Error) -> bool:
     return "malformed" in text or "file is not a database" in text or "no such table: secrets" in text
 
 
+def _check_text_ok(path: Path, text: str) -> bool:
+    """Judge quick_check's answer, which can carry a failed read as plain text."""
+    if text == "ok":
+        return True
+    for line in re.findall(r"[^\n]*(?:(?:unable|failed) to (?:get|read)|returns error code)[^\n]*", text, re.I):
+        code = re.search(r"error code[ =](\d+)", line)
+        if code is None or int(code[1]) & 0xFF != SQLITE_CORRUPT:
+            raise Unreadable(f"{path.name}: {line.strip()}")
+    return False
+
+
 def _exists(path: Path) -> bool:
     """False only when the file is really gone, not when it cannot be looked at."""
     try:
@@ -100,7 +114,8 @@ def _db_ok(path: Path) -> bool:
     """True when healthy, False when proven damaged; raises when it cannot tell."""
     try:
         with closing(_connect(path)) as conn:
-            if conn.execute("PRAGMA quick_check").fetchone()[0] != "ok":
+            text = "\n".join(str(row[0]) for row in conn.execute("PRAGMA quick_check"))
+            if not _check_text_ok(path, text):
                 return False
             conn.execute("SELECT count(*) FROM secrets").fetchone()
         return True
@@ -134,10 +149,13 @@ def _kind(stored: str) -> str:
 
 
 def _read_key(path: Path) -> Optional[bytes]:
+    """The key; None when missing or damaged. Raises when it cannot be read."""
     try:
         raw = base64.b64decode(path.read_text("utf-8").strip(), validate=True)
-    except (OSError, ValueError):
+    except (FileNotFoundError, ValueError):
         return None
+    except OSError as exc:
+        raise Unreadable(f"{path.name}: {exc.strerror or type(exc).__name__}") from exc
     return raw if len(raw) == 32 else None
 
 
@@ -277,6 +295,8 @@ class Healer:
                 self.problems.append("encryption key is missing or damaged and no saved copy opens the store")
                 return False
             if self._fix("encryption key restored from its saved copy"):
+                if _exists(self.key_path):
+                    _write_private(self.escrow / f"damaged-key-{_stamp()}", self.key_path.read_bytes())
                 _write_private(self.key_path, base64.b64encode(best))
             current = best
         lost = []
@@ -341,6 +361,7 @@ class Healer:
             return
         key = None
         if os.name != "nt":
+            _read_key(self.key_path)  # raises when unreadable, so no new key is minted over it
             key = km._local_enc_key(create=True, key_dir=None) if self._is_active() else _read_key(self.key_path)  # pylint: disable=protected-access
             if key is None:
                 raise RuntimeError("no encryption key for this store")
@@ -432,8 +453,8 @@ class Healer:
                     self.seal()
                 if rows_ok:
                     self.snapshot()
-        except (Unreadable, sqlite3.OperationalError) as exc:
-            self.problems.append(f"could not read or write the store or a snapshot ({exc}); "
+        except (Unreadable, OSError, sqlite3.OperationalError) as exc:
+            self.problems.append(f"could not read or write a needed file ({exc}); "
                                  "this pass stopped there and the next one tries again")
         finally:
             if self.apply:

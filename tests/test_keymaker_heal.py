@@ -244,6 +244,107 @@ def test_row_is_not_restored_from_an_older_snapshot_on_a_read_error(later, monke
     assert read_all(later) == VALUES
 
 
+def _quick_check_says(monkeypatch, bad, text):
+    """SQLite reports a failed page read as quick_check text instead of raising."""
+    real = kh._connect
+
+    class Conn(sqlite3.Connection):
+        def execute(self, sql, *args):
+            if sql == "PRAGMA quick_check":
+                return super().execute("SELECT ?", (text,))
+            return super().execute(sql, *args)
+
+    def connect(path, write=False):
+        if Path(path) != bad:
+            return real(path, write)
+        return sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True, factory=Conn)
+    monkeypatch.setattr(kh, "_connect", connect)
+    return lambda: monkeypatch.setattr(kh, "_connect", real)
+
+
+@pytest.mark.parametrize("text", [
+    "*** in database main ***\nPage 3: unable to get the page. error code=266",
+    "*** in database main ***\nMain freelist: failed to get page 9",
+    "*** in database main ***\nPage 3: unable to get the page. error code=11\n"
+    "Page 4: unable to get the page. error code=266",
+])
+def test_failed_page_read_in_the_check_text_is_not_damage(later, monkeypatch, text):
+    db = later / "shards_secrets.db"
+    before = db.read_bytes()
+    undo = _quick_check_says(monkeypatch, db, text)
+    report = heal(later)
+    undo()
+    assert not report["ok"] and report["fixed"] == [] and "to get" in report["problems"][0]
+    assert db.read_bytes() == before
+    assert heal(later)["ok"]
+
+
+@pytest.mark.parametrize("text", [
+    "*** in database main ***\nPage 3: unable to get the page. error code=11",
+    "*** in database main ***\nPage 3: btreeInitPage() returns error code 779",
+    "row 4 missing from index sqlite_autoindex_secrets_1",
+])
+def test_damage_in_the_check_text_is_still_damage(enc1, monkeypatch, text):
+    db = enc1 / "shards_secrets.db"
+    _quick_check_says(monkeypatch, db, text)
+    assert kh._db_ok(db) is False
+
+
+@pytest.fixture
+def newer_key(store):
+    """One row under an escrowed key, one under a current key that is saved nowhere else."""
+    old, new = b"1" * 32, b"2" * 32
+    kh._write_private(store / kh.KEY_NAME, base64.b64encode(new))
+    kh._write_private(store.parent / "recovery" / "key-20260101T000000000000Z", base64.b64encode(old))
+    with closing(sqlite3.connect(store / "shards_secrets.db")) as conn:
+        conn.execute("DELETE FROM secrets")
+        conn.executemany("INSERT INTO secrets(secret_key,secret_value,last_rotated) VALUES(?,?,'t')",
+                         [("OLD", kh._seal("o", old)), ("NEW", kh._seal("n", new))])
+        conn.commit()
+    return store, new
+
+
+def test_unreadable_key_is_never_replaced(newer_key, monkeypatch):
+    store, new = newer_key
+    real = Path.read_text
+
+    def read_text(self, *args, **kw):
+        if self == store / kh.KEY_NAME:
+            raise PermissionError(13, "Permission denied")
+        return real(self, *args, **kw)
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "read_text", read_text)
+        report = heal(store)
+    assert not report["ok"] and report["fixed"] == []
+    assert kh._read_key(store / kh.KEY_NAME) == new
+    assert heal(store)["ok"]
+    assert km._read_secret_row(store / "shards_secrets.db", "NEW") == "n"
+
+
+def test_damaged_key_file_is_kept_before_it_is_replaced(newer_key):
+    store, _ = newer_key
+    (store / kh.KEY_NAME).write_bytes(b"half a key")
+    heal(store)
+    kept, = (store.parent / "recovery").glob("damaged-key-*")
+    assert kept.read_bytes() == b"half a key"
+
+
+def test_failed_file_move_is_reported_and_unlocks(enc1, monkeypatch):
+    heal(enc1)
+    db = enc1 / "shards_secrets.db"
+    db.write_bytes(b"not a database" * 500)
+    with monkeypatch.context() as patch:
+        def replace(src, dst):
+            raise PermissionError(13, "in use", str(src))
+        patch.setattr(kh.os, "replace", replace)
+        report = heal(enc1)
+    assert not report["ok"] and "next one tries again" in report["problems"][-1]
+    assert not (enc1.parent / "recovery" / ".heal.lock").exists()
+    heal(enc1)
+    assert heal(enc1)["ok"]
+    assert read_all(enc1) == VALUES
+
+
 def test_one_damaged_row_is_restored(enc1):
     heal(enc1)
     with closing(sqlite3.connect(enc1 / "shards_secrets.db")) as conn:
