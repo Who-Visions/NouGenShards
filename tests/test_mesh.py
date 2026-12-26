@@ -519,3 +519,33 @@ def test_remote_call_without_the_repo_says_why():
     with pytest.raises(mesh.MeshError, match="manifest is needed to call it on south") as err:
         mesh.call("tracker.anything", {}, at="south")
     assert "at=<node>" not in str(err.value)
+
+
+# ---- a token never crosses the network in clear -----------------------------------------------
+@pytest.mark.parametrize("url, safe", [
+    ("https://mesh.example/x", True), ("http://127.0.0.1:8790/x", True), ("http://localhost:1/x", True),
+    ("http://[::1]:8790/x", True), ("http://10.0.0.5:8790/x", False), ("http://mesh.example/x", False),
+    ("http://127.0.0.1.evil.example/x", False), ("http://127.0.0.1@evil.example/x", False)])
+def test_token_rides_only_over_tls_or_loopback(url, safe, monkeypatch):
+    assert mesh._token_safe(url) is safe
+    monkeypatch.setenv("NOUGEN_MESH_ALLOW_CLEARTEXT_TOKEN", "1")
+    assert mesh._token_safe(url)
+
+
+@pytest.mark.parametrize("base, sent", [("http://10.0.0.5:8790", False), ("https://mesh.example", True)])
+def test_a_withheld_token_is_not_sent_and_the_refusal_says_why(base, sent, monkeypatch):
+    seen = {}
+
+    class Refuses:
+        def open(self, req, timeout):
+            seen["auth"] = req.get_header("Authorization")
+            raise mesh.urllib.error.HTTPError(req.full_url, 401, "no", {}, None)
+
+    monkeypatch.setenv("NOUGEN_OPEN_TOKEN", "t0ken")
+    monkeypatch.setattr(mesh, "endpoint", lambda *a, **k: base)
+    monkeypatch.setattr(mesh.urllib.request, "build_opener", lambda *a: Refuses())
+    with pytest.raises(mesh.MeshError) as err:
+        mesh._call_http({"repo": "open", "name": "ask"}, {}, None, 1)
+    assert (seen["auth"] == "Bearer t0ken") is sent
+    assert ("token was not sent" in str(err.value)) is (not sent)
+    assert "t0ken" not in str(err.value)
