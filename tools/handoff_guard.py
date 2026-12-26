@@ -18,7 +18,7 @@ structural:
 Reads the hook event JSON on stdin (Claude Code protocol). Safe to run anywhere;
 all failures are swallowed so a hook can never wedge the session.
 """
-import sys, os, json, glob, time, subprocess, datetime
+import sys, os, json, glob, math, time, subprocess, datetime
 from pathlib import Path
 
 # Repo root resolves from this file (tools/ sits one level under the root); env wins.
@@ -68,6 +68,15 @@ def _marker(sid):
     return SESS_DIR / f"{sid}.start"
 
 
+def _read_start(marker):
+    """The recorded session start, or None when the marker is missing or damaged."""
+    try:
+        start = float(marker.read_text(encoding="utf-8").strip())
+    except (OSError, ValueError):
+        return None
+    return start if math.isfinite(start) else None
+
+
 def _emit_context(event, text):
     print(json.dumps({"hookSpecificOutput": {
         "hookEventName": event, "additionalContext": text}}))
@@ -84,22 +93,23 @@ def main():
     marker = _marker(sid)
 
     if mode == "sessionstart":
-        try:
-            marker.write_text(str(time.time()), encoding="utf-8")
-        except Exception:
-            pass
+        # SessionStart also fires when a running session is compacted or resumed. Resetting the
+        # start then would make a handoff already written this session look too old to count.
+        continuing = evt.get("source") in ("compact", "resume")
+        if not (continuing and _read_start(marker) is not None):
+            try:
+                marker.write_text(str(time.time()), encoding="utf-8")
+            except Exception:
+                pass
         _emit_context("SessionStart",
                       "📋 LATEST CROSS-AGENT HANDOFF — read before planning; you MUST "
                       "leave a fresh handoff before this session ends:\n\n" + _newest_text())
         return
 
     # determine session start time (fallback: 12h ago if marker missing)
-    start = time.time() - 43200
-    if marker.exists():
-        try:
-            start = float(marker.read_text().strip())
-        except Exception:
-            pass
+    start = _read_start(marker)
+    if start is None:
+        start = time.time() - 43200
     fresh = _latest_mtime() > start
 
     if mode == "stop":
