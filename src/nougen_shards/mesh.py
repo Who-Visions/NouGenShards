@@ -477,6 +477,16 @@ class _TokenStaysHome(urllib.request.HTTPRedirectHandler):
         return new
 
 
+def _token_safe(url: str) -> bool:
+    """A mesh token only rides over TLS, or over plain http to this box's loopback.
+
+    A mesh file pointing a service at http://<another host> must not leak it in clear."""
+    parts = urllib.parse.urlsplit(url)
+    if parts.scheme == "https" or _env("NOUGEN_MESH_ALLOW_CLEARTEXT_TOKEN") == "1":
+        return True  # the env switch is for a trusted LAN with no TLS in front
+    return parts.scheme == "http" and (parts.hostname or "") in ("127.0.0.1", "localhost", "::1")
+
+
 def _call_http(spec: Dict[str, Any], args: Dict[str, Any], at: Optional[str], timeout: float) -> Any:
     service = spec.get("service") or spec["repo"]
     base = endpoint(service, at)
@@ -487,7 +497,8 @@ def _call_http(spec: Dict[str, Any], args: Dict[str, Any], at: Optional[str], ti
     data = None
     headers = {"User-Agent": f"nougen-mesh/{MESH_VERSION}", "Accept": "application/json"}
     token = _env(f"NOUGEN_{service.upper().replace('-', '_')}_TOKEN") or _env("NOUGEN_MESH_TOKEN")
-    if token:
+    withheld = bool(token) and not _token_safe(url)
+    if token and not withheld:
         headers["Authorization"] = f"Bearer {token}"
     rpc = spec.get("rpc")
     if rpc:                                  # an MCP server over HTTP: JSON-RPC tools/call
@@ -508,7 +519,9 @@ def _call_http(spec: Dict[str, Any], args: Dict[str, Any], at: Optional[str], ti
         with opener.open(urllib.request.Request(url, data=data, headers=headers, method=method), timeout=timeout) as r:
             body = r.read().decode("utf-8", "replace")
     except urllib.error.HTTPError as exc:
-        raise MeshError(f"{spec['repo']}.{spec['name']}: HTTP {exc.code} from {service}") from exc
+        hint = (" (the token was not sent: this address is plain http to another machine; use https, or set "
+                "NOUGEN_MESH_ALLOW_CLEARTEXT_TOKEN=1 on a network you trust)") if withheld and exc.code in (401, 403) else ""
+        raise MeshError(f"{spec['repo']}.{spec['name']}: HTTP {exc.code} from {service}{hint}") from exc
     except (urllib.error.URLError, OSError) as exc:
         raise MeshError(f"{spec['repo']}.{spec['name']}: {service} not reachable ({exc})") from exc
     if rpc:
