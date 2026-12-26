@@ -7,7 +7,10 @@ One pass (`heal`) does, in this order:
    copy does not fail on one, it returns the ciphertext as if it were the secret.
    An outdated copy is replaced from the running package, but only when git says
    the file has no local edits. While any reader is outdated, nothing is sealed.
-3. Store file: missing, or failing SQLite's own check -> newest good snapshot.
+3. Store file: missing, or proven damaged by SQLite's own check -> newest good
+   snapshot. The report then says that values saved after that snapshot may be
+   gone. Any other read error (a drive that dropped, too many open files) proves
+   nothing: the pass stops there, restores nothing, and reports it.
 4. Encryption key: missing or damaged -> the escrowed copy that is proven to open
    the rows. A new key is never minted over rows that need the old one. Rows left
    on an older escrowed key are moved to the current one.
@@ -58,6 +61,10 @@ class Busy(RuntimeError):
     """Another heal pass holds the lock."""
 
 
+class Unreadable(RuntimeError):
+    """A file could not be read just now, which does not prove it is damaged."""
+
+
 def _stamp() -> str:
     return datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
 
@@ -72,31 +79,48 @@ def _rows(path: Path) -> list:
         return conn.execute("SELECT id, secret_key, secret_value FROM secrets").fetchall()
 
 
+def _proves_damage(exc: sqlite3.Error) -> bool:
+    """True only for errors about the file's contents, never for a failed read."""
+    text = str(exc)
+    return "malformed" in text or "file is not a database" in text or "no such table: secrets" in text
+
+
+def _exists(path: Path) -> bool:
+    """False only when the file is really gone, not when it cannot be looked at."""
+    try:
+        path.stat()
+        return True
+    except FileNotFoundError:
+        return False
+    except OSError as exc:
+        raise Unreadable(f"{path.name}: {exc.strerror or type(exc).__name__}") from exc
+
+
 def _db_ok(path: Path) -> bool:
-    """True when the file passes SQLite's check and has the secrets table."""
+    """True when healthy, False when proven damaged; raises when it cannot tell."""
     try:
         with closing(_connect(path)) as conn:
             if conn.execute("PRAGMA quick_check").fetchone()[0] != "ok":
                 return False
             conn.execute("SELECT count(*) FROM secrets").fetchone()
         return True
-    except sqlite3.OperationalError as exc:
+    except sqlite3.DatabaseError as exc:
+        if _proves_damage(exc):
+            return False
         if "locked" in str(exc) or "busy" in str(exc):
             raise Busy(str(exc)) from exc  # in use is not the same as damaged
-        return False
-    except sqlite3.DatabaseError:
-        return False
+        raise Unreadable(f"{path.name}: {exc}") from exc
 
 
 def _digest(path: Path) -> str:
-    """Fingerprint of a store's contents; empty when it cannot be read."""
+    """Fingerprint of a store's contents; empty when it is damaged."""
     try:
         with closing(_connect(path)) as conn:
             return hashlib.sha256("\n".join(conn.iterdump()).encode("utf-8")).hexdigest()[:16]
-    except sqlite3.OperationalError:
+    except sqlite3.DatabaseError as exc:
+        if _proves_damage(exc):
+            return ""
         raise
-    except sqlite3.DatabaseError:
-        return ""
 
 
 def _kind(stored: str) -> str:
@@ -217,9 +241,10 @@ class Healer:
         return all_ok
 
     def store_file(self) -> bool:
-        if self.db.is_file() and _db_ok(self.db):
+        present = _exists(self.db)
+        if present and _db_ok(self.db):
             return True
-        state = "damaged" if self.db.exists() else "missing"
+        state = "damaged" if present else "missing"
         for snap in self._snapshots():
             if not _db_ok(snap):
                 continue
@@ -232,6 +257,9 @@ class Healer:
                     if old.exists():
                         os.replace(old, self.escrow / f"damaged-{stamp}.db{suffix}")
                 _write_private(self.db, snap.read_bytes())
+                kept = f"; the damaged file is kept as damaged-{stamp}.db" if present else ""
+                self.problems.append(f"store was rolled back to {snap.name}: check for values saved "
+                                     f"after that snapshot{kept}")
             return self.apply
         self.problems.append(f"store is {state} and there is no good snapshot")
         return False
@@ -275,8 +303,10 @@ class Healer:
             try:
                 with closing(_connect(snap)) as conn:
                     row = conn.execute("SELECT secret_value FROM secrets WHERE secret_key=?", (name,)).fetchone()
-            except sqlite3.DatabaseError:
-                continue
+            except sqlite3.DatabaseError as exc:
+                if _proves_damage(exc):
+                    continue
+                raise  # an older snapshot may hold an older value
             if row and _kind(str(row[0])) == "enc1":
                 for key in keys:
                     value = _open(row[0], key)
@@ -402,6 +432,9 @@ class Healer:
                     self.seal()
                 if rows_ok:
                     self.snapshot()
+        except (Unreadable, sqlite3.OperationalError) as exc:
+            self.problems.append(f"could not read or write the store or a snapshot ({exc}); "
+                                 "this pass stopped there and the next one tries again")
         finally:
             if self.apply:
                 lock.unlink(missing_ok=True)

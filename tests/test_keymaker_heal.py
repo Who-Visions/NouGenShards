@@ -148,8 +148,100 @@ def test_damaged_store_is_restored(enc1, damage):
     else:
         db.write_bytes(b"not a database" * 500 if damage == "garbage" else db.read_bytes()[:3000])
     report = heal(enc1)
-    assert report["ok"], report
+    # Restored, but a person is told once: values newer than the snapshot may be gone.
+    assert not report["ok"] and "rolled back to store-" in report["problems"][0]
+    kept = list((enc1.parent / "recovery").glob("damaged-*.db"))
+    assert [p.name in report["problems"][0] for p in kept] == ([] if damage == "missing" else [True])
     assert read_all(enc1) == VALUES
+    assert heal(enc1)["ok"]
+
+
+@pytest.fixture
+def later(enc1):
+    """A store with a value saved after its only snapshot."""
+    heal(enc1)
+    key = kh._read_key(enc1 / kh.KEY_NAME)
+    with closing(sqlite3.connect(enc1 / "shards_secrets.db")) as conn:
+        conn.execute("INSERT INTO secrets(secret_key,secret_value,last_rotated) VALUES('LATER',?,'t')",
+                     (kh._seal("later-value", key),))
+        conn.commit()
+    return enc1
+
+
+def _fail_open(monkeypatch, bad, message):
+    """Opening `bad` fails, as it does when a drive drops for a moment."""
+    real = kh._connect
+
+    def connect(path, write=False):
+        if Path(path) == bad:
+            raise sqlite3.OperationalError(message)
+        return real(path, write)
+    monkeypatch.setattr(kh, "_connect", connect)
+    return lambda: monkeypatch.setattr(kh, "_connect", real)
+
+
+READ_ERRORS = ["disk I/O error", "unable to open database file"]
+
+
+@pytest.mark.parametrize("message", READ_ERRORS)
+def test_read_error_is_reported_and_restores_nothing(later, monkeypatch, message):
+    db, recovery = later / "shards_secrets.db", later.parent / "recovery"
+    before, saved = db.read_bytes(), sorted(p.name for p in recovery.iterdir())
+    undo = _fail_open(monkeypatch, db, message)
+    report = heal(later)
+    undo()
+    assert not report["ok"] and message in report["problems"][0]
+    assert report["fixed"] == []
+    assert db.read_bytes() == before
+    assert sorted(p.name for p in recovery.iterdir()) == saved  # nothing set aside, lock released
+    assert heal(later)["ok"]
+    assert km._read_secret_row(db, "LATER") == "later-value"
+
+
+def test_store_that_cannot_be_looked_at_is_not_missing(later, monkeypatch):
+    db = later / "shards_secrets.db"
+    before, real = db.read_bytes(), Path.stat
+
+    def stat(self, **kw):
+        if self == db:
+            raise PermissionError(13, "Permission denied")
+        return real(self, **kw)
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "stat", stat)
+        with pytest.raises(kh.Unreadable):
+            kh.Healer(later, later.parent / "recovery").store_file()
+    assert db.read_bytes() == before
+
+
+@pytest.mark.parametrize("message", READ_ERRORS)
+def test_unreadable_newest_snapshot_does_not_fall_back_to_an_older_one(later, monkeypatch, message):
+    assert heal(later)["ok"]  # second snapshot, holding LATER
+    db = later / "shards_secrets.db"
+    newest = sorted((later.parent / "recovery").glob("store-*.db"))[-1]
+    db.unlink()
+    undo = _fail_open(monkeypatch, newest, message)
+    report = heal(later)
+    undo()
+    assert not report["ok"] and not db.exists()
+    heal(later)
+    assert km._read_secret_row(db, "LATER") == "later-value"
+
+
+@pytest.mark.parametrize("message", READ_ERRORS)
+def test_row_is_not_restored_from_an_older_snapshot_on_a_read_error(later, monkeypatch, message):
+    assert heal(later)["ok"]
+    db = later / "shards_secrets.db"
+    newest = sorted((later.parent / "recovery").glob("store-*.db"))[-1]
+    with closing(sqlite3.connect(db)) as conn:
+        conn.execute("UPDATE secrets SET secret_value='enc1:AAAA' WHERE secret_key='KEY_3'")
+        conn.commit()
+    before = db.read_bytes()
+    undo = _fail_open(monkeypatch, newest, message)
+    report = heal(later)
+    undo()
+    assert not report["ok"] and db.read_bytes() == before
+    assert heal(later)["ok"]
+    assert read_all(later) == VALUES
 
 
 def test_one_damaged_row_is_restored(enc1):
@@ -230,6 +322,7 @@ def test_damaged_snapshot_is_replaced_while_the_store_is_healthy(enc1):
     snap.write_bytes(snap.read_bytes()[:100])
     assert heal(enc1)["fixed"] == ["damaged snapshot replaced"]
     (enc1 / "shards_secrets.db").unlink()
+    heal(enc1)
     assert heal(enc1)["ok"]
     assert read_all(enc1) == VALUES
 
