@@ -315,7 +315,8 @@ def test_unreadable_key_is_never_replaced(newer_key, monkeypatch):
     with monkeypatch.context() as patch:
         patch.setattr(Path, "read_text", read_text)
         report = heal(store)
-    assert not report["ok"] and report["fixed"] == []
+    # A first pass also tightens permissions on POSIX; nothing else may change.
+    assert not report["ok"] and not [f for f in report["fixed"] if "permissions" not in f]
     assert kh._read_key(store / kh.KEY_NAME) == new
     assert heal(store)["ok"]
     assert km._read_secret_row(store / "shards_secrets.db", "NEW") == "n"
@@ -455,3 +456,23 @@ def test_permissions_are_tightened(store):
     heal(store)
     assert (store / "shards_secrets.db").stat().st_mode & 0o777 == 0o600
     assert store.stat().st_mode & 0o777 == 0o700
+
+
+@posix
+def test_sealing_never_makes_a_new_key_over_an_unreadable_one(store, monkeypatch):
+    key = b"3" * 32
+    kh._write_private(store / kh.KEY_NAME, base64.b64encode(key))
+    real = Path.read_text
+
+    def read_text(self, *args, **kw):
+        if self == store / kh.KEY_NAME:
+            raise PermissionError(13, "Permission denied")
+        return real(self, *args, **kw)
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "read_text", read_text)
+        report = heal(store)
+    assert not report["ok"] and kh.KEY_NAME in report["problems"][-1]
+    assert kh._read_key(store / kh.KEY_NAME) == key
+    assert heal(store)["ok"]
+    assert kh._read_key(store / kh.KEY_NAME) == key
+    assert {kh._kind(str(r[2])) for r in kh._rows(store / "shards_secrets.db")} == {"enc1"}
