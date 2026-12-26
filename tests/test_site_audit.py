@@ -38,7 +38,8 @@ class Site:
                 self.send_response(status)
                 self.send_header("Content-Type", kind)
                 for k, v in extra.items():
-                    self.send_header(k, v)
+                    for one in v if isinstance(v, list) else [v]:      # a list sends the header once per value
+                        self.send_header(k, one)
                 self.end_headers()
                 self.wfile.write(body.encode())
 
@@ -417,6 +418,45 @@ class Search(unittest.TestCase):
             self.assertLessEqual(len(s.hits), sa.MAX_SITEMAPS)
         finally:
             s.close()
+
+    def test_robots_rules_as_google_reads_them(self):
+        import datetime
+        now = datetime.datetime(2026, 12, 26, tzinfo=datetime.timezone.utc)
+        for header, meta, want in (
+                ("", "noindex", True),
+                ("", "none, noarchive", True),                              # "none" then a comma was missed
+                ("", "nofollow,none", True),
+                ("", "noindex nofollow", True),                             # no comma, still seen in the wild
+                ("", "noimageindex, nofollow", False),
+                ("", "index, follow", False),
+                ("none", "", True),                                         # the header may say none too
+                ("noimageindex\nnoindex", "", True),                        # a second header counts
+                ("otherbot: noindex, nofollow", "", False),                 # that rule is not for Google
+                ("googlebot: noindex", "", True),
+                ("googlebot: nofollow\notherbot: noindex, nofollow", "", False),   # Google's own example
+                ("unavailable_after: 25 jun 2010 15:00:00 pst", "", True),
+                ("unavailable_after: sat, 27 jun 2026 15:00:00 gmt", "", True),
+                ("unavailable_after: 2030-01-01", "", False),
+                ("unavailable_after: soon", "", False),                     # not a date: the rule is ignored
+                ("unavailable_after: 1 jan 9999999999 00:00:00 gmt", "", False),    # a year no calendar holds
+                ("unavailable_after: 9999999999-01-01", "", False),
+                ("unavailable_after: mon, 32 jan 2026 00:00:00 gmt", "", False),
+                ("unavailable_after: 1 jan 9999999999 00:00:00 gmt\nnoindex", "", True),   # the next header still counts
+                ("max-snippet:50", "unavailable_after: 2026-01-01t00:00:00z", True),
+        ):
+            rules = sa.google_robots(header, meta, now)
+            self.assertEqual(bool({"noindex", "unavailable"} & rules), want, (header, meta, rules))
+
+    def test_repeated_and_scoped_robots_headers(self):
+        page = self.PAGE % ("", "")
+        r = self.run_site({"/": (200, "text/html", page, {"X-Robots-Tag": ["noimageindex", "noindex"]})})
+        self.assertEqual(result(r, "indexable"), "fail")
+        r = self.run_site({"/": (200, "text/html", page, {"X-Robots-Tag": "otherbot: noindex"})})
+        self.assertEqual(result(r, "indexable"), "pass")
+        r = self.run_site({"/": (200, "text/html", page, {"X-Robots-Tag": "unavailable_after: 25 Jun 2010 15:00:00 PST"})})
+        self.assertEqual(result(r, "indexable"), "fail")
+        r = self.run_site({"/": ok(self.PAGE % ("<meta name=robots content='none, noarchive'>", ""))})
+        self.assertEqual(result(r, "indexable"), "fail")
 
     def test_noindex_page_is_not_sent_to_the_sitemap(self):
         r = self.run_site({"/": self.PAGE % ("<meta name=robots content=noindex>", ""), "/sitemap.xml": "<urlset><url><loc>@a</loc></url></urlset>"})

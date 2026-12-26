@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import datetime
+import email.utils
 import html
 import http.client
 import ipaddress
@@ -107,7 +108,7 @@ def fetch(url: str, allow_local: bool = False) -> dict:
             out["ms"] = round((time.perf_counter() - t) * 1000)
             raw = r.read(MAX_BYTES + 1)
             out.update(status=r.status, final=r.geturl(), type=r.headers.get_content_type(), bytes=len(raw),
-                       robots=(r.headers.get("X-Robots-Tag") or "").lower())
+                       robots="\n".join(r.headers.get_all("X-Robots-Tag") or []).lower())    # a server may send several
             if len(raw) > MAX_BYTES:
                 out["error"] = f"larger than {MAX_BYTES} bytes, only the start was read"
                 raw = raw[:MAX_BYTES]
@@ -168,7 +169,7 @@ class Page(HTMLParser):
                 if name == "description":
                     self.description = a.get("content", "").strip()
                 elif name in ("robots", "googlebot"):
-                    self.robots += " " + a.get("content", "").lower()
+                    self.robots += "," + a.get("content", "").lower()
                 elif name == "viewport":
                     self.viewport = True
                 elif name.startswith("og:"):
@@ -386,8 +387,60 @@ def is_shell(p: Page) -> bool:
     return len(p.words) < 40 and p.scripts > 0
 
 
+VALUED_RULES = ("unavailable_after", "max-snippet", "max-image-preview", "max-video-preview")
+GOOGLE_AGENTS = ("googlebot",)      # the crawler name that Google's text results answer to in an X-Robots-Tag
+
+
+def _when(text: str):
+    """A date in ISO 8601 or a mail format (RFC 822, RFC 850), else None. No zone means UTC."""
+    for parse in (lambda s: datetime.datetime.fromisoformat(s.upper()), email.utils.parsedate_to_datetime):
+        try:
+            when = parse(text.strip())
+        except (TypeError, ValueError, IndexError, OverflowError):     # a year far out of range overflows
+            continue
+        return when if when.tzinfo else when.replace(tzinfo=datetime.timezone.utc)
+    return None
+
+
+def google_robots(header: str, meta: str, now: datetime.datetime | None = None) -> set:
+    """The robots rules Google applies to a page: X-Robots-Tag headers, one per line, plus its robots meta tags.
+
+    As Google's robots meta tag specification has it: repeated headers and tags add up, a header may open with
+    a crawler name and then binds that crawler alone, "none" is noindex plus nofollow, and unavailable_after
+    takes the page out of search once its date has passed (here: the rule "unavailable").
+    """
+    now = now or datetime.datetime.now(datetime.timezone.utc)
+    rules, lines = set(), [meta]
+    for line in header.splitlines():
+        named = re.match(r"\s*([\w-]+)\s*:(.*)", line)
+        if named and named.group(1) not in VALUED_RULES:
+            if named.group(1) not in GOOGLE_AGENTS:
+                continue                                        # "otherbot: noindex" says nothing to Google
+            line = named.group(2)
+        lines.append(line)
+    for line in lines:
+        parts = [x.strip() for x in line.split(",")]
+        for i, part in enumerate(parts):
+            name, colon, value = part.partition(":")
+            if name.strip() == "unavailable_after":
+                # A mail date carries its own comma: "sat, 27 jun 2026 15:00:00 gmt".
+                when = _when(value) or (_when(value + "," + parts[i + 1]) if i + 1 < len(parts) else None)
+                if when and when <= now:
+                    rules.add("unavailable")
+            else:
+                rules.update([name.strip()] if colon else name.split())     # "noindex nofollow" is seen in the wild
+    if "none" in rules:
+        rules.update(("noindex", "nofollow"))
+    return rules
+
+
+def noindex_reason(p: Page, got: dict) -> str:
+    rules = google_robots(got["robots"], p.robots)
+    return "noindex is set" if "noindex" in rules else "its unavailable_after date has passed" if "unavailable" in rules else ""
+
+
 def is_noindex(p: Page, got: dict) -> bool:
-    return "noindex" in p.robots or "none" in p.robots.split() or "noindex" in got["robots"]
+    return bool(noindex_reason(p, got))
 
 
 def page_checks(rep: Report, p: Page, got: dict, kind: str) -> None:
@@ -399,8 +452,8 @@ def page_checks(rep: Report, p: Page, got: dict, kind: str) -> None:
 
     def add(*a):
         return rep.add(*a, url)
-    noindex = is_noindex(p, got)
-    add("indexable", "found", 3 if sell else 1, not noindex, "noindex is set" if noindex else "search engines may index it",
+    noindex = noindex_reason(p, got)
+    add("indexable", "found", 3 if sell else 1, not noindex, noindex or "search engines may index it",
         "Remove noindex unless this page is meant to stay out of search.")
     add("title", "found", 3 if home else 2, seen(bool(p.title)), f"title: {short(p.title) or 'none'}",
         "Add a title naming the offer and who it is for.")
