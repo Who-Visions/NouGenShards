@@ -396,7 +396,7 @@ def _when(text: str):
     for parse in (lambda s: datetime.datetime.fromisoformat(s.upper()), email.utils.parsedate_to_datetime):
         try:
             when = parse(text.strip())
-        except (TypeError, ValueError, IndexError):
+        except (TypeError, ValueError, IndexError, OverflowError):     # a year far out of range overflows
             continue
         return when if when.tzinfo else when.replace(tzinfo=datetime.timezone.utc)
     return None

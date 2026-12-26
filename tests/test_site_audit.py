@@ -438,6 +438,10 @@ class Search(unittest.TestCase):
                 ("unavailable_after: sat, 27 jun 2026 15:00:00 gmt", "", True),
                 ("unavailable_after: 2030-01-01", "", False),
                 ("unavailable_after: soon", "", False),                     # not a date: the rule is ignored
+                ("unavailable_after: 1 jan 9999999999 00:00:00 gmt", "", False),    # a year no calendar holds
+                ("unavailable_after: 9999999999-01-01", "", False),
+                ("unavailable_after: mon, 32 jan 2026 00:00:00 gmt", "", False),
+                ("unavailable_after: 1 jan 9999999999 00:00:00 gmt\nnoindex", "", True),   # the next header still counts
                 ("max-snippet:50", "unavailable_after: 2026-01-01t00:00:00z", True),
         ):
             rules = sa.google_robots(header, meta, now)
