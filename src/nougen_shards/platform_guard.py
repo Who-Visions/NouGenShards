@@ -15,9 +15,14 @@ process dies with an access violation, and the Python traceback only shows
 where the other threads happened to be (issue #1376). ``platform`` hides the
 timeout, so nothing in Python sees it coming.
 
-Builds with that change copy the struct when the thread starts, which removes
-the fault, but the orphaned thread can still use handles the caller has
-already closed. Not starting the thread avoids both.
+Builds with that change copy the struct when the thread starts. That narrows
+the fault but does not remove it: a thread that starts late makes the copy
+after the caller has already returned, and it can still signal handles the
+caller has closed (python/cpython gh-163380). The full fix, which hands the
+memory and the handles over to the thread, is GH-163387: merged to CPython's
+main branch on 2026-12-19, backports planned for 3.14 and 3.15 only. 3.12 and
+3.13 take security fixes only, so they keep the race. Not starting the thread
+avoids all of it on every version.
 
 ``platform`` already has a non-WMI path for every value (the Windows version
 API and the ``PROCESSOR_*`` environment variables), used whenever the query
