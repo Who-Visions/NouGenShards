@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import contextlib
 import contextvars
+import errno
 import hashlib
 import json
 import locale
@@ -38,9 +39,11 @@ import shutil
 import socket
 import subprocess
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
 from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional
 
@@ -119,6 +122,14 @@ def _section(name: str) -> Dict[str, Any]:
 
 def _env(name: str) -> str:
     return os.environ.get(name, "").strip()
+
+
+def _seconds(name: str, default: float) -> float:
+    """A wait set in the environment, else ``default``."""
+    try:
+        return max(0.0, float(_env(name) or default))
+    except ValueError:
+        return default
 
 
 def _slug(value: str, pattern: re.Pattern = _NODE_RE) -> str:
@@ -667,15 +678,62 @@ def _keep_beside(path: Path, suffix: str) -> None:
     shutil.copy2(path, kept)
 
 
+_LOCK_BUSY = {errno.EACCES, errno.EAGAIN, errno.EWOULDBLOCK, errno.EDEADLK}
+
+
+def _try_lock(fd: int) -> bool:
+    """Take the lock now, or say False when another run has it. It ends with its holder, even after a crash."""
+    try:
+        if os.name == "nt":
+            import msvcrt
+
+            os.lseek(fd, 0, os.SEEK_SET)
+            msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)      # type: ignore[attr-defined]
+        else:
+            import fcntl
+
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)      # type: ignore[attr-defined]
+    except OSError as exc:
+        if exc.errno in _LOCK_BUSY:
+            return False
+        # A disk that has no locks (some network shares): go on without one, as before.
+    return True
+
+
+@contextlib.contextmanager
+def _writer_lock(path: Path) -> Iterator[None]:
+    """One writer of ``path`` at a time, from reading it to replacing it."""
+    limit = _seconds("NOUGEN_MESH_LOCK_WAIT_S", 30)
+    give_up = time.monotonic() + limit
+    fd = os.open(path.with_name(path.name + ".lock"), os.O_RDWR | os.O_CREAT, 0o666)
+    try:
+        while not _try_lock(fd):
+            if time.monotonic() >= give_up:
+                raise MeshError(f"another setup has been writing {path} for {limit:g} seconds: "
+                                "wait for it to finish, then run setup again")
+            time.sleep(0.05)
+        yield
+    finally:
+        os.close(fd)                # closing releases it
+
+
 def setup(*, machine_name: Optional[str] = None, agent_name: Optional[str] = None, node_name: Optional[str] = None,
           repos_dir: Optional[str] = None, near: Optional[str] = None, force: bool = False) -> Dict[str, Any]:
     """First run: write <home>/mesh.json with this tester's own identity.
 
     Keeps anything already in the file unless ``force``, which starts over and
     keeps the old file beside the new one. Never copies another
-    box's names: the defaults come from this box (hostname, git config).
+    box's names: the defaults come from this box (hostname, git config). A second
+    run waits for the first, so neither loses the other's answers.
     """
     path = config_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with _writer_lock(path):
+        return _setup(path, machine_name, agent_name, node_name, repos_dir, near, force)
+
+
+def _setup(path: Path, machine_name: Optional[str], agent_name: Optional[str], node_name: Optional[str],
+           repos_dir: Optional[str], near: Optional[str], force: bool) -> Dict[str, Any]:
     try:
         existing = path.read_bytes()
     except FileNotFoundError:
@@ -713,10 +771,12 @@ def setup(*, machine_name: Optional[str] = None, agent_name: Optional[str] = Non
     cfg.setdefault("ports", {})
     cfg.setdefault("endpoints", {})
     cfg.setdefault("nodes", {})
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps(cfg, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    os.replace(tmp, path)       # one step: a crash mid-write cannot leave half a config
+    tmp = path.with_name(f"{path.name}.{uuid.uuid4().hex}.tmp")      # never a name another writer could hold
+    try:
+        tmp.write_text(json.dumps(cfg, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        os.replace(tmp, path)       # one step: a crash mid-write cannot leave half a config
+    finally:
+        tmp.unlink(missing_ok=True)
     return cfg
 
 
@@ -999,11 +1059,24 @@ def start(names: Optional[List[str]] = None, near: Optional[str] = None) -> Dict
     return out
 
 
+def _has_exited(pidfile: Path, pid: int) -> bool:
+    if not _IS_WINDOWS:
+        with contextlib.suppress(OSError):      # not our child: somebody else collects it
+            os.waitpid(pid, os.WNOHANG)         # our own child stays "alive" until it is collected
+    return _recorded_pid(pidfile) != pid
+
+
 def stop(names: Optional[List[str]] = None, near: Optional[str] = None) -> Dict[str, Any]:
-    """Stop services this mesh started (only pids it recorded; never anything else)."""
+    """Stop services this mesh started (only pids it recorded; never anything else).
+
+    "stopped" means the process has exited. One that is still running after
+    NOUGEN_MESH_STOP_WAIT_S (5 seconds, shared by all of them) is "stopping"
+    and stays on record, so a later status or stop can still find it.
+    """
     import signal
 
     out: Dict[str, Any] = {}
+    asked: Dict[str, tuple] = {}
     for name, svc in services(near).items():
         if names and name not in names and svc["repo"] not in names:
             continue
@@ -1015,13 +1088,26 @@ def stop(names: Optional[List[str]] = None, near: Optional[str] = None) -> Dict[
             continue
         try:
             os.kill(pid, signal.SIGTERM)
-            out[name] = "stopped"
         except OSError as exc:
             if _pid_alive(pid):     # keep the record, or nothing could stop it later
                 out[name] = f"failed: {exc}"
                 continue
+            pidfile.unlink(missing_ok=True)
             out[name] = "not_running"
-        pidfile.unlink(missing_ok=True)
+            continue
+        out[name] = "stopping"      # the signal was delivered, which is not the same as obeyed
+        asked[name] = (pidfile, pid)
+    give_up = time.monotonic() + _seconds("NOUGEN_MESH_STOP_WAIT_S", 5)
+    while asked:
+        for name, (pidfile, pid) in list(asked.items()):
+            if _has_exited(pidfile, pid):
+                if _read_pidfile(pidfile)[0] == pid:        # not the record of a newer start
+                    pidfile.unlink(missing_ok=True)
+                out[name] = "stopped"
+                del asked[name]
+        if not asked or time.monotonic() >= give_up:
+            break
+        time.sleep(0.05)
     return out
 
 
