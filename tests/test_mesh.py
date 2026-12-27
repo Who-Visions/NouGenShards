@@ -1,7 +1,9 @@
 """NouGen mesh: identity, endpoints, repo discovery and cross-repo tool calls."""
 import json
 import re
+import subprocess
 import sys
+import threading
 from pathlib import Path
 
 import pytest
@@ -688,3 +690,106 @@ def test_a_failed_stop_keeps_the_record_while_the_service_runs(monkeypatch, aliv
     monkeypatch.setattr(mesh.os, "kill", refuse)
     assert mesh.stop()["svc"].startswith(said)
     assert pidfile.exists() is kept
+
+
+def test_two_setups_at_once_keep_both_answers(monkeypatch):
+    """The second run waits for the first: neither saves over the other's answer."""
+    first_is_in, second_is_done, turn = threading.Event(), threading.Event(), []
+
+    def slow_scan(near=None):
+        turn.append(1)
+        if len(turn) == 1:          # the first run stops halfway: it has read the config, not written it
+            first_is_in.set()
+            second_is_done.wait(1)
+        return {}
+    monkeypatch.setattr(mesh, "installed", slow_scan)
+    failed = []
+
+    def run(done=None, **answers):
+        try:
+            mesh.setup(**answers)
+        except Exception as exc:    # a thread would swallow it
+            failed.append(exc)
+        if done:
+            done.set()
+    first = threading.Thread(target=run, kwargs={"machine_name": "from-first"})
+    first.start()
+    assert first_is_in.wait(10)
+    second = threading.Thread(target=run, kwargs={"done": second_is_done, "node_name": "from-second"})
+    second.start()
+    first.join(20), second.join(20)
+    assert failed == []
+    saved = json.loads(mesh.config_path().read_text(encoding="utf-8"))["identity"]
+    assert (saved["machine"], saved["node"]) == ("from-first", "from-second")
+
+
+def test_setup_uses_its_own_temporary_file_and_leaves_none_behind():
+    path = mesh.config_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    someone_elses = path.with_name(path.name + ".tmp")
+    someone_elses.write_text("half a config", encoding="utf-8")
+    mesh.setup()
+    assert someone_elses.read_text(encoding="utf-8") == "half a config"
+    assert [p.name for p in path.parent.glob("*.tmp")] == [someone_elses.name]
+
+
+def test_setup_says_so_when_another_run_never_finishes(monkeypatch):
+    monkeypatch.setenv("NOUGEN_MESH_LOCK_WAIT_S", "0.2")
+    path = mesh.config_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with mesh._writer_lock(path):
+        with pytest.raises(mesh.MeshError, match="another setup"):
+            mesh.setup()
+    assert not path.exists()
+    mesh.setup()                    # the lock goes with its holder
+    assert path.exists()
+
+
+def _recorded_service(monkeypatch, pid=4242):
+    pidfile = mesh._run_dir() / "svc.pid"
+    pidfile.parent.mkdir(parents=True, exist_ok=True)
+    pidfile.write_text(f"{pid}\n{mesh._pid_started(pid)}\n", encoding="utf-8")
+    monkeypatch.setattr(mesh, "services", lambda near=None: {"svc": {"repo": "open"}})
+    return pidfile
+
+
+def test_stop_keeps_the_record_until_the_service_has_exited(monkeypatch):
+    monkeypatch.setenv("NOUGEN_MESH_STOP_WAIT_S", "0")
+    pidfile = _recorded_service(monkeypatch)
+    alive = [True]
+    monkeypatch.setattr(mesh, "_recorded_pid", lambda f: 4242 if alive[0] else None)
+    monkeypatch.setattr(mesh.os, "kill", lambda pid, sig: None)      # delivered, not obeyed
+    assert mesh.stop() == {"svc": "stopping"}
+    assert pidfile.exists()
+    alive[0] = False
+    assert mesh.stop() == {"svc": "not_running"}
+    assert not pidfile.exists()
+
+
+def test_stop_waits_for_a_service_that_is_slow_to_exit(monkeypatch):
+    pidfile = _recorded_service(monkeypatch)
+    looks = []
+    monkeypatch.setattr(mesh, "_recorded_pid", lambda f: looks.append(1) or (4242 if len(looks) < 4 else None))
+    monkeypatch.setattr(mesh.os, "kill", lambda pid, sig: None)
+    assert mesh.stop() == {"svc": "stopped"}
+    assert len(looks) >= 4
+    assert not pidfile.exists()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows ends the process outright, so nothing can ignore it")
+def test_a_service_that_ignores_the_signal_is_still_on_record(monkeypatch):
+    monkeypatch.setenv("NOUGEN_MESH_STOP_WAIT_S", "0.3")
+    stubborn = "import signal,time;signal.signal(signal.SIGTERM,signal.SIG_IGN);print('up',flush=True);time.sleep(60)"
+    proc = subprocess.Popen([sys.executable, "-c", stubborn], stdout=subprocess.PIPE)
+    try:
+        assert proc.stdout.readline().strip() == b"up"
+        pidfile = _recorded_service(monkeypatch, proc.pid)
+        assert mesh.stop() == {"svc": "stopping"}
+        assert pidfile.exists()
+        proc.kill()
+        proc.wait(10)
+        assert mesh.stop() == {"svc": "not_running"}
+    finally:
+        proc.kill()
+        proc.wait(10)
+        proc.stdout.close()
