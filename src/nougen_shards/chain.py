@@ -31,6 +31,7 @@ import math
 import os
 import re
 import secrets
+import shlex
 import shutil
 import socket
 import subprocess
@@ -409,6 +410,8 @@ def _check_json(draft: str, arg: str) -> str:
     except ValueError as e:
         return f"not valid JSON: {e}"
     want = [k for k in arg.split(",") if k]
+    if want and d == []:
+        return f"an empty list, with no item that has {', '.join(want)}"
     for i, row in enumerate(d if isinstance(d, list) else [d]):
         missing = [k for k in want if not isinstance(row, dict) or k not in row]
         if missing:
@@ -451,7 +454,8 @@ def _check_cmd(draft: str, cmd: str, unsandboxed: bool = False) -> str:
         f.write_text(strip_fence(draft), encoding="utf-8")
         env = {k: v for k, v in os.environ.items() if _CHECK_ENV_RE.match(k)}
         env.update(CHAIN_DRAFT=str(f), HOME=d, USERPROFILE=d, TMPDIR=d, TEMP=d, TMP=d, PYTHONDONTWRITEBYTECODE="1")
-        line = cmd.replace("{draft}", str(f))
+        line = cmd.replace("{draft}", subprocess.list2cmdline([str(f)]) if os.name == "nt" else shlex.quote(str(f)))
+        cwd = os.getcwd()  # a check may need the checkout it was started in
         if unsandboxed:
             run: Dict[str, Any] = {"args": line, "shell": True}
         else:
@@ -459,8 +463,9 @@ def _check_cmd(draft: str, cmd: str, unsandboxed: bool = False) -> str:
             if pre is None:
                 raise CheckBroken("no sandbox here for a cmd check; --unsandboxed-checks runs it without one")
             run = {"args": [*pre, "/bin/sh", "-c", line]}
+            cwd = cwd if os.path.realpath(cwd) in _readable(d) else d
         try:
-            p = subprocess.run(**run, capture_output=True, text=True, encoding="utf-8", errors="replace",
+            p = subprocess.run(**run, cwd=cwd, capture_output=True, text=True, encoding="utf-8", errors="replace",
                                env=env, timeout=CHECK_TIMEOUT_S)
         except subprocess.TimeoutExpired:
             return f"timed out after {CHECK_TIMEOUT_S:.0f}s"
@@ -538,6 +543,16 @@ def parse_reply(text: str) -> Tuple[str, str, str]:
     verdict = rt.parse_verdict(head) if rt.has_verdict_line(head) else ""
     m = _REASON_RE.search(head)
     return verdict, clean(m.group(1)) if m else "", answer
+
+
+def settle(verdict: str, answer: str, draft: str) -> Tuple[str, str]:
+    """(outcome, answer to go on with) for a review. A reviewer that says it changed something, or
+    that passes nothing, and gives no answer has settled nothing."""
+    if answer and verdict in ("READY", "CHANGES"):
+        return "changes", answer
+    if verdict == "READY" and draft:
+        return "ready", draft
+    return "unsure", answer or draft
 
 
 def estimate_tokens(text: str) -> int:
@@ -660,11 +675,7 @@ def run_chain(job: Job, caller: Caller) -> Job:
             job.answer = answer if verdict else text.strip("\n")
             step.outcome = "unsure" if verdict == "UNSURE" else "draft"
         else:
-            if answer and verdict in ("READY", "CHANGES"):
-                job.answer, verdict = answer, "CHANGES"
-            elif verdict == "CHANGES" or not job.answer:
-                verdict = "UNSURE"  # said it changed something, or passed nothing, and gave no answer
-            step.outcome = (verdict or "UNSURE").lower()
+            step.outcome, job.answer = settle(verdict, answer, job.answer)
         job.reason = reason
         try:
             job.failures = run_checks(job.answer, job.checks, job.unsandboxed_checks) if job.answer else []
@@ -745,8 +756,7 @@ def unleash(job: Job, caller: Caller, *, job_dir: Path, cap_usd: float = DRAGON_
     if step.outcome != "draft":
         return _finish(job, "stopped", f"dragon: {step.error}")
     verdict, reason, answer = parse_reply(text)
-    job.answer = answer or job.answer
-    step.outcome = (verdict or "UNSURE").lower()
+    step.outcome, job.answer = settle(verdict, answer, job.answer)
     try:
         job.failures = (run_checks(job.answer, job.checks, job.unsandboxed_checks)
                         if job.answer else ["no answer"])

@@ -361,6 +361,13 @@ def test_unleashed_dragon_can_finish_the_job(tmp_path):
     assert (job.outcome, job.accepted_by, job.answer) == ("accepted", "dragon", "solved")
 
 
+@pytest.mark.parametrize("reply", ["VERDICT: CHANGES\nREASON: wrong", "no shape at all", UNSURE])
+def test_a_dragon_that_gives_no_answer_does_not_pass_the_old_draft(reply, tmp_path):
+    job = stuck()
+    chain.unleash(job, caller([], dragon=reply), job_dir=tmp_path, ask=says(chain.unlock_phrase(job.id)))
+    assert (job.outcome, job.accepted_by) == ("stopped", "")
+
+
 def test_a_job_that_passed_cannot_be_unleashed(tmp_path):
     job = chain.run_chain(job_of("x"), caller([], scout="d", mentor=READY))
     with pytest.raises(chain.DragonLocked):
@@ -373,6 +380,7 @@ def test_checks(tmp_path):
     (tmp_path / "a.py").write_text("one\ntwo\n")
     root = str(tmp_path)
     assert chain.run_checks('```json\n[{"k": 1}]\n```', ["json:k"]) == []
+    assert "empty list" in chain.run_checks("[]", ["json:k"])[0] and chain.run_checks("[]", ["json"]) == []
     assert "missing k" in chain.run_checks('[{"j": 1}]', ["json:k"])[0]
     assert chain.run_checks("see a.py:2", [f"cites:{root}"]) == []
     assert "no line 3" in chain.run_checks("see a.py:3", [f"cites:{root}"])[0]
@@ -395,6 +403,13 @@ def test_cmd_check_gets_the_draft_and_no_keys(monkeypatch):
     seen = chain.run_checks("x", [f"cmd:{py} -c \"import os, sys; print(dict(os.environ)); sys.exit(1)\""],
                             unsandboxed=True)[0]
     assert "exit 1" in seen and "s3cret" not in seen
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX commands")
+def test_cmd_check_survives_a_space_in_the_temp_path(tmp_path, monkeypatch):
+    (tmp_path / "a b").mkdir()
+    monkeypatch.setattr(chain.tempfile, "tempdir", str(tmp_path / "a b"))
+    assert chain.run_checks("x", ["cmd:grep -q x {draft}"], unsandboxed=True) == []
 
 
 def test_cmd_check_refuses_without_a_sandbox(monkeypatch):
