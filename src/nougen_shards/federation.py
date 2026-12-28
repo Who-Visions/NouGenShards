@@ -3,6 +3,7 @@ import logging
 import os
 import threading
 from . import core
+from . import living_rank
 from . import machine
 from .connectors.cloud import query_cloud_shards
 from .connectors.local_vault import (
@@ -135,6 +136,22 @@ class FederatedResult(list):
 
 
 LOCAL_ONLY_ENV = "NOUGEN_LOCAL_ONLY"
+
+
+def _keep_local_order(combined: list) -> list:
+    """The merge may add rows from other lanes, but not reorder the grid's own.
+
+    retrieve() already weighed match, age, authority, replacement and exact titles.
+    Fusion then multiplied age and kind in a second time, which put a replaced or
+    merely popular shard back above the answer. Each local row is capped at the
+    score of the local row ranked above it, so the spread between nodes survives."""
+    if not living_rank.on("federation"):
+        return combined
+    ceiling = float("inf")
+    for hit in sorted((h for h in combined if "_rank" in h), key=lambda h: h["_rank"]):
+        ceiling = hit["final_score"] = min(ceiling, hit["final_score"])
+    combined.sort(key=lambda h: (-h["final_score"], h.get("_rank", 0)))  # stable: equal rows keep their order
+    return combined
 
 
 def local_only() -> bool:
@@ -365,7 +382,10 @@ def federated_retrieve(query: str, limit: int = 3, query_embedding: Optional[Lis
             # Hand the caller the live lane futures so it can hold its admission slot until
             # the work actually finishes, not just until this function stops waiting on it.
             lane_futures.extend(f for f in (f_local, f_external, f_cloud, f_vaults) if f is not None)
+        # retrieve() hands back a reading order; the ranking is in _rank.
         local_results = _lane_result(f_local, "local", [])
+        if living_rank.on("federation"):
+            local_results = sorted(local_results, key=lambda h: h.get("_rank", 0))
         external_results = _lane_result(f_external, "external", []) if f_external is not None else []
         cloud_results = _lane_result(f_cloud, "cloud", []) if f_cloud is not None else []
         vault_results = _lane_result(f_vaults, "vaults", []) if f_vaults is not None else []
@@ -390,6 +410,7 @@ def federated_retrieve(query: str, limit: int = 3, query_embedding: Optional[Lis
     combined = core.reciprocal_rank_fusion(
         [local_results, external_results, cloud_results, vault_results], k=60,
         weights=[1.0, lane_weight, lane_weight, lane_weight])
+    combined = _keep_local_order(combined)
 
     # Ensure every combined hit carries machine_id attribution
     default_machine = _os.environ.get("NOUGEN_MACHINE_ID") or machine.machine_id() or "local"

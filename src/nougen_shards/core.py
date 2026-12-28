@@ -1045,6 +1045,18 @@ def init_db(index: int = 1):  # noqa: C901
         except sqlite3.OperationalError:
             pass
 
+        # Replacement links (living_rank): only the few shards that name one they
+        # replace are in this partial index, so recall never scans for them. On a
+        # large existing DB the build takes seconds, too long for the first recall
+        # or a short-lived hook, so build_link_indexes() does it from the node's
+        # warm-up; until then recall runs without the links.
+        try:
+            from . import living_rank  # pylint: disable=import-outside-toplevel
+            if (cursor.execute("SELECT MAX(id) FROM shards").fetchone()[0] or 0) <= living_rank.INLINE_INDEX_ROWS:
+                cursor.execute(living_rank.LINK_INDEX_SQL)
+        except sqlite3.OperationalError:
+            pass
+
         # Create semantic_knowledge table
         cursor.execute("""
             CREATE TABLE IF NOT EXISTS semantic_knowledge (
@@ -1691,6 +1703,10 @@ def capture(event_type: str, title: str, content: str,
         tags = list(tags or []) + _cons.consolidation_tags(
             title, content, list(tags or []),
             lambda q, limit=5: retrieve(q, limit=limit, domain_key=domain_key))
+        # The neighbour was found in this vault, so the link can name this node.
+        # Only a link pinned like that may take the old shard out of an answer.
+        node = _capture_machine()
+        tags = [f"{t}@{node}" if re.fullmatch(r"supersedes:\d+@db\d+", str(t)) else t for t in tags]
 
     sensitivity = _pv.normalize_sensitivity(sensitivity)
     if not domain_key:
@@ -2366,6 +2382,12 @@ def _temporal_decay(ts_str: Optional[str], now: datetime) -> float:
         return 1.0
 
 
+def _read_utility(raw) -> float:
+    """Stored helpfulness as ranking may use it: bounded, unless that part is off."""
+    from . import living_rank  # pylint: disable=import-outside-toplevel
+    return living_rank.bounded_utility(raw) if living_rank.on("utility") else raw
+
+
 def elevated_final_score(
     bm25_raw: float,
     utility_base: float,
@@ -2441,6 +2463,9 @@ def _process_fts_result(row, db_index, query_embedding, now: datetime):
     utility_base = float(item.get("utility_score") if item.get("utility_score") is not None else 1.0)
 
     # Compute elevated score component and decayed utility
+    from . import living_rank  # pylint: disable=import-outside-toplevel
+    if living_rank.on("utility"):
+        utility_base = living_rank.bounded_utility(utility_base)
     decayed_utility = utility_base * _temporal_decay(item.get("timestamp"), now)
 
     elevated_score = elevated_final_score(
@@ -3109,7 +3134,7 @@ def _keyword_retrieve(query: str, limit: int = 20, query_embedding: Optional[Lis
                                 sem_score = 0.0
                     likelihood = sem_score if query_embedding is not None else 0.5
 
-                    decayed_utility = item["utility_score"] * _temporal_decay(item.get("timestamp"), query_now)
+                    decayed_utility = _read_utility(item["utility_score"]) * _temporal_decay(item.get("timestamp"), query_now)
                     item["final_score"] = (likelihood * 0.5) + (decayed_utility * 0.5)
                     db_rows.append(item)
                     db_hits += 1
@@ -3246,7 +3271,7 @@ def _keyword_retrieve(query: str, limit: int = 20, query_embedding: Optional[Lis
                         sim = sim_by_id[item["id"]]
                         item["_db_index"] = i
                         item["_fuzzy"] = True
-                        decayed_utility = item["utility_score"] * _temporal_decay(item.get("timestamp"), query_now)
+                        decayed_utility = _read_utility(item["utility_score"]) * _temporal_decay(item.get("timestamp"), query_now)
                         item["final_score"] = (sim * 0.5) + (decayed_utility * 0.5) * sim
                         fuzzy.append(item)
                     # `IN (...)` does not preserve order; restore the ranking the
@@ -4063,7 +4088,7 @@ def _vector_retrieve(query_embedding: Optional[List[float]], limit: int = 20,
                 for idx in pool_idx:
                     if sem_scores[idx] <= -1e8:
                         continue
-                    decayed_utility = float(cache["util"][idx]) * _temporal_decay(cache["ts"][idx], query_now)
+                    decayed_utility = _read_utility(float(cache["util"][idx])) * _temporal_decay(cache["ts"][idx], query_now)
                     scored.append((float(sem_scores[idx]) * WEIGHT_LIKELIHOOD
                                    + decayed_utility * WEIGHT_PRIOR, int(cache["ids"][idx]),
                                    float(sem_scores[idx])))
@@ -4078,7 +4103,7 @@ def _vector_retrieve(query_embedding: Optional[List[float]], limit: int = 20,
                         sem = float(np.dot(q_vec, emb_array)) if emb_array.shape[0] == qdim else 0.0
                     except Exception:  # pylint: disable=broad-except
                         sem = 0.0
-                    decayed_utility = utility * _temporal_decay(ts, query_now)
+                    decayed_utility = _read_utility(utility) * _temporal_decay(ts, query_now)
                     scored.append((sem * WEIGHT_LIKELIHOOD + decayed_utility * WEIGHT_PRIOR, sid, sem))
             elif cache and cache["dim"] not in (None, qdim):
                 logger.warning(
@@ -4164,6 +4189,16 @@ _RECALL_TAG_WEIGHTS_FALLBACK = "bash-error:0.6,docs:0.8,indexer:0.8,subconscious
 _RECALL_TITLE_PREFIX_WEIGHTS_FALLBACK = "Bash error [:0.6"
 
 
+def recall_kind_weights() -> dict:
+    """event_type -> prior weight (env wins over the fallback)."""
+    return _parse_weight_map(os.environ.get("NOUGEN_RECALL_EVENT_TYPE_WEIGHTS", _RECALL_EVENT_TYPE_WEIGHTS_FALLBACK))
+
+
+def recall_tag_weights() -> dict:
+    """tag -> prior weight (env wins over the fallback)."""
+    return _parse_weight_map(os.environ.get("NOUGEN_RECALL_TAG_WEIGHTS", _RECALL_TAG_WEIGHTS_FALLBACK))
+
+
 def recall_prior_multiplier(item: dict) -> float:
     """Multiplier for a candidate's fused score from its event_type, tags and title shape.
 
@@ -4182,7 +4217,7 @@ def recall_prior_multiplier(item: dict) -> float:
     except Exception:
         pass
     mult = 1.0
-    et_weights = _parse_weight_map(os.environ.get("NOUGEN_RECALL_EVENT_TYPE_WEIGHTS", _RECALL_EVENT_TYPE_WEIGHTS_FALLBACK))
+    et_weights = recall_kind_weights()
     et = str(item.get("event_type") or "").strip().lower()
     if et and et in et_weights:
         mult *= et_weights[et]
@@ -4276,7 +4311,7 @@ def reciprocal_rank_fusion(result_lists: List[List[dict]], k: int = 60,
     merge_now = datetime.now(timezone.utc)
     for key, item in item_map.items():
         consensus_score = rrf_scores[key]
-        decayed_utility = item.get("utility_score", 1.0) * _temporal_decay(item.get("timestamp"), merge_now)
+        decayed_utility = _read_utility(item.get("utility_score", 1.0)) * _temporal_decay(item.get("timestamp"), merge_now)
         item["final_score"] = consensus_score * (0.7 + (decayed_utility * 0.3)) * recall_prior_multiplier(item)
         merged.append(item)
 
@@ -4579,6 +4614,137 @@ def _mark_expired(items: list, now: datetime) -> None:
         it["_expired"] = datetime.fromisoformat(norm.replace("Z", "+00:00")) < now
 
 
+def build_link_indexes() -> int:
+    """Build the replacement-link index on every DB that lacks it; returns how many
+    now have it. Idempotent, one DB at a time, and a failure skips that DB."""
+    from . import living_rank  # pylint: disable=import-outside-toplevel
+    ready = 0
+    for db in range(1, MAX_DB_COUNT + 1):
+        conn = None
+        try:
+            if not get_db_path(db).exists():
+                continue
+            conn = get_connection(db)
+            conn.execute(living_rank.LINK_INDEX_SQL)
+            conn.commit()
+            ready += 1
+        except (sqlite3.DatabaseError, OSError) as exc:
+            logger.warning("replacement-link index not built on DB %s: %s", db, exc)
+        finally:
+            if conn is not None:
+                conn.close()
+    return ready
+
+
+def _fill_kind_and_validity(items: list) -> None:
+    """Lanes select different columns: a vector-only row has no event_type and no
+    lane returns valid_until, so a DECISION read as plain and an expired
+    correction as live. One query per DB; a failure leaves rows as they were."""
+    by_db: dict = {}
+    for it in items:
+        if isinstance(it.get("_db_index"), int) and isinstance(it.get("id"), int):
+            by_db.setdefault(it["_db_index"], {})[it["id"]] = it
+    for db, rows in by_db.items():
+        conn = None
+        try:
+            conn = get_connection(db)
+            marks = ",".join("?" * len(rows))
+            for sid, kind, until in conn.execute(
+                    f"SELECT id, event_type, valid_until FROM shards WHERE id IN ({marks})", list(rows)):
+                rows[sid]["event_type"] = rows[sid].get("event_type") or kind
+                if until:
+                    rows[sid]["valid_until"] = until
+        except (sqlite3.DatabaseError, OSError) as exc:
+            logger.debug("kind and validity lookup skipped on DB %s: %s", db, exc)
+        finally:
+            if conn is not None:
+                conn.close()
+
+
+def _add_replacements(items: list, in_bounds, same_domain: bool, lead: bool, include_research: bool,
+                      clock: datetime) -> None:
+    """Resolve replacement links for the fused candidates, appending any missing
+    replacement in place. The caller's filters and an explicit domain bind a
+    replacement exactly as they bind a match. A lookup failure leaves the
+    candidates as they were: a derived signal must never break recall.
+
+    ``clock`` is the time the question is asked about, so a replacement that was
+    valid then counts then. Kinds held out of default recall (bulk research) never
+    replace agent memory unless the caller opted in to them."""
+    from . import living_rank  # pylint: disable=import-outside-toplevel
+    if not items:
+        return
+    held_out = set() if include_research else set(bulk_ingest_event_types())
+    links: dict = {}
+    node = _capture_machine()
+    for db in range(1, MAX_DB_COUNT + 1):
+        conn = None
+        try:
+            if not get_db_path(db).exists():
+                continue
+            conn = get_connection(db)
+            # INDEXED BY: without the index this is a full scan, so skip instead.
+            for row in conn.execute(f"SELECT id, title, tags FROM shards INDEXED BY {living_rank.LINK_INDEX} "
+                                    f"WHERE {living_rank.LINK_PREDICATE}"):
+                for target, whole, pinned in living_rank.links_in(dict(row), node):
+                    links.setdefault(target, []).append(((db, row["id"]), whole, pinned))
+        except (sqlite3.DatabaseError, OSError) as exc:
+            logger.debug("replacement links skipped on DB %s: %s", db, exc)
+        finally:
+            if conn is not None:
+                conn.close()
+    if not links:
+        return
+
+    def load(key):
+        conn = None
+        try:
+            conn = get_connection(key[0])
+            row = conn.execute("SELECT * FROM shards WHERE id = ?", (key[1],)).fetchone()
+        except (sqlite3.DatabaseError, OSError):
+            return None
+        finally:
+            if conn is not None:
+                conn.close()
+        if row is None:
+            return None
+        item = hydrate(dict(row))
+        item.pop("embedding", None)  # raw bytes: no use here, and a hit must stay JSON-safe
+        item["_db_index"] = key[0]
+        return item
+
+    neighbour_cache: dict = {}
+
+    def neighbours(key):
+        if key not in neighbour_cache:
+            conn = None
+            try:
+                conn = get_connection(key[0])
+                neighbour_cache[key] = [dict(r) for r in conn.execute(
+                    "SELECT id, title, content FROM shards WHERE id BETWEEN ? AND ?",
+                    (key[1] - living_rank.CONTROL_SPAN, key[1] + living_rank.CONTROL_SPAN))]
+            except (sqlite3.DatabaseError, OSError):
+                neighbour_cache[key] = []
+            finally:
+                if conn is not None:
+                    conn.close()
+        return neighbour_cache[key]
+
+    def admissible(new: dict, old: dict) -> bool:
+        if same_domain and new.get("domain_key") != old.get("domain_key"):
+            return False
+        return bool(in_bounds([new]))
+
+    def may_replace(new: dict) -> bool:
+        return str(new.get("event_type") or "").upper() not in held_out
+
+    try:
+        items.extend(living_rank.resolve(items, links, load, admissible, clock, lead,
+                                         neighbours, may_replace))
+    except Exception as exc:  # pylint: disable=broad-except
+        logger.warning("replacement links skipped: %s: %s", type(exc).__name__, exc)
+
+
 def _learned_times(items: list) -> dict:
     """(db, id) -> learned_utc for fused candidates, one query per DB."""
     by_db: dict = {}
@@ -4637,6 +4803,7 @@ def retrieve(query: str, limit: int = 3, query_embedding: Optional[List[float]] 
     When NOUGEN_RERANK=1, a cross-encoder reranks the top RRF candidates (Stage 2).
     """
     import concurrent.futures
+    from . import living_rank  # pylint: disable=import-outside-toplevel
 
     guard = recall_memory_guard_enabled()
     if guard:
@@ -4790,8 +4957,21 @@ def retrieve(query: str, limit: int = 3, query_embedding: Optional[List[float]] 
                                                 x.get("_db_index", 0),
                                                 x.get("id", 0)))
 
-    if filtering:
-        all_results = _apply_filters(all_results, scope, as_of, event_after, event_before)
+    def in_bounds(rows: list) -> list:
+        return _apply_filters(rows, scope, as_of, event_after, event_before) if filtering else rows
+
+    all_results = in_bounds(all_results)
+
+    # What stopped being true: find shards a newer one replaces, and bring in the
+    # replacement when only the old wording matched the question.
+    wants_history = living_rank.asks_for_history(query)
+    # An as-of question is judged by the clock it asks about, not by today's.
+    asked_at = (_to_dt(as_of, end_of_day=True) if as_of else None) or datetime.now(timezone.utc)
+    if any(living_rank.on(part) for part in ("supersession", "fade", "length")):
+        _fill_kind_and_validity(all_results)
+    if living_rank.on("supersession"):
+        _add_replacements(all_results, in_bounds, explicit_domain and domain_key != "*", not wants_history,
+                          include_research, asked_at)
 
     # Stage 2: cross-encoder rerank the top RRF candidates (no-op unless enabled).
     if RERANK_ENABLED:
@@ -4812,24 +4992,34 @@ def retrieve(query: str, limit: int = 3, query_embedding: Optional[List[float]] 
 
     # One reference clock for the whole scoring pass (see _temporal_decay).
     score_now = datetime.now(timezone.utc)
-    _mark_expired(all_results, score_now)
-    for item in all_results:
+    _mark_expired(all_results, asked_at)
+    densities = sorted(float(d) for it in all_results if (d := it.get("density_score")) is not None)
+    typical_density = densities[len(densities) // 2] if densities else 1.0
+    # A cross-encoder score already is a match strength; do not second-guess it.
+    strengths = (living_rank.match_strengths(all_results, query, _recall_min_sim() or 0.0)
+                 if living_rank.on("match") and not RERANK_ENABLED else [1.0] * len(all_results))
+    for item, strength in zip(all_results, strengths):
         raw_rel = item.get("rerank_score", item.get("final_score", 0.5))
         if min_rel >= 0 and max_rel > 0:
             # Ratio-to-max preserves relative proximity for non-negative RRF/rerank scores
             # so a small rank gap cannot stretch into a 10x cliff and evict older shards
             # (relevance=0.1 * decay=0.1 * density<1.0 < 0.01).
-            relevance = 0.1 + 0.9 * (raw_rel / max_rel)
+            relevance = 0.1 + 0.9 * (raw_rel / max_rel) * strength
         elif rel_span > 0:
             relevance = 0.1 + 0.9 * ((raw_rel - min_rel) / rel_span)
         else:
             relevance = 1.0 if raw_rel > 0 else 0.5
 
-        decay = _temporal_decay(item.get("timestamp"), score_now)
+        if living_rank.on("fade"):
+            decay = 1.0 if wants_history else living_rank.fade(item, score_now)
+        else:
+            decay = _temporal_decay(item.get("timestamp"), score_now)
         density = float(item.get("density_score") if item.get("density_score") is not None else 1.0)
 
         # Elevated tripartite utility formulation:
-        u_shard = (1.0 * relevance) * decay * max(0.25, density)
+        guard_len = (living_rank.length_guard(item, density, typical_density) if living_rank.on("length")
+                     else max(0.25, density))
+        u_shard = (1.0 * relevance) * decay * guard_len
         item["utility_score_tripartite"] = u_shard
         scored_results.append(item)
     
@@ -4856,6 +5046,9 @@ def retrieve(query: str, limit: int = 3, query_embedding: Optional[List[float]] 
     for item in scored_results:
         item["_token_exact"] = bool(
             token_mode and (qtok in str(item.get("title") or "") or qtok in str(item.get("content") or "")))
+    gate_replaced = living_rank.on("supersession") and not wants_history
+    if gate_replaced:
+        living_rank.settle(scored_results, "utility_score_tripartite")
     scored_results.sort(
         key=lambda x: (not (x["_title_exact"] or x["_token_exact"]), bool(x.get("_expired")),
                        -x["utility_score_tripartite"], x.get("_db_index", 0), x.get("id", 0)))
@@ -4877,6 +5070,8 @@ def retrieve(query: str, limit: int = 3, query_embedding: Optional[List[float]] 
                           for it in scored_results)
             floor = min_sim if lexical else _recall_min_sim_alone(min_sim)
             candidates = [it for it in scored_results if _has_match_evidence(it, floor, lexical)]
+        if gate_replaced:
+            candidates = living_rank.drop_replaced(candidates)
         if len(candidates) > limit:
             cutoff = len(candidates) // 2
             surviving = candidates[:max(limit, cutoff)]
@@ -4890,6 +5085,12 @@ def retrieve(query: str, limit: int = 3, query_embedding: Optional[List[float]] 
     else:
         surviving = []
         
+    if living_rank.on("federation"):
+        # The order below is for the reader; this one is the ranking. It leaves the
+        # node with the row and tells a merge downstream to keep this order, so with
+        # the part switched off it is absent and every merge ranks as it used to.
+        for place, item in enumerate(surviving):
+            item["_rank"] = place
     # Lost in the Middle Mitigation (interleave)
     reordered = lost_in_the_middle_reorder(surviving[:limit])
     return reordered
