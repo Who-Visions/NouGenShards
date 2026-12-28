@@ -1,5 +1,6 @@
 """The real-vault comparison must leave the vault alone and hold on a loss."""
 import hashlib
+import socket
 import sqlite3
 import sys
 from pathlib import Path
@@ -72,3 +73,57 @@ def test_live_mode_cannot_write_and_needs_no_index(tmp_path, monkeypatch):
         opened.close()
     with pytest.raises(sqlite3.OperationalError):
         sqlite3.connect(tmp_path / "not-there.db")
+
+
+def _run(n=50, recall=0.8, asked=50, incomplete=0):
+    return {"known": {"n": n, "recall@5": recall, "mrr": recall}, "asked": asked, "incomplete": incomplete}
+
+
+@pytest.mark.parametrize("run, reasons", [
+    (_run(), 0),
+    (_run(recall=0.0), 1),       # both orders find nothing: equal, and worthless
+    (_run(n=10), 1),
+    ({"known": {}, "asked": 50, "incomplete": 50}, 2),
+    (_run(incomplete=6), 1),
+])
+def test_a_run_that_proves_nothing_does_not_pass(run, reasons):
+    assert len(check.unproven(run)) == reasons
+
+
+def test_questions_never_leave_this_machine(monkeypatch):
+    from nougen_shards import embedding_backfill
+    dialled = []
+    monkeypatch.setattr(socket.socket, "connect", lambda self, address: dialled.append(address))
+    monkeypatch.setattr(socket.socket, "connect_ex", lambda self, address: dialled.append(address))
+    monkeypatch.setenv("HTTPS_PROXY", "http://127.0.0.1:9")
+    monkeypatch.setenv("NO_PROXY", "")
+    monkeypatch.setenv("NOUGEN_QUERY_EMBED", "1")
+    monkeypatch.setattr(embedding_backfill, "ollama_host", lambda: "http://192.0.2.10:11434")
+    check.stay_on_this_machine()
+    assert check.os.environ["NOUGEN_QUERY_EMBED"] == "0" and "HTTPS_PROXY" not in check.os.environ
+    with socket.socket() as s:
+        for address in (("192.0.2.10", 11434), ("embed.example", 443), ("10.0.0.5", 80)):
+            with pytest.raises(ConnectionRefusedError):
+                s.connect(address)
+        s.connect(("127.0.0.1", 11434))
+    assert dialled == [("127.0.0.1", 11434)]
+
+
+def test_sensitive_and_encrypted_shards_are_never_asked_about(tmp_path):
+    core = _Core(tmp_path)
+    conn = sqlite3.connect(core.get_db_path(1))
+    conn.execute("CREATE TABLE shards(id INTEGER PRIMARY KEY, title TEXT, content TEXT, tags TEXT, "
+                 "event_type TEXT, enc INTEGER, sensitivity TEXT)")
+    rows = [("parcel scanner channel", "normal", 0, ""), ("parcel scanner channel moved", "normal", 0, 1),
+            ("clinic visit reminder", "private", 0, ""), ("clinic visit reminder moved", "normal", 0, 3),
+            ("garage door schedule", "normal", 0, ""), ("garage door schedule moved", "private", 0, 5),
+            ("locker shelf number", "normal", 1, ""), ("locker shelf number moved", "normal", 0, 7)]
+    for title, sensitivity, enc, target in rows:
+        conn.execute("INSERT INTO shards(title, content, tags, event_type, enc, sensitivity) VALUES(?,?,?,?,?,?)",
+                     (title, title, f'["supersedes:{target}@db1"]' if target else "[]", "KNOWLEDGE", enc, sensitivity))
+    conn.commit()
+    conn.close()
+    core.get_connection = lambda i: sqlite3.connect(core.get_db_path(i))
+    core._capture_machine = lambda: "here"
+    core.MAX_DB_COUNT = 1
+    assert check.replaced_pairs(core, 9, 1) == [("channel parcel scanner", "2@1", "1@1")]

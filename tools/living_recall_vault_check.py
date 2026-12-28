@@ -18,7 +18,14 @@ a busy machine slows both alike. Two sets, sampled with a fixed seed:
   old shard has more authority, since there the old one is meant to win. (The title typed exactly is
   a request for that very shard, and both orders answer it with the old one.)
 
-Prints scores, latency and HOLD or OK. No title, body or query is printed.
+Prints scores, latency and one of three words. No title, body or query is printed, and
+none can leave the machine: connections to anything but this machine are refused.
+
+* OK: nothing people can find today is lost.
+* HOLD: something is.
+* INCONCLUSIVE: the run proves nothing, because too few questions were asked, too many
+  came from a sweep with a failed lane, or the old order found too little itself. Treat
+  it like HOLD. A vault with no replaced pairs can still pass; the output says so.
 """
 from __future__ import annotations
 
@@ -28,11 +35,13 @@ import json
 import os
 import random
 import re
+import socket
 import sqlite3
 import sys
 import tempfile
 import time
 from pathlib import Path
+from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
 for _p in (str(ROOT / "src"), str(ROOT / "tools")):
@@ -43,6 +52,10 @@ import recall_eval as ev  # noqa: E402
 
 MAX_LOSS = 0.01        # known-item recall@5 or MRR may not fall by more than this
 MAX_SLOWDOWN = 1.5     # p95 latency, living against old
+MIN_KNOWN = 40           # known-item questions left after incomplete sweeps are dropped
+MIN_BASELINE = 0.3       # recall@5 the old order must reach, or there is nothing to lose
+MAX_INCOMPLETE = 0.1     # share of questions a failed lane may spoil
+NORMAL = "COALESCE(enc, 0) = 0 AND COALESCE(sensitivity, 'normal') = 'normal'"  # as recall_eval.build
 MIN_SHARED = 0.5       # share of the old title's words the new shard must repeat: a link can name another node's row
 
 
@@ -80,14 +93,15 @@ def replaced_pairs(core, n: int, seed: int) -> list:
     pairs = []
     try:
         for db, conn in conns.items():
-            rows = conn.execute("SELECT id, title, tags, event_type FROM shards WHERE COALESCE(enc, 0) = 0 AND "
-                                "(tags LIKE '%supersedes:%' OR title LIKE 'Correction to shard%')").fetchall()
+            rows = conn.execute("SELECT id, title, tags, event_type FROM shards "
+                                f"WHERE {NORMAL} AND (tags LIKE '%supersedes:%' "
+                                "OR title LIKE 'Correction to shard%')").fetchall()
             for sid, title, tags, kind in rows:
                 rank = living_rank.authority({"tags": tags, "event_type": kind})
                 for key, _whole, _pinned in living_rank.links_in({"title": title, "tags": tags}, node):
                     if key[0] not in conns or key == (db, sid):
                         continue
-                    old = conns[key[0]].execute("SELECT title, tags, event_type FROM shards WHERE id = ?",
+                    old = conns[key[0]].execute(f"SELECT title, tags, event_type FROM shards WHERE id = ? AND {NORMAL}",
                                                 (key[1],)).fetchone()
                     if not old or rank < living_rank.authority({"tags": old[1], "event_type": old[2]}):
                         continue
@@ -102,6 +116,34 @@ def replaced_pairs(core, n: int, seed: int) -> list:
             conn.close()
     random.Random(seed).shuffle(pairs)
     return pairs[:n]
+
+
+def stay_on_this_machine() -> None:
+    """Refuse every connection that is not loopback: the questions are vault text, and an
+    embedding or rerank endpoint may be set to another machine. No proxy, for the same reason."""
+    from nougen_shards import embedding_backfill
+    for name in [n for n in os.environ if n.lower().endswith("_proxy")]:
+        os.environ.pop(name)
+    os.environ["NO_PROXY"] = "*"
+
+    def local(address) -> bool:
+        if not isinstance(address, tuple):
+            return True  # a unix socket
+        host = str(address[0]).lower()
+        return host in ("localhost", "::1", "::ffff:127.0.0.1") or host.startswith("127.")
+
+    def guard(real):
+        def connect(self, address):
+            if not local(address):
+                raise ConnectionRefusedError("the vault check talks to this machine only")
+            return real(self, address)
+        return connect
+    socket.socket.connect = guard(socket.socket.connect)
+    socket.socket.connect_ex = guard(socket.socket.connect_ex)
+    host = urlsplit(embedding_backfill.ollama_host()).hostname or ""
+    if not local((host, 0)):
+        os.environ["NOUGEN_QUERY_EMBED"] = "0"
+    print("query embeddings:", "this machine" if os.environ.get("NOUGEN_QUERY_EMBED", "1") != "0" else "off")
 
 
 def open_read_only(core) -> None:
@@ -143,29 +185,58 @@ def compare(golden: dict, pairs: list, k: int) -> tuple:
     """(old, living) reports over the same questions."""
     from nougen_shards import federation
     lat, tiers, first = {0: [], 1: []}, {0: {}, 1: {}}, {0: 0, 1: 0}
+    skipped, asked = 0, 0
 
     def ask(q, living):
         if living:
             os.environ.pop("NOUGEN_LIVING_RANK", None)
         else:
             os.environ["NOUGEN_LIVING_RANK"] = "0"
+        sweep: dict = {}
         t0 = time.perf_counter()
-        hits = federation.federated_retrieve(q, limit=k, domain_key="*")
-        lat[living].append((time.perf_counter() - t0) * 1000)
+        hits = federation.federated_retrieve(q, limit=k, domain_key="*", sweep_report=sweep)
+        ms = (time.perf_counter() - t0) * 1000
         gc.collect()  # recall's worker connections sit in reference cycles; macOS allows few open files
-        return [f"{h.get('id')}@{h.get('_db_index')}" for h in hits]
-    for i, item in enumerate(golden["queries"]):
-        for living in ((0, 1) if i % 2 else (1, 0)):
-            tiers[living].setdefault(item["tier"], []).append(
-                ev.score_query(ask(item["query"], living), item["relevant"], k))
-    for i, (q, new, old) in enumerate(pairs):
-        for living in ((0, 1) if i % 2 else (1, 0)):
-            ranked = ask(q, living)
-            first[living] += new in ranked and (old not in ranked or ranked.index(new) < ranked.index(old))
+        return [f"{h.get('id')}@{h.get('_db_index')}" for h in hits], ms, not sweep.get("errored")
+
+    def both(q):
+        """Answers for (old, living), or None when a lane failed in either."""
+        nonlocal skipped, asked
+        got = {living: ask(q, living) for living in ((0, 1) if asked % 2 else (1, 0))}
+        asked += 1
+        if not (got[0][2] and got[1][2]):
+            skipped += 1
+            return None
+        for m in (0, 1):
+            lat[m].append(got[m][1])
+        return got[0][0], got[1][0]
+    for item in golden["queries"]:
+        ranked = both(item["query"])
+        for m in (0, 1) if ranked else ():
+            tiers[m].setdefault(item["tier"], []).append(ev.score_query(ranked[m], item["relevant"], k))
+    scored = 0
+    for q, new, old in pairs:
+        ranked = both(q)
+        scored += bool(ranked)
+        for m in (0, 1) if ranked else ():
+            r = ranked[m]
+            first[m] += new in r and (old not in r or r.index(new) < r.index(old))
     return tuple({"known": ev.aggregate([s for t in tiers[m].values() for s in t]),
                   "by_tier": {t: ev.aggregate(s) for t, s in tiers[m].items()},
-                  "pairs_new_first": first[m], "pairs": len(pairs),
+                  "pairs_new_first": first[m], "pairs": scored, "asked": asked, "incomplete": skipped,
                   "latency_ms": ev._latency_summary(lat[m])} for m in (0, 1))
+
+
+def unproven(old: dict) -> list:
+    """Reasons the run cannot be used as a gate, whatever it says."""
+    n, why = int(old["known"].get("n") or 0), []
+    if n < MIN_KNOWN:
+        why.append(f"only {n} known-item questions could be scored, {MIN_KNOWN} needed")
+    elif old["known"]["recall@5"] < MIN_BASELINE:
+        why.append(f"the old order finds only {old['known']['recall@5']:.3f} in its top 5")
+    if old["incomplete"] > MAX_INCOMPLETE * max(1, old["asked"]):
+        why.append(f"{old['incomplete']} of {old['asked']} questions had a failed lane")
+    return why
 
 
 def verdict(old: dict, new: dict) -> list:
@@ -194,6 +265,7 @@ def main(argv=None) -> int:
     a = ap.parse_args(argv)
     from nougen_shards import core
     os.environ["NOUGEN_LOCAL_ONLY"] = "1"
+    stay_on_this_machine()
     folder = a.copy_to or a.use_copy
     if a.live:
         open_read_only(core)
@@ -215,17 +287,23 @@ def main(argv=None) -> int:
     pairs = replaced_pairs(core, a.pairs, a.seed)
     compare({"queries": golden["queries"][:4]}, [], a.k)  # warm caches and any model
     old, new = compare(golden, pairs, a.k)
-    for name, r in (("old", old), ("living", new)):
+    for name, r in (("old", old), ("living", new)) if old["known"].get("n") else ():
         print(f"{name:7} known n={r['known']['n']} recall@1={r['known']['recall@1']:.3f} "
               f"recall@5={r['known']['recall@5']:.3f} mrr={r['known']['mrr']:.3f} | "
               f"new first {r['pairs_new_first']}/{r['pairs']} | ms {r['latency_ms']}")
         for tier, d in r["by_tier"].items():
             print(f"        {tier:6} recall@1={d['recall@1']:.3f} recall@5={d['recall@5']:.3f} mrr={d['mrr']:.3f}")
-    why = verdict(old, new)
+    gaps = unproven(old)
+    why = [] if gaps else verdict(old, new)
+    word = "INCONCLUSIVE" if gaps else "HOLD" if why else "OK"
     if a.out:
-        a.out.write_text(json.dumps({"old": old, "living": new, "hold": why}, indent=1), encoding="utf-8")
-    print("HOLD: " + "; ".join(why) if why else "OK: no worse than the old order on this vault")
-    return 1 if why else 0
+        a.out.write_text(json.dumps({"verdict": word, "why": gaps or why, "old": old, "living": new}, indent=1),
+                         encoding="utf-8")
+    print(f"asked {old['asked']}, left out for a failed lane {old['incomplete']}")
+    if not old["pairs"]:
+        print("replaced pairs: none in this vault, so putting the new one first was not measured")
+    print(f"{word}: " + ("; ".join(gaps or why) or "no worse than the old order on this vault"))
+    return {"OK": 0, "HOLD": 1, "INCONCLUSIVE": 2}[word]
 
 
 if __name__ == "__main__":
