@@ -47,7 +47,7 @@ import urllib.error
 import urllib.request
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
 from . import endpoints
 from . import roundtable as rt
@@ -1059,9 +1059,13 @@ def load_job(job_id: str, root: Optional[Path] = None) -> Job:
     return Job(**d)
 
 
+def _box() -> str:
+    return os.environ.get("NOUGEN_NODE_NAME") or socket.gethostname().split(".")[0]
+
+
 def trckr_turns(job: Job, steps: Sequence[Step]) -> List[dict]:
     """One Trckr row per model served. The rank is in the lane, the job is the session."""
-    box = re.sub(r"[^\w.-]", "-", os.environ.get("NOUGEN_NODE_NAME") or socket.gethostname().split(".")[0])
+    box = re.sub(r"[^\w.-]", "-", _box())
     rows = []
     for n, s in enumerate(steps):
         for k, u in enumerate(s.usages):
@@ -1074,14 +1078,41 @@ def trckr_turns(job: Job, steps: Sequence[Step]) -> List[dict]:
     return rows
 
 
+_KEY = "TRCKR_INGEST_KEY"
+_KEY_CLIENTS = ("_CHAIN", "_CLAUDE_CODE", "")
+
+
+def _own_key_names(names: Iterable[str]) -> List[str]:
+    """The names that belong to this machine, best first: `TRCKR_INGEST_KEY_<machine>` and then nothing or a
+    client below. A vault can hold other machines' keys too, and using one would file this spend under the
+    wrong machine, so anything else after the machine is taken as part of another machine's name."""
+    def flat(s: str) -> str:
+        return re.sub(r"[^A-Z0-9]", "", s.upper())
+    me, own = flat(_box()), []
+    for name in names:
+        rest = name.upper().removeprefix(_KEY + "_")
+        if not me or rest == name.upper():
+            continue
+        for rank, client in enumerate(_KEY_CLIENTS):
+            if rest.endswith(client) and flat(rest.removesuffix(client)) == me:
+                own.append((rank, name))
+                break
+    return [name for _, name in sorted(own)]
+
+
 def _trckr_key() -> str:
-    if os.environ.get("TRCKR_INGEST_KEY"):
-        return os.environ["TRCKR_INGEST_KEY"]
+    for name in (_KEY, *_own_key_names(os.environ)):
+        if os.environ.get(name):
+            return os.environ[name]
     try:
         from . import keymaker
-        return keymaker.get_secret("TRCKR_INGEST_KEY") or ""
+        for name in (_KEY, *_own_key_names(keymaker.list_providers())):
+            key = keymaker.get_secret(name)
+            if key:
+                return key
     except Exception:  # no vault on this machine
-        return ""
+        pass
+    return ""
 
 
 def log_trckr(job: Job, steps: Sequence[Step], post: Callable[..., Any] = _http_json) -> str:
@@ -1094,7 +1125,7 @@ def log_trckr(job: Job, steps: Sequence[Step], post: Callable[..., Any] = _http_
         return "TRCKR_URL is not set"
     key = _trckr_key()
     if not key:
-        return "no TRCKR_INGEST_KEY here"
+        return f"no {_KEY} or {_KEY}_<this machine> here"
     try:
         res = post(base + "/v1/turns", body={"turns": rows}, key=key)
     except (OSError, ValueError) as e:
@@ -1123,7 +1154,9 @@ def capture_shard(job: Job, add: Optional[Callable[[str], None]] = None) -> str:
         if add:
             add(body)
             return ""
-        p = subprocess.run(["nougen", "add", "--stdin", "--tags", "model-ladder,chain"], input=body, text=True,
+        # This Python, not `nougen`: on Windows that name is a .cmd file, which cannot be started this way.
+        p = subprocess.run([sys.executable, "-P", "-m", "nougen_shards.cli", "add", "--stdin", "--tags",
+                            "model-ladder,chain"], input=body, text=True,
                            capture_output=True, timeout=60, encoding="utf-8")
         return "" if p.returncode == 0 else (p.stderr or p.stdout).strip()[:200]
     except (OSError, subprocess.SubprocessError) as e:

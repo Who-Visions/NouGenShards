@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import inspect
 import json
+import os
 import re
 import subprocess
 import sys
@@ -757,6 +758,36 @@ def test_trckr_rows_carry_rank_model_tokens_and_no_ask(monkeypatch):
     assert len({r["request_id"] for r in rows}) == 2 and "private ask" not in json.dumps(rows)
 
 
+@pytest.mark.parametrize("box, ends, want", [
+    ("Box-1", ["OTHER_CLAUDE_CODE", "BOX1_CLAUDE_CODE"], "BOX1_CLAUDE_CODE"),
+    ("Box-1", ["BOX_1_CODEX", "BOX_1_CLAUDE_CODE"], "BOX_1_CLAUDE_CODE"),
+    ("Box-1", ["BOX1_CLAUDE_CODE", "BOX1_CHAIN"], "BOX1_CHAIN"),
+    ("Box-1", ["BOX1_CLAUDE_CODE", ""], ""),
+    ("box1", ["BOX1"], "BOX1"),
+    ("Box-1", ["BOX12_CLAUDE_CODE", "OTHER_BOX1", "BOX_1_CODEX"], None),
+    # Another machine whose name starts with this one's.
+    ("box", ["BOX_2_CLAUDE_CODE", "BOX_2"], None),
+    ("mac", ["MAC_MINI_CLAUDE_CODE", "MAC_MINI"], None),
+    ("blade", ["BLADE_1TB_CLAUDE_CODE", "BLADE1TB_CHAIN"], None),
+    ("--", ["_CLAUDE_CODE"], None),
+])
+@pytest.mark.parametrize("where", ["env", "vault"])
+def test_the_key_is_this_machines_own_and_never_another_ones(box, ends, want, where, monkeypatch):
+    from nougen_shards import keymaker
+    # Put together here, because a secret scan reads a written-out list of these names as keys.
+    full = {end: "_".join(filter(None, [chain._KEY, end])) for end in ends}
+    for name in [n for n in os.environ if n.upper().startswith(chain._KEY)]:
+        monkeypatch.delenv(name)
+    monkeypatch.setenv("NOUGEN_NODE_NAME", box)
+    vault = {name: "value " + end for end, name in full.items()} if where == "vault" else {}
+    monkeypatch.setattr(keymaker, "list_providers", lambda: list(vault))
+    monkeypatch.setattr(keymaker, "get_secret", vault.get)
+    if where == "env":
+        for end, name in full.items():
+            monkeypatch.setenv(name, "value " + end)
+    assert chain._trckr_key() == ("" if want is None else "value " + want)
+
+
 def test_a_record_that_does_not_land_says_so(monkeypatch):
     monkeypatch.delenv("TRCKR_INGEST_KEY", raising=False)
     monkeypatch.setenv("TRCKR_URL", "https://trckr.example")
@@ -771,6 +802,19 @@ def test_shard_names_the_path_and_the_reason_but_not_the_work():
     assert chain.capture_shard(job, got.append) == ""
     assert "mentor unsure (unsure)" in got[0] and "cannot tell" not in got[0]
     assert "private ask" not in got[0] and "secret draft" not in got[0]
+
+
+def test_the_shard_is_saved_without_a_nougen_command_on_the_path(tmp_path, monkeypatch):
+    src = str(Path(chain.__file__).resolve().parents[1])
+    monkeypatch.setenv("PYTHONPATH", src)
+    monkeypatch.setenv("NOUGEN_VAULT_DIR", str(tmp_path / "vault"))
+    monkeypatch.setenv("PATH", str(tmp_path))
+    monkeypatch.chdir(tmp_path)
+    seen, real = [], subprocess.run
+    monkeypatch.setattr(subprocess, "run", lambda cmd, **kw: seen.append(cmd) or real(
+        [*cmd[:4], "--help"], **kw))  # the same program, without writing to a vault
+    assert chain.capture_shard(chain.run_chain(job_of(), caller([], scout="a", mentor=READY))) == ""
+    assert seen[0][0] == sys.executable and seen[0][4:6] == ["add", "--stdin"]
 
 
 def test_shard_never_holds_what_a_check_printed():
