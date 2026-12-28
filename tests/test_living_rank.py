@@ -1,0 +1,269 @@
+"""Living cheat sheet ranking: current facts first, history kept, rulings safe."""
+import json
+import sys
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import pytest
+
+from nougen_shards import core, federation, living_rank as lr
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+import living_recall_eval as living_eval  # noqa: E402
+
+NOW = datetime.now(timezone.utc)
+DOMAIN = "living-rank-test"
+OLD = "The parcel scanner uses channel four. The parcel scanner channel is set on the parcel scanner base."
+NEW = "Scanner moved to channel nine after the interference; set it on the base unit."
+Q = "which channel does the parcel scanner use"
+
+
+@pytest.fixture
+def vault(tmp_path):
+    with living_eval.isolated_vault(core, tmp_path):
+        yield tmp_path
+
+
+def put(title, content, age=0.0, kind="KNOWLEDGE", tags=(), domain=DOMAIN, **kw):
+    res = core.capture(kind, title, content, tags=list(tags), domain_key=domain,
+                       original_timestamp=(NOW - timedelta(days=age)).isoformat(), **kw)
+    assert res["captured"], res
+    return f"{res['shard_id']}@db{res['db_index']}"
+
+
+def ask(q=Q, limit=5, **kw):
+    kw.setdefault("domain_key", DOMAIN)
+    hits = core.retrieve(q, limit=limit, **kw)
+    return sorted(hits, key=lambda h: h["_rank"])
+
+
+def refs(hits):
+    return [f"{h['id']}@db{h['_db_index']}" for h in hits]
+
+
+# --- replacement ------------------------------------------------------------
+def test_replacement_leads_and_the_old_shard_leaves_the_answer(vault):
+    old = put("Parcel scanner channel", OLD, 20)
+    new = put("Scanner change", NEW, 2, tags=[f"supersedes:{old}"])
+    hits = ask()
+    assert refs(hits)[0] == new and old not in refs(hits)
+    assert hits[0]["supersedes"] == [old]
+
+
+def test_replacement_is_brought_in_when_only_the_old_wording_matched(vault):
+    old = put("Parcel scanner channel", OLD, 20)
+    new = put("Reader change", "Base unit set to nine after the interference, channel retired.", 2,
+              tags=[f"supersedes:{old}"])
+    assert refs(ask("parcel scanner", limit=1)) == [new]
+
+
+def test_nothing_is_deleted_or_rewritten(vault):
+    old = put("Parcel scanner channel", OLD, 20)
+    sid, db = (int(x) for x in old.split("@db"))
+    before = {k: v for k, v in core.get_shard_by_id(sid, db).items() if k != "access_count"}
+    put("Scanner change", NEW, 2, tags=[f"supersedes:{old}"])
+    ask()
+    assert {k: v for k, v in core.get_shard_by_id(sid, db).items() if k != "access_count"} == before
+
+
+def test_history_and_as_of_questions_still_return_the_old_shard(vault):
+    old = put("Parcel scanner channel", OLD, 20)
+    new = put("Scanner change", NEW, 2, tags=[f"supersedes:{old}"])
+    past = refs(ask("which channel did the parcel scanner previously use"))
+    assert past[0] == old and new in past
+    bounded = refs(ask(event_before=(NOW - timedelta(days=10)).isoformat()))
+    assert bounded == [old]
+
+
+def test_exact_title_still_finds_a_replaced_shard(vault):
+    old = put("Parcel scanner channel", OLD, 20)
+    put("Scanner change", NEW, 2, tags=[f"supersedes:{old}"])
+    assert refs(ask("Parcel scanner channel"))[0] == old
+
+
+def test_title_correction_keeps_the_old_shard_just_below(vault):
+    old = put("Parcel scanner channel", OLD, 5)
+    new = put(f"Correction to shard {old}", NEW, 2)
+    got = refs(ask())
+    assert got[:2] == [new, old]
+
+
+def test_chain_resolves_to_the_newest_end(vault):
+    a = put("Parcel scanner channel", OLD, 30)
+    b = put("Scanner change one", "The scanner base unit is on channel six for the parcel desk.", 20, tags=[f"supersedes:{a}"])
+    c = put("Scanner change two", NEW, 2, tags=[f"supersedes:{b}"])
+    got = refs(ask())
+    assert got[0] == c and a not in got and b not in got
+
+
+@pytest.mark.parametrize("old_kw", [{"kind": "DECISION"}, {"tags": ["canon-lock"]}, {"kind": "CANON"}])
+def test_lower_authority_cannot_replace_a_ruling(vault, old_kw):
+    old = put("Parcel scanner channel", OLD, 60, **old_kw)
+    claim = put("Scanner change", NEW + " Which channel does the parcel scanner use: nine.", 1, tags=[f"supersedes:{old}"])
+    hits = ask()
+    assert refs(hits)[0] == old and claim in refs(hits)
+    assert hits[0]["supersede_conflict"] == [claim]
+
+
+def test_a_ruling_found_only_by_the_vector_lane_keeps_its_authority(vault, monkeypatch):
+    """Vector rows carry no event_type; the ruling must not read as a plain note."""
+    old = put("Reader base", "Channel four on the desk base unit, set after the interference.", 60, kind="DECISION")
+    claim = put("Parcel scanner note", NEW, 1, tags=[f"supersedes:{old}"])
+    sid, db = (int(x) for x in old.split("@db"))
+    row = {k: v for k, v in core.get_shard_by_id(sid, db).items()
+           if k in ("id", "timestamp", "title", "content", "utility_score", "tags", "domain_key")}
+    monkeypatch.setattr(core, "_vector_retrieve", lambda *a, **k: [dict(row, _db_index=db, _vec_sim=0.9, final_score=0.9)])
+    hits = ask("parcel scanner")
+    assert refs(hits)[0] == old and claim in refs(hits)
+
+
+def test_equal_authority_can_replace_a_ruling(vault):
+    old = put("Parcel scanner channel", OLD, 60, kind="DECISION")
+    new = put("Scanner ruling", NEW, 1, kind="DECISION", tags=[f"supersedes:{old}"])
+    assert refs(ask())[0] == new and old not in refs(ask())
+
+
+@pytest.mark.parametrize("why, kw", [
+    ("older than its target", {"age": 40}),
+    ("no longer valid itself", {"age": 2, "valid_until": "2020-01-01"}),
+    ("retracted", {"age": 2, "extra": ["retracted"]}),
+    ("different subject", {"age": 2, "content": "Lunch orders close at eleven, vegetarian trays first."}),
+    ("pinned to another node", {"age": 2, "suffix": "@some-other-node"}),
+])
+def test_a_link_that_does_not_check_out_changes_nothing(vault, why, kw):
+    old = put("Parcel scanner channel", OLD, 20)
+    kw = dict(kw)
+    tag = f"supersedes:{old}{kw.pop('suffix', '')}"
+    body = kw.pop("content", NEW)
+    put("Lunch" if body != NEW else "Scanner change", body, kw.pop("age"), tags=[tag] + kw.pop("extra", []), **kw)
+    hits = ask()
+    assert old in refs(hits), why
+    assert "superseded_by" not in next(h for h in hits if refs([h]) == [old])
+
+
+def test_explicit_domain_is_never_crossed_by_a_replacement(vault):
+    old = put("Parcel scanner channel", OLD, 20)
+    new = put("Scanner change", NEW, 2, tags=[f"supersedes:{old}"], domain="another-domain")
+    got = refs(ask())
+    assert old in got and new not in got
+
+
+def test_two_shards_naming_each_other_do_not_loop():
+    items = [{"id": 1, "_db_index": 1, "timestamp": "2026-01-01T00:00:00Z", "title": "scanner channel base", "content": OLD, "final_score": 1.0},
+             {"id": 2, "_db_index": 1, "timestamp": "2026-01-02T00:00:00Z", "title": "scanner channel base", "content": NEW, "final_score": 1.0}]
+    links = {(1, 1): [((1, 2), True)], (1, 2): [((1, 1), True)]}
+    lr.resolve(items, links, lambda k: None, lambda n, o: True, NOW)
+    assert items[0]["superseded_by"] == "2@db1" and "superseded_by" not in items[1]
+
+
+def test_link_lookup_uses_the_partial_index(vault):
+    old = put("Parcel scanner channel", OLD, 20)
+    conn = core.get_connection(int(old.split("@db")[1]))
+    try:
+        plan = " ".join(str(tuple(r)) for r in conn.execute(
+            f"EXPLAIN QUERY PLAN SELECT id, title, tags FROM shards INDEXED BY {lr.LINK_INDEX} WHERE {lr.LINK_PREDICATE}"))
+    finally:
+        conn.close()
+    assert lr.LINK_INDEX in plan
+
+
+def test_missing_index_skips_links_and_keeps_recall(vault):
+    old = put("Parcel scanner channel", OLD, 20)
+    put("Scanner change", NEW, 2, tags=[f"supersedes:{old}"])
+    for db in range(1, core.MAX_DB_COUNT + 1):
+        if core.get_db_path(db).exists():
+            conn = core.get_connection(db)
+            conn.execute(f"DROP INDEX IF EXISTS {lr.LINK_INDEX}")
+            conn.commit()
+            conn.close()
+    assert old in refs(ask())
+
+
+# --- fade, utility, length, match -------------------------------------------
+def test_fade_is_slower_for_each_step_of_authority_and_never_flat():
+    plain, ruling, lock = ({"title": "x"}, {"title": "x", "event_type": "DECISION"}, {"title": "x", "tags": ["canon-lock"]})
+    reading = {"title": "Tunnel check 21:05 EST"}
+    days = [lr.half_life_days(i) for i in (reading, plain, ruling, lock)]
+    assert days == sorted(days) and len(set(days)) == 4
+    stamp = {"timestamp": (NOW - timedelta(days=365)).isoformat()}
+    newer = {"timestamp": (NOW - timedelta(days=30)).isoformat()}
+    assert 0.9 < lr.fade(dict(lock, **stamp), NOW) < lr.fade(dict(lock, **newer), NOW)
+    assert lr.fade(dict(plain, **stamp), NOW) == 0.1
+
+
+def test_half_lives_and_authority_follow_the_environment(monkeypatch):
+    monkeypatch.setenv("NOUGEN_RECALL_HALF_LIFE_DAYS", "10")
+    monkeypatch.setenv("NOUGEN_RECALL_HALF_LIFE_RATIO", "3")
+    monkeypatch.setenv("NOUGEN_RECALL_EVENT_TYPE_WEIGHTS", "HOUSE_RULE:1.4,RUMOR:0.5")
+    assert lr.half_life_days({"event_type": "HOUSE_RULE", "title": ""}) == 30
+    assert lr.authority({"event_type": "RUMOR"}) == lr.MIRROR
+    assert lr.authority({"event_type": "DECISION"}) == lr.PLAIN
+
+
+@pytest.mark.parametrize("raw, want", [(50, 1.5), (-4, 0.5), (0, 0.5), (1, 1.0), (None, 1.0), ("junk", 1.0)])
+def test_utility_is_read_inside_the_band(raw, want):
+    assert lr.bounded_utility(raw) == want
+
+
+def test_marking_keeps_the_stored_counter(vault):
+    ref = put("Parcel scanner channel", OLD, 1)
+    sid, db = (int(x) for x in ref.split("@db"))
+    for _ in range(5):
+        core.mark_shard(sid, True, db)
+    assert core.get_shard_by_id(sid, db)["utility_score"] == 6.0
+
+
+def test_short_ruling_is_not_scored_below_typical_density():
+    assert lr.length_guard({"event_type": "DECISION"}, 0.03, 0.6) == 0.6
+    assert lr.length_guard({"event_type": "KNOWLEDGE"}, 0.03, 0.6) == 0.25
+
+
+def test_match_strength_weighs_rare_words_and_lets_either_lane_vouch():
+    pool = [{"title": "how the desk is run", "content": "how the day goes"},
+            {"title": "podcast intro", "content": "the podcast intro is nine seconds"},
+            {"title": "other words", "content": "no overlap", "_vec_sim": 0.85}]
+    got = lr.match_strengths(pool, "how is the podcast intro", 0.55)
+    assert got[1] > 2 * got[0] and got[2] == 1.0
+    assert lr.match_strengths([{"title": "a"}, {"title": "b"}], "zzz", 0.55) == [1.0, 1.0]
+
+
+def test_off_switch_restores_the_old_order(vault, monkeypatch):
+    old = put("Parcel scanner channel", OLD, 20)
+    put("Scanner change", NEW, 2, tags=[f"supersedes:{old}"])
+    monkeypatch.setenv("NOUGEN_LIVING_RANK", "0")
+    assert old in refs(ask())
+    assert not any(lr.on(p) for p in lr.PARTS)
+    monkeypatch.setenv("NOUGEN_LIVING_RANK", "fade,utility")
+    assert [p for p in lr.PARTS if lr.on(p)] == ["fade", "utility"]
+
+
+# --- the served path ----------------------------------------------------------
+def test_federation_does_not_reorder_what_retrieve_ranked(vault):
+    put("Parcel scanner channel", OLD, 200)
+    loud = put("Parcel scanner purchase", "The parcel scanner was bought used. Which channel it had is unknown.", 1, utility=60)
+    for i in range(6):
+        put(f"Scanner note {i}", f"Parcel desk note {i}: the scanner and its channel came up again, nothing decided.", i + 1)
+    local = refs(ask(limit=5))
+    served = refs(federation.federated_retrieve(Q, limit=5, domain_key=DOMAIN))
+    assert served == local and loud in refs(ask(limit=8))
+
+
+# --- the measured gate --------------------------------------------------------
+def test_eval_set_is_well_formed():
+    cases = living_eval.load_cases()
+    ids = [c["id"] for c in cases]
+    assert len(ids) == len(set(ids)) and {c["split"] for c in cases} == {"dev", "heldout"}
+    keys = {c["id"]: {s["k"] for s in c["shards"]} for c in cases}
+    for c in cases:
+        assert {c["want"], *c["below"], *c["present"], *c["absent"]} <= keys[c.get("reuse") or c["id"]]
+
+
+@pytest.mark.parametrize("path, floor", [("core", 0.75), ("federated", 0.74)])
+def test_living_recall_gate(monkeypatch, path, floor):
+    """Measured 2026-12-28: core 22/58 -> 46/58, federated 17/56 -> 44/56."""
+    monkeypatch.delenv("NOUGEN_LIVING_RANK", raising=False)
+    rep = living_eval.run(path, repeat=1)
+    detail = json.dumps(rep["failed"])
+    assert rep["overall"]["passed"] / rep["overall"]["n"] >= floor, detail
+    for kind in ("replaced", "title_correction", "authority", "history", "exact"):
+        assert rep["by_kind"][kind]["passed"] == rep["by_kind"][kind]["n"], detail
