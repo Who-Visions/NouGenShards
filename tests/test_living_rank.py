@@ -40,7 +40,7 @@ def pinned(ref):
 def ask(q=Q, limit=5, **kw):
     kw.setdefault("domain_key", DOMAIN)
     hits = core.retrieve(q, limit=limit, **kw)
-    return sorted(hits, key=lambda h: h["_rank"])
+    return sorted(hits, key=lambda h: h.get("_rank", 0))
 
 
 def refs(hits):
@@ -344,6 +344,7 @@ def test_off_switch_restores_the_old_order(vault, monkeypatch):
     monkeypatch.setenv("NOUGEN_LIVING_RANK", "0")
     assert old in refs(ask())
     assert not any(lr.on(p) for p in lr.PARTS)
+    assert not any("_rank" in h for h in core.retrieve(Q, limit=5, domain_key=DOMAIN))  # merges downstream rank as before
     monkeypatch.setenv("NOUGEN_LIVING_RANK", "fade,utility")
     assert [p for p in lr.PARTS if lr.on(p)] == ["fade", "utility"]
 

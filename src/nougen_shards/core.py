@@ -5085,8 +5085,12 @@ def retrieve(query: str, limit: int = 3, query_embedding: Optional[List[float]] 
     else:
         surviving = []
         
-    for place, item in enumerate(surviving):
-        item["_rank"] = place  # the order below is for the reader; this one is the ranking
+    if living_rank.on("federation"):
+        # The order below is for the reader; this one is the ranking. It leaves the
+        # node with the row and tells a merge downstream to keep this order, so with
+        # the part switched off it is absent and every merge ranks as it used to.
+        for place, item in enumerate(surviving):
+            item["_rank"] = place
     # Lost in the Middle Mitigation (interleave)
     reordered = lost_in_the_middle_reorder(surviving[:limit])
     return reordered
