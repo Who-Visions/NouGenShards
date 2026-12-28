@@ -36,14 +36,16 @@ dispatcher keeps anything up to about 300 lines on the small route.
 
 In a build the planner never reads a long context: above about 3,000 tokens (`NOUGEN_CHAIN_DIGEST_FROM`) the scout
 condenses it first. The mentor always builds from the whole context. A build with no `--check` is tested by the scout
-against the whole context and the plan, in parts when it is long, and every part has to pass. The scout can send it back, but its own text never becomes the answer.
+against the whole context and the plan, in parts when it is long, and every part has to pass. The scout can send it back, but its own text never becomes the answer. In
+parts, no single reading sees everything, so a name that is in none of them can be missed; give a long build a `--check`.
 
 This returns one answer. To have a model edit files in a repository, use `plan-exec` in NouGenClaude.
 
 ## When a job moves up
 
 1. An answer that fails a `--check` never passes, whatever a model says about it. If it fails with words around its
-   only code block and passes without them, the block is the answer.
+   only code block and passes without them, the block is the answer. That never happens with `cites`, where the
+   words are the answer.
 2. The mentor gets one more try when its own answer fails a check, or when its build is sent back. Then the master
    takes over. The master gets one more try at its own failed check on the judgement route.
 3. An unsure or shapeless review moves up.

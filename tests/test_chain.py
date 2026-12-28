@@ -172,6 +172,26 @@ def test_words_around_the_only_code_block_are_dropped_when_that_is_what_failed()
     assert chain.only_block(two) == "" and chain.only_block("no code") == ""
 
 
+@pytest.mark.parametrize("extra", [[], ["cmd:exit 0"]])
+def test_a_failed_citation_is_not_hidden_by_keeping_only_a_code_block(extra, tmp_path):
+    (tmp_path / "a.py").write_text("one\ntwo\n")
+    bad = "Report. CRITICAL: data loss at a.py:99.\n```\nseen at a.py:1\n```\nDo not ship."
+    checks = [f"cites:{tmp_path}", *extra]
+    assert chain.run_checks(chain.only_block(bad), checks, unsandboxed=True) == []  # the block alone would pass
+    job = chain.run_chain(job_of("x", kind="audit", checks=checks), caller([], master=bad))
+    assert job.outcome == "dragon required" and job.answer == bad and "no line 99" in job.failures[0]
+
+
+@pytest.mark.parametrize("family", ["haiku", "sonnet", "opus"])
+def test_a_rank_the_board_lacks_is_found_before_any_paid_call(family):
+    calls = []
+    c = caller(calls, scout="ROUTE: JUDGEMENT", mentor="x", master="x")
+    c.board = chain.Board([m for m in MODELS if family not in m["model"]])
+    with pytest.raises(RuntimeError, match=f"lists no {family}"):
+        chain.run_chain(job_of("x", kind=chain.AUTO), c)
+    assert calls == []
+
+
 # --- a build: the master plans, the mentor builds, the scout tests -----------
 
 def test_a_build_is_planned_once_and_built_by_the_mentor():

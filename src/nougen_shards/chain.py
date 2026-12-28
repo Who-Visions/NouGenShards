@@ -534,6 +534,7 @@ def _check_cmd(draft: str, cmd: str, unsandboxed: bool = False) -> str:
 
 _CHECKS: Dict[str, Callable[..., str]] = {
     "json": _check_json, "diff": _check_diff, "cites": _check_cites, "cmd": _check_cmd}
+_BLOCK_CHECKS = ("json", "diff", "cmd")  # the ones about code or data, which a single block can hold whole
 
 
 def run_checks(draft: str, specs: Sequence[str], unsandboxed: bool = False) -> List[str]:
@@ -790,11 +791,13 @@ def _ask_rank(job: Job, caller: Caller, rank: Rank, system: str, prompt: str) ->
 
 
 def _check(job: Job) -> None:
-    """Run the job's checks on its answer. When they fail on code with words around it, and pass on
-    the code alone, the code is the answer."""
+    """Run the job's checks on its answer. When they fail on code or data with words around it, and pass
+    on the block alone, the block is the answer. Never with `cites`: there the words are the answer,
+    and dropping them would hide the claim that failed."""
     try:
         job.failures = run_checks(job.answer, job.checks, job.unsandboxed_checks) if job.answer else []
-        block = only_block(job.answer) if job.failures else ""
+        by_block = all(c.partition(":")[0] in _BLOCK_CHECKS for c in job.checks)
+        block = only_block(job.answer) if job.failures and by_block else ""
         if block and not run_checks(block, job.checks, job.unsandboxed_checks):
             job.answer, job.failures = block, []
     except CheckBroken as e:
@@ -949,6 +952,8 @@ def run_chain(job: Job, caller: Caller) -> Job:
     """Run one job down its route. No route and no setting has the dragon in it."""
     if job.kind not in KINDS:
         raise ValueError(f"unknown kind {job.kind!r}; known: {', '.join(KINDS)}")
+    for rank in RANKS:
+        caller.board.newest(rank.family)  # a rank the board lacks is found here, before a call is paid for
     try:
         if job.kind == AUTO:
             job.kind = _AUTO_KIND[_dispatch(job, caller)]
