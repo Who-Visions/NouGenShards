@@ -1,3 +1,7 @@
+import importlib.util
+import sys
+from pathlib import Path
+
 import pytest
 
 from nougen_shards import live, ports
@@ -51,3 +55,13 @@ def test_remote_host_keeps_standard_ports(monkeypatch):
     monkeypatch.setenv("NOUGEN_AGY_MSG_PORT", "29463")
     assert live._default_ports("10.0.0.9") == live.STANDARD_PORTS
     assert 29463 in live._default_ports("127.0.0.1")
+
+
+def test_listener_starts_without_the_package(monkeypatch):
+    path = Path(__file__).resolve().parents[1] / "tools" / "nougenmsg_node.py"
+    spec = importlib.util.spec_from_file_location("node_under_test", path)
+    node = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(node)
+    monkeypatch.setitem(sys.modules, "nougen_shards.ports", None)  # import raises
+    monkeypatch.setenv("NOUGEN_AGY_MSG_PORT", "29999")
+    assert node.resolve_port() == (29999, "env")

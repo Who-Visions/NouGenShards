@@ -186,13 +186,25 @@ def build() -> dict:
     except (OSError, ValueError):
         n = "ERR"
     rows.append(("state:cc_sessions", str(registry), "-", "entries={}".format(n)))
-    rows.append(("service:bus_port", "127.0.0.1:{}".format(os.environ.get("NOUGEN_AGY_MSG_PORT", "8766")), "-", listening(int(os.environ.get("NOUGEN_AGY_MSG_PORT", "8766")))))
+    port = bus_port()
+    rows.append(("service:bus_port", "127.0.0.1:{}".format(port), "-", listening(port)))
     rows.append(("runtime:python", sys.executable, "-", sys.version.split()[0]))
     return {
         "node": os.environ.get("NOUGEN_NODE_NAME", "").strip() or socket.gethostname().split(".")[0].lower(),
         "generated_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "components": [{"component": c, "path": p, "hash_or_version": h, "notes": n} for c, p, h, n in rows],
     }
+
+
+def bus_port() -> int:
+    """This machine's NouGenMsg port, as the listener resolves it."""
+    try:
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+        from nougen_shards.ports import msg_port  # pylint: disable=import-outside-toplevel
+        return msg_port()
+    except Exception:  # the manifest must still print without the package
+        raw = os.environ.get("NOUGEN_AGY_MSG_PORT", "").strip()
+        return int(raw) if raw.isascii() and raw.isdigit() else 8766
 
 
 def main() -> int:
