@@ -68,11 +68,15 @@ def test_leg_is_committed_and_pushed_to_the_registry(registry):
     assert _git(clone, "status", "--porcelain") == ""
 
 
-def test_publish_false_keeps_the_leg_off_the_registry(registry):
+def test_publish_false_keeps_the_leg_off_the_registry(registry, tmp_path, monkeypatch):
     clone, _ = registry
+    # An unpublished leg goes to the local board. Without this it is this machine's real one,
+    # and every run left a "draft" leg there (72 on phoebus by 2026-12-27).
+    monkeypatch.setattr(node, "_relay_handoffs_dir", lambda: tmp_path / "board" / ".handoffs")
     out = node.relay_create_leg.fn("draft", agent="claude-cli", publish=False)
     assert out["published"] is False
     assert clone not in Path(out["file"]).parents
+    assert tmp_path in Path(out["file"]).parents
 
 
 def test_no_registry_clone_reports_unpublished(tmp_path, monkeypatch):
