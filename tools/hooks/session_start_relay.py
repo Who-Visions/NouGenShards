@@ -103,7 +103,11 @@ def _leftovers_are_upstream(rdir, cap):
         want = git("rev-parse", "--verify", "-q", "@{u}:" + path)
         if not want or git("rev-parse", "--verify", "-q", ":" + path) != want or git("hash-object", "--", path) != want:
             return False
-    return git("reset", "--hard", "-q", "@{u}") is not None
+    # A file git does not track, ignored or not, may be the only copy of something.
+    incoming, untracked = git("diff", "--name-only", "HEAD", "@{u}"), git("ls-files", "--others")
+    if incoming is None or untracked is None or set(incoming.splitlines()) & set(untracked.splitlines()):
+        return False
+    return git("reset", "--hard", "-q", "HEAD") is not None and git("merge", "--ff-only", "-q", "@{u}") is not None
 
 
 def pull_ff_only(rdir):

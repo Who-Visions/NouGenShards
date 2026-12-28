@@ -115,3 +115,15 @@ def test_a_working_checkout_is_never_cleared(tmp_path):
     clone, _ = _stuck_clone(tmp_path, '{"status": "acked"}')
     out = _hook_on(clone, tmp_path, NOUGEN_HOOK_RELAY_DIR="")
     assert "local edits" in out and "todays work" not in out
+
+
+def test_an_untracked_file_the_remote_also_has_is_never_overwritten(tmp_path):
+    clone, _ = _stuck_clone(tmp_path, '{"status": "acked"}')
+    only_copy = clone / ".handoffs" / "20261227T000000Z__a__b.json"
+    for ignored in (False, True):
+        only_copy.write_text('{"goal": "only copy"}')
+        if ignored:
+            (clone / ".git" / "info").mkdir(exist_ok=True)
+            (clone / ".git" / "info" / "exclude").write_text(".handoffs/20261227*\n")
+        _hook_on(clone, tmp_path, NOUGEN_HOOK_RELAY_DIR=str(clone))
+        assert "only copy" in only_copy.read_text(), f"ignored={ignored}"
