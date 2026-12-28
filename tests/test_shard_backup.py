@@ -1,7 +1,10 @@
 """Tests for nougen_shards.shard_backup (tiny temp DBs only)."""
 import json
 import sqlite3
+import subprocess
+import sys
 from datetime import datetime
+from pathlib import Path
 
 import pytest
 
@@ -203,3 +206,36 @@ def test_backup_is_owner_only_regardless_of_umask(vault, tmp_path):
     for f in out.iterdir():
         assert stat.S_IMODE(f.stat().st_mode) == 0o600, f.name
     assert os.umask(old) == old  # umask restored
+
+
+def test_empty_sidecars_are_removed_but_a_wal_with_data_fails(tmp_path):
+    db = tmp_path / "copy.db"
+    wal, shm = tmp_path / "copy.db-wal", tmp_path / "copy.db-shm"
+    wal.write_bytes(b"")
+    shm.write_bytes(b"\0" * 32768)
+    sb._drop_sidecars(db)
+    assert not wal.exists() and not shm.exists()
+    wal.write_bytes(b"rows")
+    with pytest.raises(sb.BackupError, match="stray copy.db-wal"):
+        sb._drop_sidecars(db)
+    assert wal.exists()
+
+
+@pytest.mark.skipif(sys.platform != "darwin" or not Path("/usr/bin/python3").exists(), reason="Apple's Python only")
+def test_apple_python_can_back_up_a_wal_database(tmp_path):
+    """The nightly launchd job runs /usr/bin/python3, whose SQLite keeps a -shm behind."""
+    src = tmp_path / "live.db"
+    conn = sqlite3.connect(src)
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("CREATE TABLE t(x)")
+    conn.execute("INSERT INTO t VALUES (7)")
+    conn.commit()
+    code = ("import runpy, sys, pathlib; m = runpy.run_path(sys.argv[1]);"
+            "m['backup_one'](pathlib.Path(sys.argv[2]), pathlib.Path(sys.argv[3]))")
+    out = tmp_path / "out" / "copy.db"
+    out.parent.mkdir()
+    r = subprocess.run(["/usr/bin/python3", "-c", code, sb.__file__, str(src), str(out)], capture_output=True, text=True)
+    conn.close()
+    assert r.returncode == 0, r.stderr
+    assert [p.name for p in out.parent.iterdir()] == ["copy.db"]
+    assert sqlite3.connect(out).execute("SELECT x FROM t").fetchall() == [(7,)]

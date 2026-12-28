@@ -151,15 +151,27 @@ def backup_one(src_path: Path, dst_path: Path) -> None:
     dst = sqlite3.connect(str(dst_path))
     try:
         src.backup(dst)  # single step: one read snapshot, never restarts under writers
-        dst.execute("PRAGMA journal_mode=DELETE")  # self-contained file, stable sha256
+        mode = dst.execute("PRAGMA journal_mode=DELETE").fetchone()[0]  # self-contained file, stable sha256
         dst.commit()
     finally:
         dst.close()
         src.close()
-    for ext in ("-wal", "-shm"):
-        side = Path(str(dst_path) + ext)
-        if side.exists():
-            raise BackupError(f"stray {side.name} beside {dst_path.name}")
+    if mode != "delete":
+        raise BackupError(f"{dst_path.name} is still in {mode} mode")
+    _drop_sidecars(dst_path)
+
+
+def _drop_sidecars(dst_path: Path) -> None:
+    """Remove the empty -wal/-shm Apple's SQLite keeps after leaving WAL mode.
+
+    /usr/bin/python3, which the nightly job runs, always leaves them. A -wal with
+    bytes in it could hold rows the copy lacks, so that still fails the backup.
+    """
+    wal, shm = (Path(str(dst_path) + ext) for ext in ("-wal", "-shm"))
+    if wal.exists() and wal.stat().st_size:
+        raise BackupError(f"stray {wal.name} beside {dst_path.name}")
+    for side in (wal, shm):
+        side.unlink(missing_ok=True)
 
 
 def run_backup(vault: Path, dest_root: Path, keep: int = DEFAULT_KEEP,
