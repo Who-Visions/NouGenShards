@@ -5227,6 +5227,10 @@ def main():
         # Pass-through: the module owns its argparse (plan / review / final / lanes).
         from . import roundtable
         sys.exit(roundtable.main(sys.argv[2:]))
+    if sys.argv[1] == "chain":
+        # Pass-through: the module owns its argparse (run / unleash / ranks).
+        from . import chain
+        sys.exit(chain.main(sys.argv[2:]))
     if sys.argv[1] == "open":
         cmd_open(argparse.Namespace(command="open", open_args=sys.argv[2:]))
         return
