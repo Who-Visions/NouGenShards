@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import socket
 import sys
 from pathlib import Path
 
@@ -77,13 +78,49 @@ RIGHT = {
 }
 
 
+
+
+@pytest.fixture
+def trusted(monkeypatch):
+    """For code written in this file, not by a model: a machine with no sandbox may run it bare."""
+    real = chain._check_cmd
+    monkeypatch.setattr(chain, "_check_cmd", lambda draft, cmd, unsandboxed=False: real(draft, cmd, True))
+
+
 @pytest.mark.parametrize("job", bench.jobs(), ids=lambda j: j.name)
-def test_grader(job):
+def test_grader(job, trusted):
     assert chain.run_checks(RIGHT[job.name], job.checks, unsandboxed=True) == []
     assert job.grade(RIGHT[job.name]) == 1.0
     assert job.grade("```\n" + RIGHT[job.name] + "\n```") == 1.0
     assert job.grade("") == 0.0
     assert job.grade("I could not do it.") == 0.0
+
+
+def test_model_code_is_never_run_without_a_sandbox(monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(chain, "_sandbox", lambda workdir: None)
+    left = tmp_path / "ran"
+    with pytest.raises(chain.CheckBroken, match="no sandbox"):
+        bench._python(f"open({str(left)!r}, 'w').close()", "True")
+    calls = []
+    code, out = bench_with(monkeypatch, tmp_path, lambda m, *a: calls.append(m))
+    assert code == 2 and not calls and not out.exists() and not left.exists()
+    assert "no sandbox" in capsys.readouterr().err
+
+
+@pytest.mark.skipif(sys.platform == "win32" or chain._sandbox("/tmp") is None, reason="no usable sandbox here")
+def test_the_grader_cannot_read_outside_its_folder_or_use_the_network(tmp_path, monkeypatch, trusted):
+    (tmp_path / "id").write_text("s3cret")
+    with socket.create_server(("127.0.0.1", 0)) as srv:
+        code = ("import os, socket\ndef reads(p):\n    return bool(open(p).read())\n"
+                f"def dials():\n    socket.create_connection(('127.0.0.1', {srv.getsockname()[1]}), 2)\n    return True\n"
+                "def writes(p):\n    open(p, 'w').close()\n    return True\n")
+        tests = [f"reads({str(tmp_path / 'id')!r})", f"reads({bench.__file__!r})", "dials()",
+                 f"writes({str(tmp_path / 'out')!r})"]
+        assert [bench._python(code, t) for t in tests] == [0.0] * 4
+        assert bench._python(code, "reads(__file__)") == 1.0  # it does run
+        assert not (tmp_path / "out").exists()
+        monkeypatch.setattr(chain, "_sandbox", lambda workdir: None)
+        assert [bench._python(code, t) for t in tests] == [1.0] * 4  # the control: only the sandbox stops them
 
 
 def bench_with(monkeypatch, tmp_path, runner):
@@ -96,7 +133,8 @@ def bench_with(monkeypatch, tmp_path, runner):
     return bench_run.main(), out
 
 
-def test_a_signed_out_client_stops_the_bench_and_is_not_graded(monkeypatch, tmp_path, capsys):
+def test_a_signed_out_client_stops_the_bench_and_is_not_graded(monkeypatch, tmp_path, capsys, trusted):
+    monkeypatch.setattr(chain, "_sandbox", lambda workdir, _real=chain._sandbox: _real(workdir) or [])
     calls = []
     code, out = bench_with(monkeypatch, tmp_path, lambda m, s, p, n, usd: calls.append(m) or chain.Reply(
         error="Failed to authenticate: run claude auth login"))
@@ -106,6 +144,8 @@ def test_a_signed_out_client_stops_the_bench_and_is_not_graded(monkeypatch, tmp_
 
 
 def test_a_wrong_answer_is_graded_not_skipped(monkeypatch, tmp_path):
+    monkeypatch.setattr(chain, "_sandbox", lambda workdir: [])
+    monkeypatch.setattr(chain, "_check_cmd", lambda draft, cmd, unsandboxed=False: "")
     code, out = bench_with(monkeypatch, tmp_path, lambda m, s, p, n, usd: chain.Reply(
         "VERDICT: CHANGES\nREASON: x\n=== ANSWER ===\n{}", "", [chain.Usage(m, 10, 0, 0, 0, 5)]))
     assert code == 0 and len(json.loads(out.read_text())["rows"]) == len(bench.jobs())

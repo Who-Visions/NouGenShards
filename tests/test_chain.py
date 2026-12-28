@@ -210,6 +210,36 @@ def test_without_checks_the_scout_tests_the_build_and_its_text_is_never_the_answ
     assert job.answer == "built better"
 
 
+def test_the_scout_tests_a_build_against_the_context_not_just_the_plan():
+    calls = []
+    chain.run_chain(job_of("ASK", "retries must be 7", kind="build"),
+                    caller(calls, scout=READY, mentor="built", master="PLAN"))
+    model, prompt = calls[-1]
+    assert model == SCOUT and all(s in prompt for s in ("ASK", "retries must be 7", "PLAN", "built"))
+
+
+@pytest.mark.parametrize("bad", [None, 0, -1])
+def test_a_long_context_is_tested_in_parts_and_every_part_must_pass(bad, monkeypatch):
+    monkeypatch.setenv("NOUGEN_CHAIN_DIGEST_FROM", "999999")
+    ctx = "".join(f"line {i:04d}\n" for i in range(400))
+
+    def run(replies):
+        calls = []
+        job = chain.run_chain(job_of("x", ctx, kind="build"),
+                              caller(calls, scout=replies, mentor=["built", UNSURE], master=["PLAN", UNSURE]))
+        return job, [p for m, p in calls if m == SCOUT]
+    job, seen = run(READY)
+    n = len(seen)
+    assert n > 1 and job.accepted_by == "mentor" and job.steps[-1].parts == n
+    assert all("PLAN" in p and "built" in p and chain.estimate_tokens(p) < 1000 for p in seen)
+    assert all(sum(f"line {i:04d}\n" in p for p in seen) == 1 for i in range(400))
+    if bad is not None:
+        replies = [READY] * n
+        replies[bad] = changes("", "line 0003 is ignored")
+        job, _ = run(replies)
+        assert job.outcome == "dragon required" and "line 0003 is ignored" in job.steps[2].why_next
+
+
 def test_the_mentor_cannot_overrule_a_build_that_was_sent_back():
     calls = []
     job = chain.run_chain(job_of("x", kind="build"), caller(

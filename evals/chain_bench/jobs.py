@@ -5,11 +5,10 @@ for the final answer and decides whether the chain passed something it should no
 """
 from __future__ import annotations
 
+import contextlib
 import itertools
 import json
-import os
 import re
-import subprocess
 import sys
 import tempfile
 import tomllib
@@ -19,6 +18,7 @@ from pathlib import Path
 from typing import Callable, List
 from zoneinfo import ZoneInfo
 
+from nougen_shards import chain
 from nougen_shards.chain import strip_fence
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -45,21 +45,28 @@ def _share(got, want) -> float:
     return sum(got.get(k) == v for k, v in want.items()) / len(want) if isinstance(got, dict) else 0.0
 
 
+@contextlib.contextmanager
+def empty_folder():
+    """Work from an empty folder. The sandbox lets a check read the folder it was started in, and the
+    checkout holds these graders."""
+    with tempfile.TemporaryDirectory(prefix="chain-bench-") as d, contextlib.chdir(d):
+        yield d
+
+
 def _python(code: str, tests: str) -> float:
-    """Share of the one-line asserts in `tests` that hold for the module `code`."""
+    """Share of the one-line asserts in `tests` that hold for the module `code`.
+
+    A model wrote `code`, so it runs in the same sandbox as the router's own checks. Without one this
+    raises chain.CheckBroken; it never runs the code bare."""
     lines = [t for t in tests.strip().splitlines() if t.strip()]
     body = strip_fence(code) + "\nok = 0\n" + "".join(
-        f"try:\n    assert {t}\n    ok += 1\nexcept Exception:\n    pass\n" for t in lines) + "print('OK', ok)\n"
-    with tempfile.TemporaryDirectory() as d:
-        f = Path(d) / "m.py"
-        f.write_text(body, encoding="utf-8")
-        try:
-            p = subprocess.run([sys.executable, "-I", str(f)], capture_output=True, text=True, timeout=30,
-                               env={k: v for k, v in os.environ.items() if k.upper() == "SYSTEMROOT"})
-        except subprocess.TimeoutExpired:
-            return 0.0
-    m = re.findall(r"^OK (\d+)$", p.stdout, re.M)
-    return int(m[-1]) / len(lines) if m else 0.0
+        f"try:\n    assert {t}\n    ok += 1\nexcept Exception:\n    pass\n" for t in lines) + (
+        # A check hands back what was printed only when it fails, so the count always ends in exit 1.
+        "import sys\nprint('OK', ok, file=sys.stderr)\nsys.exit(1)\n")
+    with empty_folder():
+        said = chain.run_checks(body, [f'cmd:"{sys.executable}" -I {{draft}}'])
+    m = re.search(r"\bOK (\d+)$", "".join(said))
+    return int(m.group(1)) / len(lines) if m else 0.0
 
 
 def _pycheck(asserts: str) -> str:

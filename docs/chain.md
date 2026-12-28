@@ -36,7 +36,7 @@ dispatcher keeps anything up to about 300 lines on the small route.
 
 In a build the planner never reads a long context: above about 3,000 tokens (`NOUGEN_CHAIN_DIGEST_FROM`) the scout
 condenses it first. The mentor always builds from the whole context. A build with no `--check` is tested by the scout
-against the plan; the scout can send it back, but its own text never becomes the answer.
+against the whole context and the plan, in parts when it is long, and every part has to pass. The scout can send it back, but its own text never becomes the answer.
 
 This returns one answer. To have a model edit files in a repository, use `plan-exec` in NouGenClaude.
 
@@ -96,8 +96,11 @@ reported on stderr.
 ## Bench
 
 ```
-TRCKR_URL=<board> PYTHONPATH=src python evals/chain_bench/run.py --out chain-bench.json
+TRCKR_URL=<board> PYTHONPATH=src python evals/chain_bench/run.py --auto --out chain-bench.json
 ```
+
+The visible checks and the graders run code the models wrote, so both use the sandbox described above, from an empty
+folder. A machine without a sandbox, Windows included, refuses to run the bench before the first model call.
 
 Nine jobs through the chain and through the master alone. The grades are computed by code and held
 back from the router, so an answer that the chain passed and should not have shows up as a low grade.
@@ -110,7 +113,10 @@ Measured Dec 28, 2026 with `--auto`, one run of nine jobs, list price, no cachin
 | judgement | 2 | $0.0243 | $0.0221 |
 | all | 9 | $0.1035 | $0.1404 |
 
-Both sides graded 0.99. The dispatcher's wording was corrected after an earlier run of the same nine jobs, in which it
+Both sides graded 0.99. This run and the ones before it were made on Windows before the bench required a sandbox, so
+model-written code ran bare. Their 52 saved answers were graded again in the macOS sandbox and no grade changed.
+
+This is one exploratory run, not proof of a general saving. The dispatcher's wording was corrected after an earlier run of the same nine jobs, in which it
 sent short code to the build route and the chain cost $0.2005 against $0.1396. On 14 other asks the corrected
 wording picked the expected route 13 times and the master once.
 
