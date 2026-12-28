@@ -14,6 +14,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Optional
+from .ports import msg_port
 
 @dataclass
 class LiveSession:
@@ -98,7 +99,7 @@ class LiveCockpit:
                 pass
 
         # 3. HTTP Wire Mesh Node (8766)
-        http_port = os.environ.get("NOUGEN_AGY_MSG_PORT", "8766")
+        http_port = str(msg_port())
         mesh_reachable = self._probe_tcp_port("127.0.0.1", int(http_port))
         sessions.append(
             LiveSession(

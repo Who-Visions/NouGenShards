@@ -18,6 +18,7 @@ import urllib.request
 from ctypes import wintypes
 from pathlib import Path
 from typing import Dict, Any, Optional
+from .ports import msg_port
 
 log = logging.getLogger(__name__)
 
@@ -29,7 +30,6 @@ FILE_ATTRIBUTE_NORMAL = 0x80
 INVALID_HANDLE_VALUE = -1
 
 # Fallbacks only; NOUGEN_AGY_MSG_URL / NOUGEN_AGY_MSG_TIMEOUT_S win when set.
-DEFAULT_HTTP_URL = "http://127.0.0.1:8766/msg"
 DEFAULT_HTTP_TIMEOUT_S = 1.5
 
 
@@ -42,7 +42,7 @@ def get_inbox_dir() -> Path:
 
 
 def _http_url() -> str:
-    return os.environ.get("NOUGEN_AGY_MSG_URL") or DEFAULT_HTTP_URL
+    return os.environ.get("NOUGEN_AGY_MSG_URL") or f"http://127.0.0.1:{msg_port()}/msg"
 
 
 def msg_token() -> str:
@@ -184,7 +184,7 @@ class AgyMsgBus:
             if pipe_res.get("delivered"):
                 return pipe_res
 
-        # 2. Try HTTP loopback (NOUGEN_AGY_MSG_URL, fallback DEFAULT_HTTP_URL)
+        # 2. Try HTTP loopback (NOUGEN_AGY_MSG_URL, else this node's msg port)
         try:
             req = urllib.request.Request(
                 _http_url(),

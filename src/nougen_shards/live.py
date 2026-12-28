@@ -17,10 +17,17 @@ import time
 import socket
 from pathlib import Path
 from typing import Dict, Any, List, Optional
+from .ports import MESH_FALLBACK, MSG_FALLBACK, mesh_port, msg_port
 
 # Default Standard Ports to Probe
 STANDARD_PORTS = [22, 4444, 8765, 8766, 11434]
 DEFAULT_HEALTH_PORTS = [22, 8765, 8766]
+
+
+def _local_ports(defaults: List[int]) -> List[int]:
+    """The default list with this machine's own msg and mesh ports swapped in."""
+    moved = {MSG_FALLBACK: msg_port(), MESH_FALLBACK: mesh_port()}
+    return [moved.get(p, p) for p in defaults]
 
 
 def _identity_tokens(value: Any) -> set[str]:
@@ -146,12 +153,12 @@ class LiveControlPlane:
 
     def probe_ports(self, host: str = "127.0.0.1", ports: Optional[List[int]] = None) -> Dict[int, bool]:
         """Probes standard candidate ports returning boolean map."""
-        target_ports = ports or STANDARD_PORTS
+        target_ports = ports or _local_ports(STANDARD_PORTS)
         return {p: self.probe_tcp(host, p) for p in target_ports}
 
     def ports(self, host: str = "127.0.0.1", ports: Optional[List[int]] = None) -> Dict[str, Any]:
         """Returns detailed port diagnostic dictionary."""
-        target_ports = ports or STANDARD_PORTS
+        target_ports = ports or _local_ports(STANDARD_PORTS)
         results = {}
         for p in target_ports:
             results[str(p)] = self.probe_tcp_detailed(host, p)
@@ -171,7 +178,8 @@ class LiveControlPlane:
         primary_ip = "127.0.0.1" if is_local else node_cfg["ip"]
         host_name = node_cfg["host"]
 
-        health_ports = node_cfg.get("health_ports", DEFAULT_HEALTH_PORTS)
+        health_ports = node_cfg.get("health_ports") or (
+            _local_ports(DEFAULT_HEALTH_PORTS) if is_local else DEFAULT_HEALTH_PORTS)
         probes = [self.probe_tcp_detailed(primary_ip, int(port), timeout=timeout)
                   for port in health_ports]
         reachable = any(probe["reachable"] for probe in probes)
