@@ -51,3 +51,24 @@ def test_copy_leaves_the_vault_byte_for_byte(tmp_path):
 ])
 def test_any_loss_holds_the_release(new, reasons):
     assert len(check.verdict(_score(0.90, 0.80, 5, 100), new)) == reasons
+
+
+def test_live_mode_cannot_write_and_needs_no_index(tmp_path, monkeypatch):
+    from nougen_shards import living_rank
+    core = _Core(tmp_path)
+    conn = sqlite3.connect(core.get_db_path(1))
+    conn.execute("CREATE TABLE shards(id INTEGER PRIMARY KEY, title TEXT, tags TEXT)")
+    conn.execute("INSERT INTO shards(title, tags) VALUES('new', '[\"supersedes:1@db1\"]')")
+    conn.commit()
+    conn.close()
+    monkeypatch.setattr(sqlite3, "connect", sqlite3.connect)  # restored after the test
+    check.open_read_only(core)
+    for opened in (core.get_connection(1), sqlite3.connect(str(core.get_db_path(1)))):
+        with pytest.raises(sqlite3.OperationalError):
+            opened.execute("INSERT INTO shards(title) VALUES('x')")
+        links = opened.execute(f"SELECT id, title, tags FROM shards INDEXED BY {living_rank.LINK_INDEX} "
+                               f"WHERE {living_rank.LINK_PREDICATE}")
+        assert [r["title"] for r in links] == ["new"]
+        opened.close()
+    with pytest.raises(sqlite3.OperationalError):
+        sqlite3.connect(tmp_path / "not-there.db")

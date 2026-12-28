@@ -1,11 +1,15 @@
-"""Old order against living order on a COPY of a real vault. Never writes to the vault.
+"""Old order against living order on a real vault. Never writes to the vault.
 
+    python tools/living_recall_vault_check.py --live                          # no copy, no extra disk
     python tools/living_recall_vault_check.py --copy-to D:/tmp/vault-copy     # copy, then compare
     python tools/living_recall_vault_check.py --use-copy D:/tmp/vault-copy    # reuse that copy
 
-The nine DBs are copied with SQLite's online backup, the link index is built on the
-copy, and every question runs twice through ``federated_retrieve`` with peers off: once
-with NOUGEN_LIVING_RANK=0 and once with it on. Two sets, sampled with a fixed seed:
+``--live`` opens every database in this process with SQLite's read-only mode, so a write
+fails instead of landing, and reads the replacement links once by scan where the link
+index is missing. The copy modes use SQLite's online backup and build the index on the
+copy. Every question runs twice through ``federated_retrieve`` with peers off, once with
+NOUGEN_LIVING_RANK=0 and once with it on, back to back and taking turns to go first, so
+a busy machine slows both alike. Two sets, sampled with a fixed seed:
 
 * known items: recall_eval's own title and body questions. This is the regression
   check, since the living order must not lose a shard people can find today.
@@ -19,12 +23,14 @@ Prints scores, latency and HOLD or OK. No title, body or query is printed.
 from __future__ import annotations
 
 import argparse
+import gc
 import json
 import os
 import random
 import re
 import sqlite3
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -98,26 +104,68 @@ def replaced_pairs(core, n: int, seed: int) -> list:
     return pairs[:n]
 
 
-def measure(core, golden: dict, pairs: list, living: bool, k: int) -> dict:
-    from nougen_shards import federation
-    os.environ["NOUGEN_LIVING_RANK"] = "" if living else "0"
-    if living:
-        os.environ.pop("NOUGEN_LIVING_RANK")
-    lat, tiers, first = [], {}, 0
+def open_read_only(core) -> None:
+    """From here on this process cannot write to any SQLite file."""
+    from nougen_shards import living_rank
+    real, links = sqlite3.connect, {}
 
-    def ask(q):
+    class ReadOnly(sqlite3.Connection):
+        """Answers the link query from one scan per DB, so no index has to be built."""
+        source = ""
+
+        def execute(self, sql, *args):  # pylint: disable=arguments-differ
+            marker = f"INDEXED BY {living_rank.LINK_INDEX}"
+            if marker not in sql:
+                return super().execute(sql, *args)
+            if self.source not in links:
+                links[self.source] = super().execute(sql.replace(marker, ""), *args).fetchall()
+            return links[self.source]
+
+    def connect(database, *args, **kw):
+        name = str(database)
+        if name != ":memory:" and not name.startswith("file:"):
+            name = Path(name).resolve().as_uri()
+        if name.startswith("file:") and "mode=ro" not in name:
+            name += ("&" if "?" in name else "?") + "mode=ro"
+        conn = real(name, *args, **dict(kw, uri=True, factory=ReadOnly))
+        conn.source = name
+        conn.row_factory = sqlite3.Row
+        return conn
+
+    def grid(index):
+        conn = connect(core.get_db_path(index), timeout=30.0)
+        conn.execute("PRAGMA query_only=ON")
+        return conn
+    sqlite3.connect, core.get_connection, core.init_db = connect, grid, lambda *a, **k: None
+
+
+def compare(golden: dict, pairs: list, k: int) -> tuple:
+    """(old, living) reports over the same questions."""
+    from nougen_shards import federation
+    lat, tiers, first = {0: [], 1: []}, {0: {}, 1: {}}, {0: 0, 1: 0}
+
+    def ask(q, living):
+        if living:
+            os.environ.pop("NOUGEN_LIVING_RANK", None)
+        else:
+            os.environ["NOUGEN_LIVING_RANK"] = "0"
         t0 = time.perf_counter()
         hits = federation.federated_retrieve(q, limit=k, domain_key="*")
-        lat.append((time.perf_counter() - t0) * 1000)
+        lat[living].append((time.perf_counter() - t0) * 1000)
+        gc.collect()  # recall's worker connections sit in reference cycles; macOS allows few open files
         return [f"{h.get('id')}@{h.get('_db_index')}" for h in hits]
-    for item in golden["queries"]:
-        tiers.setdefault(item["tier"], []).append(ev.score_query(ask(item["query"]), item["relevant"], k))
-    for q, new, old in pairs:
-        ranked = ask(q)
-        first += new in ranked and (old not in ranked or ranked.index(new) < ranked.index(old))
-    return {"known": ev.aggregate([s for t in tiers.values() for s in t]),
-            "by_tier": {t: ev.aggregate(s) for t, s in tiers.items()},
-            "pairs_new_first": first, "pairs": len(pairs), "latency_ms": ev._latency_summary(lat)}
+    for i, item in enumerate(golden["queries"]):
+        for living in ((0, 1) if i % 2 else (1, 0)):
+            tiers[living].setdefault(item["tier"], []).append(
+                ev.score_query(ask(item["query"], living), item["relevant"], k))
+    for i, (q, new, old) in enumerate(pairs):
+        for living in ((0, 1) if i % 2 else (1, 0)):
+            ranked = ask(q, living)
+            first[living] += new in ranked and (old not in ranked or ranked.index(new) < ranked.index(old))
+    return tuple({"known": ev.aggregate([s for t in tiers[m].values() for s in t]),
+                  "by_tier": {t: ev.aggregate(s) for t, s in tiers[m].items()},
+                  "pairs_new_first": first[m], "pairs": len(pairs),
+                  "latency_ms": ev._latency_summary(lat[m])} for m in (0, 1))
 
 
 def verdict(old: dict, new: dict) -> list:
@@ -135,6 +183,7 @@ def verdict(old: dict, new: dict) -> list:
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     where = ap.add_mutually_exclusive_group(required=True)
+    where.add_argument("--live", action="store_true", help="read the live vault, read-only, without a copy")
     where.add_argument("--copy-to", type=Path)
     where.add_argument("--use-copy", type=Path)
     ap.add_argument("--n", type=int, default=100, help="known shards sampled (two questions each)")
@@ -144,22 +193,28 @@ def main(argv=None) -> int:
     ap.add_argument("--out", type=Path)
     a = ap.parse_args(argv)
     from nougen_shards import core
+    os.environ["NOUGEN_LOCAL_ONLY"] = "1"
     folder = a.copy_to or a.use_copy
-    if a.copy_to:
-        print(f"copied {copy_vault(core, folder)} DBs")
-    elif not folder.is_dir():
-        raise SystemExit("no copy there")
-    if folder.resolve() == Path(core.GLOBAL_DIR).resolve():
-        raise SystemExit("--use-copy names the live vault; copy it first")
-    core.close_readonly_pool()
-    os.environ.update(NOUGEN_VAULT_DIR=str(folder), NOUGEN_ROOT=str(folder), NOUGEN_LOCAL_ONLY="1")
-    core.GLOBAL_DIR = folder
-    print(f"link index ready on {core.build_link_indexes()} DBs of the copy")
-    ev.ANALYSIS, ev.GOLDEN = folder / "analysis", folder / "analysis" / "golden.json"
-    golden = ev.build(a.n, 0, a.seed)
+    if a.live:
+        open_read_only(core)
+        print("live vault, read-only, no copy")
+    else:
+        if a.copy_to:
+            print(f"copied {copy_vault(core, folder)} DBs")
+        elif not folder.is_dir():
+            raise SystemExit("no copy there")
+        if folder.resolve() == Path(core.GLOBAL_DIR).resolve():
+            raise SystemExit("--use-copy names the live vault; copy it first or use --live")
+        core.close_readonly_pool()
+        os.environ.update(NOUGEN_VAULT_DIR=str(folder), NOUGEN_ROOT=str(folder))
+        core.GLOBAL_DIR = folder
+        print(f"link index ready on {core.build_link_indexes()} DBs of the copy")
+    with tempfile.TemporaryDirectory() as tmp:
+        ev.ANALYSIS, ev.GOLDEN = Path(tmp), Path(tmp) / "golden.json"  # questions hold real text: never kept
+        golden = ev.build(a.n, 0, a.seed)
     pairs = replaced_pairs(core, a.pairs, a.seed)
-    measure(core, {"queries": golden["queries"][:6]}, [], True, a.k)  # warm caches and any model
-    old, new = measure(core, golden, pairs, False, a.k), measure(core, golden, pairs, True, a.k)
+    compare({"queries": golden["queries"][:4]}, [], a.k)  # warm caches and any model
+    old, new = compare(golden, pairs, a.k)
     for name, r in (("old", old), ("living", new)):
         print(f"{name:7} known n={r['known']['n']} recall@1={r['known']['recall@1']:.3f} "
               f"recall@5={r['known']['recall@5']:.3f} mrr={r['known']['mrr']:.3f} | "
