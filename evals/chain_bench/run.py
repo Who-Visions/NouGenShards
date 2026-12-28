@@ -2,7 +2,8 @@
 
     TRCKR_URL=<board> PYTHONPATH=src python evals/chain_bench/run.py --out chain-bench.json
 
-Needs a signed-in `claude` on PATH. The locked model is never called: both sides go
+Needs a signed-in `claude` on PATH and a sandbox (Linux with bubblewrap, or macOS), because the
+checks and the graders run code the models wrote. Without a sandbox it stops before the first call. The locked model is never called: both sides go
 through chain.Caller, which refuses it. Costs are list price from the Trckr board.
 """
 from __future__ import annotations
@@ -35,7 +36,7 @@ def alone(job: bench.BenchJob, caller: chain.Caller) -> chain.Job:
 
 def side(job: bench.BenchJob, done: chain.Job) -> dict:
     return {"outcome": done.outcome, "by": done.accepted_by, "grade": round(job.grade(done.answer), 3),
-            "path": chain.climb_line(done), "reason": done.reason, "answer": done.answer,
+            "route": done.route, "job_id": done.id, "path": chain.climb_line(done), "reason": done.reason, "answer": done.answer,
             "totals": chain.totals(done.steps), "steps": [asdict(s) for s in done.steps]}
 
 
@@ -86,17 +87,26 @@ def main() -> int:
     p.add_argument("--repeat", type=int, default=1)
     p.add_argument("--cap-usd", type=float, default=3.0, help="Stop starting jobs past this list-price spend")
     p.add_argument("--no-trckr", action="store_true")
+    p.add_argument("--auto", action="store_true", help="Let the scout pick each route instead of naming the kind")
     a = p.parse_args()
+    out = Path(a.out).resolve()
+    with bench.empty_folder() as d:
+        if chain._sandbox(d) is None:
+            print("not run: this machine has no sandbox for the code the models write", file=sys.stderr)
+            return 2
+        return compare(a, out)
+
+
+def compare(a: argparse.Namespace, out: Path) -> int:
     board = chain.load_board()
     caller, rows, spent, code = chain.Caller(board), [], 0.0, 0
     pick = set(a.only.split(",")) if a.only else None
-    # The prompts are fixed and carry nothing from outside, so the code checks may run without a sandbox.
     for job in [j for j in bench.jobs() if not pick or j.name in pick] * a.repeat:
         if spent >= a.cap_usd:
             print(f"stopped before {job.name}: ${spent:.4f} of ${a.cap_usd:g} used", file=sys.stderr)
             break
-        both = {"chain": chain.run_chain(chain.Job(job.ask, job.context, job.kind, job.checks,
-                                                    unsandboxed_checks=True), caller),
+        both = {"chain": chain.run_chain(chain.Job(job.ask, job.context, chain.AUTO if a.auto else job.kind,
+                                                    job.checks), caller),
                 "alone": alone(job, caller)}
         for done in both.values():
             spent += done.spent_usd
@@ -112,8 +122,8 @@ def main() -> int:
             break
         rows.append({"job": job.name, "kind": job.kind, **{k: side(job, v) for k, v in both.items()}})
         # Written after every job, so a stop part way keeps what was paid for.
-        Path(a.out).write_text(json.dumps({"prices": board.source, "prices_fetched_at": board.fetched_at,
-                                           "rows": rows}, indent=2), encoding="utf-8")
+        out.write_text(json.dumps({"prices": board.source, "prices_fetched_at": board.fetched_at,
+                                   "rows": rows}, indent=2), encoding="utf-8")
         print(f"{job.name}: chain {rows[-1]['chain']['grade']} alone {rows[-1]['alone']['grade']}", file=sys.stderr)
     if rows:
         print(table(rows))

@@ -1,15 +1,14 @@
-"""Eight jobs for the chain bench. Every grade is computed here, never by a model.
+"""Nine jobs for the chain bench. Every grade is computed here, never by a model.
 
 `checks` is what the router may see. `grade` is held out: it returns 0.0 to 1.0
 for the final answer and decides whether the chain passed something it should not have.
 """
 from __future__ import annotations
 
+import contextlib
 import itertools
 import json
-import os
 import re
-import subprocess
 import sys
 import tempfile
 import tomllib
@@ -19,6 +18,7 @@ from pathlib import Path
 from typing import Callable, List
 from zoneinfo import ZoneInfo
 
+from nougen_shards import chain
 from nougen_shards.chain import strip_fence
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -45,21 +45,28 @@ def _share(got, want) -> float:
     return sum(got.get(k) == v for k, v in want.items()) / len(want) if isinstance(got, dict) else 0.0
 
 
+@contextlib.contextmanager
+def empty_folder():
+    """Work from an empty folder. The sandbox lets a check read the folder it was started in, and the
+    checkout holds these graders."""
+    with tempfile.TemporaryDirectory(prefix="chain-bench-") as d, contextlib.chdir(d):
+        yield d
+
+
 def _python(code: str, tests: str) -> float:
-    """Share of the one-line asserts in `tests` that hold for the module `code`."""
+    """Share of the one-line asserts in `tests` that hold for the module `code`.
+
+    A model wrote `code`, so it runs in the same sandbox as the router's own checks. Without one this
+    raises chain.CheckBroken; it never runs the code bare."""
     lines = [t for t in tests.strip().splitlines() if t.strip()]
     body = strip_fence(code) + "\nok = 0\n" + "".join(
-        f"try:\n    assert {t}\n    ok += 1\nexcept Exception:\n    pass\n" for t in lines) + "print('OK', ok)\n"
-    with tempfile.TemporaryDirectory() as d:
-        f = Path(d) / "m.py"
-        f.write_text(body, encoding="utf-8")
-        try:
-            p = subprocess.run([sys.executable, "-I", str(f)], capture_output=True, text=True, timeout=30,
-                               env={k: v for k, v in os.environ.items() if k.upper() == "SYSTEMROOT"})
-        except subprocess.TimeoutExpired:
-            return 0.0
-    m = re.findall(r"^OK (\d+)$", p.stdout, re.M)
-    return int(m[-1]) / len(lines) if m else 0.0
+        f"try:\n    assert {t}\n    ok += 1\nexcept Exception:\n    pass\n" for t in lines) + (
+        # A check hands back what was printed only when it fails, so the count always ends in exit 1.
+        "import sys\nprint('OK', ok, file=sys.stderr)\nsys.exit(1)\n")
+    with empty_folder():
+        said = chain.run_checks(body, [f'cmd:"{sys.executable}" -I {{draft}}'])
+    m = re.search(r"\bOK (\d+)$", "".join(said))
+    return int(m.group(1)) / len(lines) if m else 0.0
 
 
 def _pycheck(asserts: str) -> str:
@@ -248,6 +255,54 @@ def classify_error(err):
 '''
 
 
+# 9. Build: four functions that have to agree with each other.
+_WINDOWS = (
+    "Write a Python module for booking windows, standard library only. A window is a tuple (start, end) of minutes "
+    "after midnight with start < end <= 1440.\n"
+    "- parse(text): '9:05 AM - 1:30 PM' gives (545, 810). Case and spaces do not matter. 12:00 AM is 0 as a start and "
+    "1440 as an end. Raise ValueError for anything else, including an end that is not after its start.\n"
+    "- show(window): the reverse of parse, in exactly the form '9:05 AM - 1:30 PM'.\n"
+    "- merge(windows): a sorted list with overlapping and touching windows joined. Do not change the input.\n"
+    "- free(booked, day, minutes): the gaps of at least `minutes` inside the window `day` that no booked window "
+    "covers, in order. Booked windows may be unsorted, overlap, or reach outside the day.")
+_WINDOW_TESTS = """
+parse("9:05 AM - 1:30 PM") == (545, 810)
+parse(" 9:05am-1:30pm ") == (545, 810)
+parse("12:00 AM - 12:00 PM") == (0, 720)
+parse("11:00 PM - 12:00 AM") == (1380, 1440)
+parse("12:15 AM - 12:45 AM") == (15, 45)
+_bad("1:00 PM - 9:00 AM")
+_bad("9:00 AM - 9:00 AM")
+_bad("13:00 PM - 2:00 PM")
+_bad("0:30 AM - 2:00 AM")
+_bad("9:60 AM - 11:00 AM")
+_bad("9:00 AM")
+_bad("9:00 AM - 10:00 AM - 11:00 AM")
+show((545, 810)) == "9:05 AM - 1:30 PM"
+show((0, 720)) == "12:00 AM - 12:00 PM"
+show((1380, 1440)) == "11:00 PM - 12:00 AM"
+all(parse(show(w)) == w for w in [(0, 1), (0, 1440), (719, 721), (1439, 1440)])
+[tuple(w) for w in merge([(60, 90), (0, 30), (30, 45), (80, 120)])] == [(0, 45), (60, 120)]
+[tuple(w) for w in merge([(0, 100), (10, 20)])] == [(0, 100)]
+merge([]) == []
+(lambda b: (merge(b), b)[1] == [(5, 6), (1, 2)])([(5, 6), (1, 2)])
+[tuple(w) for w in free([(600, 660)], (540, 720), 30)] == [(540, 600), (660, 720)]
+[tuple(w) for w in free([(600, 660)], (540, 720), 61)] == []
+[tuple(w) for w in free([], (540, 720), 180)] == [(540, 720)]
+[tuple(w) for w in free([(700, 900), (0, 560), (550, 600)], (540, 720), 1)] == [(600, 700)]
+[tuple(w) for w in free([(0, 1440)], (540, 720), 1)] == []
+[tuple(w) for w in free([(0, 100), (800, 900)], (540, 720), 10)] == [(540, 720)]
+"""
+_BAD = """
+def _bad(text):
+    try:
+        parse(text)
+    except ValueError:
+        return True
+    return False
+"""
+
+
 def jobs() -> List[BenchJob]:
     assert len(orders()) == 1, orders()
     numbered = "\n".join(f"{i:3} {ln}" for i, ln in enumerate(_LEASE.splitlines(), 1))
@@ -316,4 +371,7 @@ classify_error("connection reset by peer") == "error"
                  + "\nReturn JSON: {\"order\": [the six names, first to last]}",
                  lambda t: float((_json(t) or {}).get("order") == orders()[0]) if isinstance(_json(t), dict) else 0.0,
                  "", ["json:order"]),
+        BenchJob("build", "build", _WINDOWS, lambda t: _python(strip_fence(t) + _BAD if t else "", _WINDOW_TESTS), "",
+                 [_pycheck("assert parse('9:05 AM - 1:30 PM') == (545, 810); assert show((545, 810)) == "
+                           "'9:05 AM - 1:30 PM'; assert free([], (540, 720), 180)")]),
     ]
