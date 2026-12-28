@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import itertools
 import json
+import os
 import re
 import subprocess
 import sys
@@ -53,7 +54,8 @@ def _python(code: str, tests: str) -> float:
         f = Path(d) / "m.py"
         f.write_text(body, encoding="utf-8")
         try:
-            p = subprocess.run([sys.executable, "-I", str(f)], capture_output=True, text=True, timeout=30, env={})
+            p = subprocess.run([sys.executable, "-I", str(f)], capture_output=True, text=True, timeout=30,
+                               env={k: v for k, v in os.environ.items() if k.upper() == "SYSTEMROOT"})
         except subprocess.TimeoutExpired:
             return 0.0
     m = re.findall(r"^OK (\d+)$", p.stdout, re.M)

@@ -260,9 +260,12 @@ def claude_runner(model: str, system: str, prompt: str) -> Reply:
         return Reply(error="claude is not on PATH")
     env = {k: v for k, v in os.environ.items() if not _MODEL_ENV_RE.match(k)}
     cmd = [exe, "-p", "--model", model, "--output-format", "json", "--tools", "", "--strict-mcp-config",
-           "--setting-sources", "", "--disable-slash-commands", "--no-session-persistence",
-           "--system-prompt", system]
+           "--setting-sources", "", "--disable-slash-commands", "--no-session-persistence"]
     with tempfile.TemporaryDirectory(prefix="nougen-chain-") as cwd:
+        # By file: on Windows `claude` can be a .cmd shim, and a line break in an argument cuts it off there.
+        sys_file = Path(cwd) / "system.txt"
+        sys_file.write_text(system, encoding="utf-8")
+        cmd += ["--system-prompt-file", str(sys_file)]
         try:
             p = subprocess.run(cmd, input=prompt, capture_output=True, text=True, encoding="utf-8",
                                errors="replace", cwd=cwd, env=env, timeout=CALL_TIMEOUT_S)
@@ -380,7 +383,7 @@ def _check_cmd(draft: str, cmd: str) -> str:
                                encoding="utf-8", errors="replace", env=env, timeout=CHECK_TIMEOUT_S)
         except subprocess.TimeoutExpired:
             return f"timed out after {CHECK_TIMEOUT_S:.0f}s"
-    if p.returncode in (126, 127):
+    if p.returncode in (126, 127) or "is not recognized as an internal or external command" in p.stderr:
         raise CheckBroken(f"check command could not run: {(p.stderr or cmd).strip()[-300:]}")
     return "" if p.returncode == 0 else f"exit {p.returncode}: " + (p.stdout + p.stderr).strip()[-1500:]
 
@@ -756,6 +759,8 @@ def _record(job: Job, steps: Sequence[Step]) -> None:
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")  # answers are not limited to the console's code page
     p = argparse.ArgumentParser(prog="nougen chain", description="Start on the cheapest Claude model and climb")
     sub = p.add_subparsers(dest="cmd", required=True)
     r = sub.add_parser("run", help="Run one job through the chain")

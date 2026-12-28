@@ -5,6 +5,7 @@ import inspect
 import json
 import re
 import subprocess
+import sys
 from types import SimpleNamespace
 
 import pytest
@@ -289,8 +290,11 @@ def test_checks(tmp_path):
 
 def test_cmd_check_gets_the_draft_and_no_keys(monkeypatch):
     monkeypatch.setenv("SOME_API_KEY", "s3cret")
-    assert chain.run_checks("```\nhello\n```", ["cmd:grep -qx hello {draft}"]) == []
-    assert "s3cret" not in chain.run_checks("x", ["cmd:env; exit 1"])[0]
+    py = f'"{sys.executable}"'
+    assert chain.run_checks("```\nhello\n```",
+                            [f"cmd:{py} -c \"import sys; sys.exit(open(sys.argv[1]).read() != 'hello\\n')\" {{draft}}"]) == []
+    seen = chain.run_checks("x", [f"cmd:{py} -c \"import os, sys; print(dict(os.environ)); sys.exit(1)\""])[0]
+    assert "exit 1" in seen and "s3cret" not in seen
 
 
 # --- the claude client -------------------------------------------------------
@@ -327,6 +331,7 @@ def test_claude_runs_with_the_exact_model_and_no_way_to_swap_it(monkeypatch):
     chain.claude_runner(SCOUT, "s", "p")
     assert seen["cmd"][seen["cmd"].index("--model") + 1] == SCOUT
     assert "--fallback-model" not in seen["cmd"]
+    assert not any("\n" in a for a in seen["cmd"])
     assert DRAGON not in seen["env"].values()
 
 
