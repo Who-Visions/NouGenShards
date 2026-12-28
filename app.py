@@ -1170,6 +1170,9 @@ def _start_recall_warmup() -> None:
                 _WARMUP_STATE["status"] = "cold"
             log.info("recall warm-up %s after %d pass(es) in %.1fs", _WARMUP_STATE["status"],
                      _WARMUP_STATE["passes"], time.perf_counter() - started)
+            # Last, so it never delays a warm answer: recall works without this
+            # index, it only leaves replacement links out until the build is done.
+            core.build_link_indexes()
         except Exception as exc:  # pylint: disable=broad-except
             _WARMUP_STATE.update({"status": "error", "error": f"{type(exc).__name__}: {exc}"})
             log.warning("recall warm-up skipped: %s: %s", type(exc).__name__, exc)

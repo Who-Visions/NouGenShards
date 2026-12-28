@@ -1046,10 +1046,14 @@ def init_db(index: int = 1):  # noqa: C901
             pass
 
         # Replacement links (living_rank): only the few shards that name one they
-        # replace are in this partial index, so recall never scans for them.
+        # replace are in this partial index, so recall never scans for them. On a
+        # large existing DB the build takes seconds, too long for the first recall
+        # or a short-lived hook, so build_link_indexes() does it from the node's
+        # warm-up; until then recall runs without the links.
         try:
             from . import living_rank  # pylint: disable=import-outside-toplevel
-            cursor.execute(living_rank.LINK_INDEX_SQL)
+            if (cursor.execute("SELECT MAX(id) FROM shards").fetchone()[0] or 0) <= living_rank.INLINE_INDEX_ROWS:
+                cursor.execute(living_rank.LINK_INDEX_SQL)
         except sqlite3.OperationalError:
             pass
 
@@ -1699,6 +1703,10 @@ def capture(event_type: str, title: str, content: str,
         tags = list(tags or []) + _cons.consolidation_tags(
             title, content, list(tags or []),
             lambda q, limit=5: retrieve(q, limit=limit, domain_key=domain_key))
+        # The neighbour was found in this vault, so the link can name this node.
+        # Only a link pinned like that may take the old shard out of an answer.
+        node = _capture_machine()
+        tags = [f"{t}@{node}" if re.fullmatch(r"supersedes:\d+@db\d+", str(t)) else t for t in tags]
 
     sensitivity = _pv.normalize_sensitivity(sensitivity)
     if not domain_key:
@@ -4606,6 +4614,28 @@ def _mark_expired(items: list, now: datetime) -> None:
         it["_expired"] = datetime.fromisoformat(norm.replace("Z", "+00:00")) < now
 
 
+def build_link_indexes() -> int:
+    """Build the replacement-link index on every DB that lacks it; returns how many
+    now have it. Idempotent, one DB at a time, and a failure skips that DB."""
+    from . import living_rank  # pylint: disable=import-outside-toplevel
+    ready = 0
+    for db in range(1, MAX_DB_COUNT + 1):
+        conn = None
+        try:
+            if not get_db_path(db).exists():
+                continue
+            conn = get_connection(db)
+            conn.execute(living_rank.LINK_INDEX_SQL)
+            conn.commit()
+            ready += 1
+        except (sqlite3.DatabaseError, OSError) as exc:
+            logger.warning("replacement-link index not built on DB %s: %s", db, exc)
+        finally:
+            if conn is not None:
+                conn.close()
+    return ready
+
+
 def _fill_kind_and_validity(items: list) -> None:
     """Lanes select different columns: a vector-only row has no event_type and no
     lane returns valid_until, so a DECISION read as plain and an expired
@@ -4640,6 +4670,7 @@ def _add_replacements(items: list, in_bounds, same_domain: bool, lead: bool = Tr
     if not items:
         return
     links: dict = {}
+    node = _capture_machine()
     for db in range(1, MAX_DB_COUNT + 1):
         conn = None
         try:
@@ -4649,8 +4680,8 @@ def _add_replacements(items: list, in_bounds, same_domain: bool, lead: bool = Tr
             # INDEXED BY: without the index this is a full scan, so skip instead.
             for row in conn.execute(f"SELECT id, title, tags FROM shards INDEXED BY {living_rank.LINK_INDEX} "
                                     f"WHERE {living_rank.LINK_PREDICATE}"):
-                for target, whole in living_rank.links_in(dict(row), _capture_machine()):
-                    links.setdefault(target, []).append(((db, row["id"]), whole))
+                for target, whole, pinned in living_rank.links_in(dict(row), node):
+                    links.setdefault(target, []).append(((db, row["id"]), whole, pinned))
         except (sqlite3.DatabaseError, OSError) as exc:
             logger.debug("replacement links skipped on DB %s: %s", db, exc)
         finally:
@@ -4672,8 +4703,26 @@ def _add_replacements(items: list, in_bounds, same_domain: bool, lead: bool = Tr
         if row is None:
             return None
         item = hydrate(dict(row))
+        item.pop("embedding", None)  # raw bytes: no use here, and a hit must stay JSON-safe
         item["_db_index"] = key[0]
         return item
+
+    neighbour_cache: dict = {}
+
+    def neighbours(key):
+        if key not in neighbour_cache:
+            conn = None
+            try:
+                conn = get_connection(key[0])
+                neighbour_cache[key] = [dict(r) for r in conn.execute(
+                    "SELECT id, title, content FROM shards WHERE id BETWEEN ? AND ?",
+                    (key[1] - living_rank.CONTROL_SPAN, key[1] + living_rank.CONTROL_SPAN))]
+            except (sqlite3.DatabaseError, OSError):
+                neighbour_cache[key] = []
+            finally:
+                if conn is not None:
+                    conn.close()
+        return neighbour_cache[key]
 
     def admissible(new: dict, old: dict) -> bool:
         if same_domain and new.get("domain_key") != old.get("domain_key"):
@@ -4681,7 +4730,8 @@ def _add_replacements(items: list, in_bounds, same_domain: bool, lead: bool = Tr
         return bool(in_bounds([new]))
 
     try:
-        items.extend(living_rank.resolve(items, links, load, admissible, datetime.now(timezone.utc), lead))
+        items.extend(living_rank.resolve(items, links, load, admissible, datetime.now(timezone.utc), lead,
+                                         neighbours))
     except Exception as exc:  # pylint: disable=broad-except
         logger.warning("replacement links skipped: %s: %s", type(exc).__name__, exc)
 
@@ -4985,8 +5035,9 @@ def retrieve(query: str, limit: int = 3, query_embedding: Optional[List[float]] 
     for item in scored_results:
         item["_token_exact"] = bool(
             token_mode and (qtok in str(item.get("title") or "") or qtok in str(item.get("content") or "")))
-    if living_rank.on("supersession") and not wants_history:
-        scored_results = living_rank.settle(scored_results, "utility_score_tripartite")
+    gate_replaced = living_rank.on("supersession") and not wants_history
+    if gate_replaced:
+        living_rank.settle(scored_results, "utility_score_tripartite")
     scored_results.sort(
         key=lambda x: (not (x["_title_exact"] or x["_token_exact"]), bool(x.get("_expired")),
                        -x["utility_score_tripartite"], x.get("_db_index", 0), x.get("id", 0)))
@@ -5008,6 +5059,8 @@ def retrieve(query: str, limit: int = 3, query_embedding: Optional[List[float]] 
                           for it in scored_results)
             floor = min_sim if lexical else _recall_min_sim_alone(min_sim)
             candidates = [it for it in scored_results if _has_match_evidence(it, floor, lexical)]
+        if gate_replaced:
+            candidates = living_rank.drop_replaced(candidates)
         if len(candidates) > limit:
             cutoff = len(candidates) // 2
             surviving = candidates[:max(limit, cutoff)]

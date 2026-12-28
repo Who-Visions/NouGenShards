@@ -10,7 +10,7 @@ settings that already exist instead of adding new lists:
 
 * authority comes from the recall prior table and the consolidation lock tags;
 * the fade rate is one base half-life scaled by one ratio per authority step;
-* a replacement is only believed when the link checks out (see ``_accepts``).
+* a replacement is only believed when the link checks out (see ``resolve``).
 
 Two rules from the operator's review: a replaced shard is never deleted or
 rewritten, and no fact can replace one of higher authority; that pair stays a
@@ -45,9 +45,7 @@ _FALLBACK_FADE_FLOOR = 0.1
 UTILITY_MIN, UTILITY_MAX = 0.5, 1.5
 #: Places a shard directly under the one that outranks it without moving it further.
 JUST_BELOW = 0.99
-#: Word stems two shards must share, as a count and as a part of the shorter one,
-#: before a bare ``id@dbN`` is trusted to mean this node's shard: every node
-#: numbers its own rows, so the same reference names an unrelated shard on a peer.
+#: Word stems two linked shards must share, as a count and as a part of the shorter one.
 _MIN_SHARED_STEMS, _MIN_SHARED_PART = 2, 0.1
 _STEM = 5
 _COMMON = frozenset("about after also been before could does each every from have into just more most only other "
@@ -75,6 +73,11 @@ LINK_INDEX = "shards_replacing"
 LINK_INDEX_SQL = f"CREATE INDEX IF NOT EXISTS {LINK_INDEX} ON shards(id) WHERE {LINK_PREDICATE}"
 
 Key = Tuple[int, int]  # (db index, shard id)
+Link = Tuple[Key, bool, bool]  # (replacing shard, may remove the old one, pinned to this node)
+#: Rows with an id this close to a target form its control group (see _same_subject).
+CONTROL_SPAN = 10
+#: Above this many rows the link index is left to the node's warm-up.
+INLINE_INDEX_ROWS = 5000
 
 
 def on(part: str) -> bool:
@@ -207,32 +210,34 @@ def _when(item: Dict[str, Any]) -> Optional[datetime]:
     return when if when.tzinfo else when.replace(tzinfo=timezone.utc)
 
 
-def links_in(item: Dict[str, Any], node: str = "") -> List[Tuple[Key, bool]]:
-    """[(target key, whole)] this shard says it replaces. ``whole`` is True for a
-    ``supersedes:`` tag; a correction named in the title may fix only part of the
-    old shard, so it is False. A reference pinned to another node is not ours."""
-    found: List[Tuple[Key, bool]] = []
+def links_in(item: Dict[str, Any], node: str = "") -> List[Link]:
+    """[(target key, whole, pinned)] this shard says it replaces.
+
+    Every node numbers its own rows, so ``id@dbN`` written on one names an
+    unrelated row on another. ``pinned`` means the link carries this node's name
+    (``supersedes:<id>@db<N>@<node>``, what consolidation stamps); one that carries
+    another node's name is not ours. ``whole`` means the link may take the old
+    shard out of the answer: a pinned tag only. An unpinned tag, or a correction
+    named in the title (it may fix only part), can at most rank above it."""
+    found: List[Link] = []
     matches = [(m, True) for t in tags_of(item) if (m := _TAG_LINK.match(t))]
     title = _TITLE_LINK.match(str(item.get("title") or ""))
     if title:
         matches.append((title, False))
-    for m, whole in matches:
-        if m.group(3) and node and m.group(3).lower() != node.lower():
+    for m, tag in matches:
+        named = (m.group(3) or "").lower()
+        pinned = bool(named) and named == node.lower()
+        if named and not pinned:
             continue
         key = (int(m.group(2)), int(m.group(1)))
-        if key not in [k for k, _ in found]:
-            found.append((key, whole))
+        if key not in [f[0] for f in found]:
+            found.append((key, tag and pinned, pinned))
     return found
 
 
 def _stems(item: Dict[str, Any]) -> Set[str]:
     words = _tokens(f"{item.get('title') or ''} {item.get('content') or ''}") - _COMMON
     return {w[:_STEM] for w in words if not w.isdigit()}
-
-
-def _same_subject(new: Set[str], old: Set[str]) -> bool:
-    shared = len(new & old)
-    return shared >= _MIN_SHARED_STEMS and shared >= _MIN_SHARED_PART * min(len(new), len(old))
 
 
 def _alive(item: Dict[str, Any], now: datetime) -> bool:
@@ -242,29 +247,43 @@ def _alive(item: Dict[str, Any], now: datetime) -> bool:
     return until is None or until >= now
 
 
-def _accepts(new: Dict[str, Any], old: Dict[str, Any], subject: Set[str], now: datetime) -> str:
-    """"yes", "conflict" (real link, too little authority) or "no" (link does not check out).
-    ``subject`` is what the chain has been about so far."""
-    t_new, t_old = _when(new), _when(old)
-    if t_new is None or t_old is None or t_new <= t_old or not _alive(new, now):
-        return "no"
-    if not _same_subject(_stems(new), subject):
-        return "no"
-    return "yes" if authority(new) >= authority(old) else "conflict"
+def _same_subject(new: Set[str], chain: List[Set[str]], controls: List[Set[str]]) -> bool:
+    """Is ``new`` about what the chain is about, more than about any unrelated row?
+
+    Shared words alone prove little: in one fleet's vocabulary 58% of random pairs
+    passed (measured on a live vault). So the target must also beat a control
+    group, the rows stored next to it, on words weighed by how rare they are in
+    that group. A link that names another node's row by accident points at a
+    random row, and a random row seldom beats twenty others."""
+    if not any(len(new & old) >= _MIN_SHARED_STEMS
+               and len(new & old) >= _MIN_SHARED_PART * min(len(new), len(old)) for old in chain):
+        return False
+    if not controls:
+        return True
+    rows = chain + controls
+
+    def rarity(words: Set[str]) -> float:
+        return sum(math.log(1 + len(rows) / max(1, sum(w in r for r in rows))) ** 2 for w in sorted(words))
+
+    def likeness(old: Set[str]) -> float:
+        return rarity(new & old) / math.sqrt(rarity(new) * rarity(old)) if new & old else 0.0
+    return max(map(likeness, chain)) > max(map(likeness, controls))
 
 
-def resolve(items: List[Dict[str, Any]], links: Dict[Key, List[Tuple[Key, bool]]],
+def resolve(items: List[Dict[str, Any]], links: Dict[Key, List[Link]],
             load: Callable[[Key], Optional[Dict[str, Any]]],
             admissible: Callable[[Dict[str, Any], Dict[str, Any]], bool],
-            now: datetime, lead: bool = True) -> List[Dict[str, Any]]:
+            now: datetime, lead: bool = True,
+            neighbours: Callable[[Key], List[Dict[str, Any]]] = lambda key: []) -> List[Dict[str, Any]]:
     """Mark replaced candidates and return the replacements recall had missed.
 
-    ``links`` maps a target to the shards that claim to replace it. Sets on the
-    old shard ``_replaced_by`` (key) and ``_replaced_whole``; on a claim that
-    lacks authority ``_outranked_by``. Follows a chain to the newest live end;
-    every step must be strictly newer, so a loop cannot form. The replacement
-    takes over the old shard's match, unless ``lead`` is False (a question about
-    the past), when it only comes along directly behind it."""
+    ``links`` maps a target to the (key, whole, pinned) shards that claim to
+    replace it. Sets on the old shard ``_replaced_by`` (key) and
+    ``_replaced_whole``; on a claim that lacks authority ``_outranked_by``.
+    Follows a chain to the newest live end; every step must be strictly newer, so
+    a loop cannot form. The replacement takes over the old shard's match, unless
+    ``lead`` is False (a question about the past), when it only comes along
+    directly behind it."""
     have: Dict[Key, Dict[str, Any]] = {(it["_db_index"], it["id"]): it for it in items
                                        if isinstance(it.get("_db_index"), int) and isinstance(it.get("id"), int)}
     added: List[Dict[str, Any]] = []
@@ -277,67 +296,84 @@ def resolve(items: List[Dict[str, Any]], links: Dict[Key, List[Tuple[Key, bool]]
             cache[key] = load(key)
         return cache[key]
 
+    def checks_out(new: Dict[str, Any], old: Dict[str, Any], old_key: Key, new_key: Key,
+                   chain: List[Set[str]], pinned: bool) -> bool:
+        t_new, t_old = _when(new), _when(old)
+        if t_new is None or t_old is None or t_new <= t_old or not _alive(new, now):
+            return False
+        controls = [] if pinned else [_stems(r) for r in neighbours(old_key)
+                                      if (old_key[0], r.get("id")) not in (old_key, new_key)]
+        return _same_subject(_stems(new), chain, controls)
+
     for key, old in list(have.items()):
-        current, whole, replaced = old, True, None
-        current_key, subject = key, None
+        if key not in links:
+            continue
+        current_key, current, whole, replaced = key, old, True, None
+        chain = [_stems(old)]
         while True:
             best = None
-            for new_key, link_whole in links.get(current_key, ()):
+            for new_key, link_whole, pinned in links.get(current_key, ()):
                 new = get(new_key)
-                if new is None or not admissible(new, old):
+                if (new is None or not admissible(new, old)
+                        or not checks_out(new, current, current_key, new_key, chain, pinned)):
                     continue
-                subject = _stems(old) if subject is None else subject
-                verdict = _accepts(new, current, subject, now)
-                if verdict == "conflict" and current is old:
+                if authority(new) >= authority(current):
+                    if best is None or (_when(new), new_key) > (_when(best[1]), best[0]):
+                        best = (new_key, new, link_whole)
+                elif current is old:
                     if new_key in have:
                         have[new_key]["_outranked_by"] = key
                     old.setdefault("supersede_conflict", []).append(_ref(new_key))
-                elif verdict == "yes" and (best is None or (_when(new), new_key) > (_when(best[1]), best[0])):
-                    best = (new_key, new, link_whole)
             if best is None:
                 break
             current_key, current, link_whole = best
             whole, replaced = whole and link_whole, current_key
-            subject = (subject or set()) | _stems(current)
+            chain.append(_stems(current))
         if replaced is None:
             continue
         old["_replaced_by"], old["_replaced_whole"] = replaced, whole
         old["superseded_by"], old["_hands_over"] = _ref(replaced), lead
         if replaced not in have:
-            new = dict(current)
-            new["final_score"] = old.get("final_score", 0.0) * (1.0 if lead else JUST_BELOW)
-            # It answers for the shard that matched, so it inherits that evidence.
-            for flag in ("_lex_hit", "_lex_partial", "_vec_sim"):
-                if flag in old:
-                    new[flag] = old[flag]
-            have[replaced] = new
-            added.append(new)
+            have[replaced] = dict(current, final_score=old.get("final_score", 0.0) * (1.0 if lead else JUST_BELOW))
+            added.append(have[replaced])
         elif lead:
-            new = have[replaced]
-            new["final_score"] = max(new.get("final_score", 0.0), old.get("final_score", 0.0))
+            have[replaced]["final_score"] = max(have[replaced].get("final_score", 0.0), old.get("final_score", 0.0))
+        _hand_over_evidence(old, have[replaced])
         have[replaced].setdefault("supersedes", []).append(_ref(key))
     return added
+
+
+def _hand_over_evidence(old: Dict[str, Any], new: Dict[str, Any]) -> None:
+    """A replacement answers for the shard that matched, so the evidence floor must
+    judge it on that match, whether recall had already found it or not."""
+    for flag in ("_lex_hit", "_lex_partial"):
+        if old.get(flag):
+            new[flag] = True
+    if "_vec_sim" in old:
+        sims = [s for s in (old["_vec_sim"], new.get("_vec_sim")) if s is not None]
+        new["_vec_sim"] = max(sims) if sims else None
 
 
 def _ref(key: Key) -> str:
     return f"{key[1]}@db{key[0]}"
 
 
-def settle(items: List[Dict[str, Any]], score_field: str) -> List[Dict[str, Any]]:
-    """Apply what ``resolve`` found, once scores exist.
-
-    A shard replaced as a whole leaves the active answer when its replacement is
-    in it. A partly corrected one stays, directly below its correction. A claim
-    without the authority to replace stays below the fact it disputes. An exact
-    title or id asks for that very shard, so it is never dropped or moved."""
+def settle(items: List[Dict[str, Any]], score_field: str) -> None:
+    """Put each replaced shard, and each claim without the authority to replace,
+    directly below the shard that outranks it. An exact title or id asks for that
+    very shard, so it is never moved."""
     have = {(it.get("_db_index"), it.get("id")): it for it in items}
-    kept = []
     # Newest first: a correction is settled before the shard it caps.
     for it in sorted(items, key=lambda x: str(x.get("timestamp") or ""), reverse=True):
         over = have.get(it.get("_replaced_by")) or have.get(it.get("_outranked_by"))
         if over is not None and not (it.get("_title_exact") or it.get("_token_exact")):
-            if it.get("_replaced_by") and it.get("_replaced_whole"):
-                continue
             it[score_field] = min(it[score_field], over[score_field] * JUST_BELOW)
-        kept.append(it)
-    return kept
+
+
+def drop_replaced(survivors: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Take a shard replaced as a whole out of the active answer. Call this after
+    the evidence floor: it goes only when its replacement is really in the answer."""
+    present = {(it.get("_db_index"), it.get("id")) for it in survivors}
+    return [it for it in survivors
+            if not (it.get("_replaced_whole") and it.get("_replaced_by") in present)
+            or it.get("_title_exact") or it.get("_token_exact")]
