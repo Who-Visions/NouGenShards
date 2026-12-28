@@ -46,7 +46,9 @@ _FINDING_RE = re.compile(
 )
 _QUOTA_RE = re.compile(
     r"\b429\b|rate[ _-]?limit|quota|usage limit|too many requests|resource[ _]exhausted|"
-    r"capacity|overloaded|try again later",
+    r"capacity|overloaded|try again later|"
+    # Claude Code words its plan limits this way, with no "quota" or 429 in the text.
+    r"hit your [\w -]*limit|limit reached",
     re.I,
 )
 _STOP_RE = re.compile(
