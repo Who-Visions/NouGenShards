@@ -274,7 +274,8 @@ def resolve(items: List[Dict[str, Any]], links: Dict[Key, List[Link]],
             load: Callable[[Key], Optional[Dict[str, Any]]],
             admissible: Callable[[Dict[str, Any], Dict[str, Any]], bool],
             now: datetime, lead: bool = True,
-            neighbours: Callable[[Key], List[Dict[str, Any]]] = lambda key: []) -> List[Dict[str, Any]]:
+            neighbours: Callable[[Key], List[Dict[str, Any]]] = lambda key: [],
+            may_replace: Callable[[Dict[str, Any]], bool] = lambda new: True) -> List[Dict[str, Any]]:
     """Mark replaced candidates and return the replacements recall had missed.
 
     ``links`` maps a target to the (key, whole, pinned) shards that claim to
@@ -283,7 +284,8 @@ def resolve(items: List[Dict[str, Any]], links: Dict[Key, List[Link]],
     Follows a chain to the newest live end; every step must be strictly newer, so
     a loop cannot form. The replacement takes over the old shard's match, unless
     ``lead`` is False (a question about the past), when it only comes along
-    directly behind it."""
+    directly behind it. A shard ``may_replace`` refuses can never take over, but
+    one recall already found still ranks below the fact it disputes."""
     have: Dict[Key, Dict[str, Any]] = {(it["_db_index"], it["id"]): it for it in items
                                        if isinstance(it.get("_db_index"), int) and isinstance(it.get("id"), int)}
     added: List[Dict[str, Any]] = []
@@ -317,7 +319,10 @@ def resolve(items: List[Dict[str, Any]], links: Dict[Key, List[Link]],
                 if (new is None or not admissible(new, old)
                         or not checks_out(new, current, current_key, new_key, chain, pinned)):
                     continue
-                if authority(new) >= authority(current):
+                allowed = may_replace(new)
+                if not allowed and new_key not in have:
+                    continue
+                if allowed and authority(new) >= authority(current):
                     if best is None or (_when(new), new_key) > (_when(best[1]), best[0]):
                         best = (new_key, new, link_whole)
                 elif current is old:

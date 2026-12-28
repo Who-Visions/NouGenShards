@@ -231,6 +231,34 @@ def test_explicit_domain_is_never_crossed_by_a_replacement(vault):
     assert old in got and new not in got
 
 
+@pytest.mark.parametrize("kind, env", [("INGEST", None), ("FIELD_NOTE", "FIELD_NOTE")])
+def test_held_out_research_cannot_replace_memory_unless_asked_for(vault, monkeypatch, kind, env):
+    if env:
+        monkeypatch.setenv("NOUGEN_RECALL_EXCLUDE_EVENT_TYPES", env)
+    monkeypatch.setenv("NOUGEN_RECALL_EVENT_TYPE_WEIGHTS", "DECISION:1.3")  # so only the hold-out can refuse it
+    old = put("Parcel scanner channel", OLD, 20)
+    mid = put("Reader change", "Base unit set to channel nine after the interference.", 5, kind=kind, tags=[pinned(old)])
+    put("Reader change again", "Base unit set to channel two after the interference.", 2, tags=[pinned(mid)])
+    assert refs(ask("parcel scanner")) == [old]
+    assert old not in refs(ask("parcel scanner", include_research=True))
+
+
+def test_as_of_judges_a_replacement_by_the_clock_it_asks_about(vault):
+    """Valid at the cut and expired today: it was the current fact then."""
+    old = put("Parcel scanner channel", OLD, 40)
+    new = put("Reader change", "Base unit set to channel nine after the interference.", 20, tags=[pinned(old)],
+              valid_until=(NOW - timedelta(days=3)).isoformat())
+    for ref, age in ((old, 40), (new, 20)):
+        sid, db = (int(x) for x in ref.split("@db"))
+        conn = core.get_connection(db)
+        conn.execute("UPDATE shards SET learned_utc = ? WHERE id = ?", ((NOW - timedelta(days=age)).isoformat(), sid))
+        conn.commit()
+        conn.close()
+    assert refs(ask("parcel scanner", as_of=(NOW - timedelta(days=10)).isoformat())) == [new]
+    assert refs(ask("parcel scanner", as_of=(NOW - timedelta(days=30)).isoformat())) == [old]
+    assert refs(ask("parcel scanner")) == [old]
+
+
 def test_two_shards_naming_each_other_do_not_loop():
     items = [{"id": 1, "_db_index": 1, "timestamp": "2026-01-01T00:00:00Z", "title": "scanner channel base", "content": OLD, "final_score": 1.0},
              {"id": 2, "_db_index": 1, "timestamp": "2026-01-02T00:00:00Z", "title": "scanner channel base", "content": NEW, "final_score": 1.0}]

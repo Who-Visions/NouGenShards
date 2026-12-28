@@ -4661,14 +4661,20 @@ def _fill_kind_and_validity(items: list) -> None:
                 conn.close()
 
 
-def _add_replacements(items: list, in_bounds, same_domain: bool, lead: bool = True) -> None:
+def _add_replacements(items: list, in_bounds, same_domain: bool, lead: bool, include_research: bool,
+                      clock: datetime) -> None:
     """Resolve replacement links for the fused candidates, appending any missing
     replacement in place. The caller's filters and an explicit domain bind a
     replacement exactly as they bind a match. A lookup failure leaves the
-    candidates as they were: a derived signal must never break recall."""
+    candidates as they were: a derived signal must never break recall.
+
+    ``clock`` is the time the question is asked about, so a replacement that was
+    valid then counts then. Kinds held out of default recall (bulk research) never
+    replace agent memory unless the caller opted in to them."""
     from . import living_rank  # pylint: disable=import-outside-toplevel
     if not items:
         return
+    held_out = set() if include_research else set(bulk_ingest_event_types())
     links: dict = {}
     node = _capture_machine()
     for db in range(1, MAX_DB_COUNT + 1):
@@ -4729,9 +4735,12 @@ def _add_replacements(items: list, in_bounds, same_domain: bool, lead: bool = Tr
             return False
         return bool(in_bounds([new]))
 
+    def may_replace(new: dict) -> bool:
+        return str(new.get("event_type") or "").upper() not in held_out
+
     try:
-        items.extend(living_rank.resolve(items, links, load, admissible, datetime.now(timezone.utc), lead,
-                                         neighbours))
+        items.extend(living_rank.resolve(items, links, load, admissible, clock, lead,
+                                         neighbours, may_replace))
     except Exception as exc:  # pylint: disable=broad-except
         logger.warning("replacement links skipped: %s: %s", type(exc).__name__, exc)
 
@@ -4956,10 +4965,13 @@ def retrieve(query: str, limit: int = 3, query_embedding: Optional[List[float]] 
     # What stopped being true: find shards a newer one replaces, and bring in the
     # replacement when only the old wording matched the question.
     wants_history = living_rank.asks_for_history(query)
+    # An as-of question is judged by the clock it asks about, not by today's.
+    asked_at = (_to_dt(as_of, end_of_day=True) if as_of else None) or datetime.now(timezone.utc)
     if any(living_rank.on(part) for part in ("supersession", "fade", "length")):
         _fill_kind_and_validity(all_results)
     if living_rank.on("supersession"):
-        _add_replacements(all_results, in_bounds, explicit_domain and domain_key != "*", not wants_history)
+        _add_replacements(all_results, in_bounds, explicit_domain and domain_key != "*", not wants_history,
+                          include_research, asked_at)
 
     # Stage 2: cross-encoder rerank the top RRF candidates (no-op unless enabled).
     if RERANK_ENABLED:
@@ -4980,8 +4992,7 @@ def retrieve(query: str, limit: int = 3, query_embedding: Optional[List[float]] 
 
     # One reference clock for the whole scoring pass (see _temporal_decay).
     score_now = datetime.now(timezone.utc)
-    # An as-of question is judged by the clock it asks about, not by today's.
-    _mark_expired(all_results, (_to_dt(as_of, end_of_day=True) if as_of else None) or score_now)
+    _mark_expired(all_results, asked_at)
     densities = sorted(float(d) for it in all_results if (d := it.get("density_score")) is not None)
     typical_density = densities[len(densities) // 2] if densities else 1.0
     # A cross-encoder score already is a match strength; do not second-guess it.
