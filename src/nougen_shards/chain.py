@@ -230,12 +230,14 @@ class Reply:
     error: str = ""
     usages: List[Usage] = field(default_factory=list)  # one per model the provider served
     request_id: str = ""
+    maybe_billed: bool = False  # the call was cut off, so what it cost is unknown
 
 
-Runner = Callable[[str, str, str, int], Reply]  # (model id, system prompt, prompt, most output tokens)
+# (model id, system prompt, prompt, most output tokens, most dollars)
+Runner = Callable[[str, str, str, int, float], Reply]
 
 _MODEL_ENV_RE = re.compile(r"^(ANTHROPIC_.*MODEL.*|CLAUDE_CODE_SUBAGENT_MODEL|CLAUDE_CODE_.*FALLBACK.*)$")
-_SECRET_ENV_RE = re.compile(r"KEY|TOKEN|SECRET|PASSW|CREDENTIAL", re.I)
+_CHECK_ENV_RE = re.compile(r"^(PATH|PATHEXT|SYSTEMROOT|COMSPEC|LANG|LC_\w+|TZ|PYTHONPATH|VIRTUAL_ENV)$", re.I)
 
 
 def parse_claude_json(out: str) -> Reply:
@@ -260,7 +262,7 @@ def parse_claude_json(out: str) -> Reply:
     return Reply(text, "", usages, rid)
 
 
-def claude_runner(model: str, system: str, prompt: str, max_output: int) -> Reply:
+def claude_runner(model: str, system: str, prompt: str, max_output: int, budget_usd: float) -> Reply:
     """One plain `claude -p` turn: no tools, no settings, no hooks, no saved session, no fallback model."""
     exe = shutil.which("claude")
     if not exe:
@@ -268,7 +270,8 @@ def claude_runner(model: str, system: str, prompt: str, max_output: int) -> Repl
     env = {k: v for k, v in os.environ.items() if not _MODEL_ENV_RE.match(k)}
     env["CLAUDE_CODE_MAX_OUTPUT_TOKENS"] = str(max_output)
     cmd = [exe, "-p", "--model", model, "--output-format", "json", "--tools", "", "--strict-mcp-config",
-           "--setting-sources", "", "--disable-slash-commands", "--no-session-persistence"]
+           "--setting-sources", "", "--disable-slash-commands", "--no-session-persistence",
+           "--max-budget-usd", f"{budget_usd:.6f}"]
     with tempfile.TemporaryDirectory(prefix="nougen-chain-") as cwd:
         # By file: on Windows `claude` can be a .cmd shim, and a line break in an argument cuts it off there.
         sys_file = Path(cwd) / "system.txt"
@@ -278,7 +281,7 @@ def claude_runner(model: str, system: str, prompt: str, max_output: int) -> Repl
             p = subprocess.run(cmd, input=prompt, capture_output=True, text=True, encoding="utf-8",
                                errors="replace", cwd=cwd, env=env, timeout=CALL_TIMEOUT_S)
         except subprocess.TimeoutExpired:
-            return Reply(error=f"timeout after {CALL_TIMEOUT_S:.0f}s")
+            return Reply(error=f"timeout after {CALL_TIMEOUT_S:.0f}s", maybe_billed=True)
     if not (p.stdout or "").strip():
         return Reply(error=(p.stderr or f"exit {p.returncode}").strip()[-500:])
     return parse_claude_json(p.stdout)
@@ -289,7 +292,8 @@ class Step:
     rank: str
     model: str
     outcome: str              # ready, changes, unsure, draft, quota, error, stop, locked
-    why_next: str = ""        # why the job moved on from this rank
+    why_next: str = ""        # why the job moved on from this rank, with detail
+    why_kind: str = ""        # the same without any text from a model or a check
     usages: List[Usage] = field(default_factory=list)
     cost_usd: float = 0.0
     cost_without_cache_usd: float = 0.0
@@ -306,7 +310,7 @@ class Caller:
 
     def output_room(self, model: Model, system: str, prompt: str, budget_usd: float) -> int:
         """Output tokens this budget still buys after the prompt, at the dearest way to bill the prompt."""
-        size = estimate_tokens(system + prompt) + CLIENT_OVERHEAD_TOKENS
+        size = most_tokens(system + prompt) + CLIENT_OVERHEAD_TOKENS
         b = model.band(size)
         left = budget_usd - size * max(b["input"], b["cache_write_1h"]) / 1e6
         room = min(MAX_OUTPUT_TOKENS, int(left * 1e6 / b["output"])) if b["output"] else MAX_OUTPUT_TOKENS
@@ -318,9 +322,12 @@ class Caller:
              unleashed: bool = False) -> Tuple[str, Step]:
         model = self.board.newest(rank.family)
         guard(model.id, unleashed=unleashed)
-        reply = self.runner(model.id, system, prompt, self.output_room(model, system, prompt, budget_usd))
+        room = self.output_room(model, system, prompt, budget_usd)
+        reply = self.runner(model.id, system, prompt, room, budget_usd)
         step = Step(rank.name, model.id, "draft", usages=reply.usages, error=reply.error[:500],
                     request_id=reply.request_id)
+        if reply.maybe_billed and not reply.usages:
+            step.cost_usd = step.cost_without_cache_usd = budget_usd  # the most it can have been
         # Whatever was served was paid for, so price it before judging it.
         for u in reply.usages:
             priced = self.board.lookup(u.model)
@@ -352,15 +359,41 @@ def strip_fence(text: str) -> str:
     return m.group(1) + "\n" if m and "\n```" not in m.group(1) else text
 
 
+def _readable(workdir: str) -> List[str]:
+    """What a cmd check may read under the folders that are hidden from it: its own folder, the
+    checkout it was started in, and this Python. A checkout that holds the home folder is left out."""
+    hidden = os.path.realpath(Path.home())
+    keep = [os.path.realpath(workdir)]
+    for p in (os.getcwd(), sys.prefix, sys.base_prefix):
+        p = os.path.realpath(p)
+        if not Path(hidden).is_relative_to(p) and p not in keep:
+            keep.append(p)
+    return keep
+
+
 def _sandbox(workdir: str) -> Optional[List[str]]:
-    """A prefix that runs a command with no network and nothing writable but workdir, or None."""
+    """A prefix that runs a command with no network, no home folder, no host sockets and nothing
+    writable but workdir. None when this machine cannot do that."""
+    keep = _readable(workdir)
+    start = os.path.realpath(os.getcwd())
+    start = start if start in keep else keep[0]
+    hide = [os.path.realpath(p) for p in dict.fromkeys(
+        [str(Path.home()), "/home", "/root", "/Users", "/run", "/var/run", "/tmp", tempfile.gettempdir()])
+        if os.path.isdir(p)]
     if shutil.which("bwrap"):
-        pre = ["bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--bind", workdir, workdir,
-               "--unshare-all", "--die-with-parent", "--chdir", workdir]
+        pre = ["bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc"]
+        for p in dict.fromkeys(hide):
+            pre += ["--tmpfs", p]
+        for p in keep[1:]:
+            pre += ["--ro-bind", p, p]
+        pre += ["--bind", keep[0], keep[0], "--unshare-all", "--die-with-parent", "--chdir", start]
     elif shutil.which("sandbox-exec"):
-        real = os.path.realpath(workdir)
+        def paths(ps: Sequence[str]) -> str:
+            return " ".join("(subpath %s)" % json.dumps(p, ensure_ascii=False) for p in ps)
+        # The last matching rule wins. Metadata stays readable so that paths can be walked.
         pre = ["sandbox-exec", "-p", "(version 1)(allow default)(deny network*)(deny file-write*)"
-               f'(allow file-write* (subpath "{real}") (literal "/dev/null"))']
+               f'(allow file-write* {paths(keep[:1])} (literal "/dev/null"))'
+               f"(deny file-read-data {paths(hide)})(allow file-read-data {paths(keep)})"]
     else:
         return None
     try:  # present is not the same as allowed, for example inside another sandbox
@@ -408,15 +441,16 @@ def _check_cites(draft: str, root: str) -> str:
 def _check_cmd(draft: str, cmd: str, unsandboxed: bool = False) -> str:
     """Exit 0 passes. The draft is a file: {draft} in the command, and $CHAIN_DRAFT.
 
-    The command may run code a model wrote, so it runs without network, without write access
-    outside its own folder and without keys from this environment. A machine that has no
-    sandbox refuses, unless the caller says `unsandboxed`.
+    The command may run code a model wrote, and what it prints goes to the next model. So it
+    runs without network, home folder or host sockets, can write only to $TMPDIR, and gets a
+    short list of environment variables. A machine that has no sandbox refuses, unless the
+    caller says `unsandboxed`.
     """
     with tempfile.TemporaryDirectory(prefix="nougen-chain-check-") as d:
         f = Path(d) / "draft"
         f.write_text(strip_fence(draft), encoding="utf-8")
-        env = {k: v for k, v in os.environ.items() if not _SECRET_ENV_RE.search(k)}
-        env.update(CHAIN_DRAFT=str(f), TMPDIR=d, PYTHONDONTWRITEBYTECODE="1")
+        env = {k: v for k, v in os.environ.items() if _CHECK_ENV_RE.match(k)}
+        env.update(CHAIN_DRAFT=str(f), HOME=d, USERPROFILE=d, TMPDIR=d, TEMP=d, TMP=d, PYTHONDONTWRITEBYTECODE="1")
         line = cmd.replace("{draft}", str(f))
         if unsandboxed:
             run: Dict[str, Any] = {"args": line, "shell": True}
@@ -492,32 +526,46 @@ def handoff(ask: str, context: str, draft: str, failures: Sequence[str], reason:
     return out
 
 
+def clean(text: str) -> str:
+    """One line with no control characters, so model text cannot redraw the operator's screen."""
+    return "".join(c for c in " ".join(text.split()) if c.isprintable())
+
+
 def parse_reply(text: str) -> Tuple[str, str, str]:
     """(verdict or "", reason, answer). Only the part above the answer line can hold the verdict."""
     parts = _ANSWER_RE.split(text, maxsplit=1)
     head, answer = parts[0], parts[1].strip("\n") if len(parts) > 1 else ""
     verdict = rt.parse_verdict(head) if rt.has_verdict_line(head) else ""
     m = _REASON_RE.search(head)
-    return verdict, m.group(1).strip() if m else "", answer
+    return verdict, clean(m.group(1)) if m else "", answer
 
 
 def estimate_tokens(text: str) -> int:
-    """High on purpose: three characters a token, so a prompt near a price line stays under it."""
-    return math.ceil(len(text) / 3)
+    """For staying under a price line: three plain characters a token, one token a byte for the rest."""
+    plain = sum(c < "\x80" for c in text)
+    return math.ceil(plain / 3) + len(text.encode("utf-8", "replace")) - plain
+
+
+def most_tokens(text: str) -> int:
+    """For the dollar cap: a token holds at least one byte, so this is never too low."""
+    return len(text.encode("utf-8", "replace"))
 
 
 def split_context(context: str, max_tokens: int) -> List[str]:
     """Split on line breaks into parts of at most max_tokens. Nothing is dropped."""
-    limit, parts, cur = max(1, max_tokens) * 3, [], ""
+    pieces: List[str] = []
     for line in context.splitlines(keepends=True):
-        while len(line) > limit:
-            parts.extend([cur] if cur else [])
-            cur, line = line[:limit], line[limit:]
-        if cur and len(cur) + len(line) > limit:
-            parts.append(cur)
-            cur = ""
-        cur += line
-    return parts + ([cur] if cur else [])
+        step = len(line) if estimate_tokens(line) <= max_tokens else max(1, max_tokens // 4)
+        pieces += [line[i:i + step] for i in range(0, len(line), step)]
+    parts, cur, size = [], [], 0
+    for piece in pieces:
+        n = estimate_tokens(piece)
+        if cur and size + n > max_tokens:
+            parts.append("".join(cur))
+            cur, size = [], 0
+        cur.append(piece)
+        size += n
+    return parts + (["".join(cur)] if cur else [])
 
 
 # --------------------------------------------------------------------------
@@ -602,7 +650,7 @@ def run_chain(job: Job, caller: Caller) -> Job:
             return _finish(job, "stopped", f"${job.cap_usd:g} cap: {e}")
         job.steps.append(step)
         if step.outcome == "quota":
-            step.why_next = "hit a usage limit"
+            step.why_next = step.why_kind = "hit a usage limit"
             continue
         if step.outcome != "draft":
             return _finish(job, "stopped", f"{rank.name}: {step.error}")
@@ -624,13 +672,15 @@ def run_chain(job: Job, caller: Caller) -> Job:
             return _finish(job, "stopped", str(e))
 
         if step.outcome == "unsure":
+            step.why_kind = "unsure"
             step.why_next = "unsure" + (f": {reason}" if reason else "")
         elif job.failures:
-            step.why_next = "failed " + "; ".join(job.failures)[:300]
+            step.why_kind = "failed " + ", ".join(f.split(":")[0] for f in job.failures)
+            step.why_next = "failed " + clean("; ".join(job.failures))[:300]
         elif i == 0:
-            step.why_next = "first draft, needs a review"
+            step.why_next = step.why_kind = "first draft, needs a review"
         elif i < signoff:
-            step.why_next = f"{job.kind} work needs the master's sign-off"
+            step.why_next = step.why_kind = f"{job.kind} work needs the master's sign-off"
         else:
             job.accepted_by = rank.name
             return _finish(job, "accepted", reason)
@@ -657,8 +707,8 @@ def ask_operator(job: Job, model: Model, cap_usd: float) -> str:
     if not (sys.stdin.isatty() and sys.stderr.isatty()):
         raise DragonLocked("locked. The operator has to type the words at a terminal; "
                            "a script, a hook or an unattended lane cannot")
-    print(f"Job {job.id} ({job.kind}): {' '.join(job.ask.split())[:300]}\n"
-          f"Stuck because: {job.reason}\n"
+    print(f"Job {job.id} ({job.kind}): {clean(job.ask)[:300]}\n"
+          f"Stuck because: {clean(job.reason)}\n"
           f"One call to {model.id}, at most ${cap_usd:g}.\nType: {unlock_phrase(job.id)}", file=sys.stderr)
     return input("> ")
 
@@ -781,8 +831,8 @@ def log_trckr(job: Job, steps: Sequence[Step], post: Callable[..., Any] = _http_
 
 
 def climb_line(job: Job) -> str:
-    """What each rank did and why the job moved on, for the shard and the report."""
-    return " > ".join(f"{s.rank} {s.outcome}" + (f" ({s.why_next})" if s.why_next else "") for s in job.steps)
+    """What each rank did and why the job moved on. Holds no text from a model, a check or the job."""
+    return " > ".join(f"{s.rank} {s.outcome}" + (f" ({s.why_kind})" if s.why_kind else "") for s in job.steps)
 
 
 def capture_shard(job: Job, add: Optional[Callable[[str], None]] = None) -> str:

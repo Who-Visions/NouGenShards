@@ -30,11 +30,13 @@ stopped, 2 is a setup error or a locked request.
 6. A credits error, any other error, or a check that cannot run stops the job.
 
 Before each call the cap has to cover the prompt at its dearest price plus the most the model may write, and that
-limit is passed to `claude`. A job with too little left stops. The prompt size is an estimate, on the high side.
+limit and the dollars left are passed to `claude`. The prompt is counted at one token a byte, which is never too low,
+so a long prompt can need a higher `--cap-usd` than it ends up spending. A job with too little left stops.
 
-A `cmd` check may run code a model wrote. It runs with no network, nothing writable outside its own folder and no
-keys (bubblewrap on Linux, sandbox-exec on macOS). Files stay readable. A machine with neither refuses unless you
-pass `--unsandboxed-checks`.
+A `cmd` check may run code a model wrote, and what it prints goes to the next model. It runs with no network, no
+home folder, no host sockets, a short list of environment variables and write access only to `$TMPDIR` (bubblewrap
+on Linux, sandbox-exec on macOS). It can still read the checkout you start in, so keep secrets out of that. A
+machine with neither tool refuses unless you pass `--unsandboxed-checks`.
 
 Each rank is called once. The next rank gets the ask, the context, the latest draft, what failed and
 the last reviewer's one-line note, not the transcripts below it. A scout prompt that would cross the
@@ -58,7 +60,7 @@ terminal. A process that runs as the operator and fakes a terminal could type th
 
 Each call goes to Trckr as one row per served model: lane `<box>-chain-<rank>`, session
 `chain-<job>`. The path, the reason for each step and the cost go to one shard tagged `model-ladder`,
-without the ask or the answer. Job files are in `~/.nougen/chain/jobs`. A record that does not land is
+without the ask, the answer or anything a check printed. Job files are in `~/.nougen/chain/jobs`. A record that does not land is
 reported on stderr.
 
 ## Bench

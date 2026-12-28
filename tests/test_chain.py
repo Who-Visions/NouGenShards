@@ -50,7 +50,7 @@ def caller(calls, **answers):
     ids = {"scout": SCOUT, "mentor": MENTOR, "master": MASTER, "dragon": DRAGON}
     by_id = {ids[k]: list(v) if isinstance(v, list) else [v] for k, v in answers.items()}
 
-    def run(model, system, prompt, max_output):
+    def run(model, system, prompt, max_output, budget):
         calls.append((model, prompt))
         q = by_id[model]
         a = q.pop(0) if len(q) > 1 else q[0]
@@ -162,9 +162,9 @@ def test_a_broken_check_stops_instead_of_burning_the_ladder():
 def test_cap_covers_the_most_the_model_may_write():
     b = chain.Board(MODELS)
     seen = []
-    c = chain.Caller(b, lambda m, s, p, n: seen.append(n) or chain.Reply("d", "", [chain.Usage(m, 1, 0, 0, 0, 1)]))
+    c = chain.Caller(b, lambda m, s, p, n, usd: seen.append(n) or chain.Reply("d", "", [chain.Usage(m, 1, 0, 0, 0, 1)]))
     c.call(chain.RANKS[2], "s", "p", 1.0)
-    size = chain.estimate_tokens("sp") + chain.CLIENT_OVERHEAD_TOKENS
+    size = len("sp") + chain.CLIENT_OVERHEAD_TOKENS
     assert seen[0] * 200 / 1e6 + size * 80 / 1e6 <= 1.0  # 200 out and 80 for a one-hour cache write
     with pytest.raises(chain.OverCap):
         c.call(chain.RANKS[2], "s", "p", 0.2)
@@ -179,10 +179,24 @@ def test_one_large_answer_cannot_push_the_job_past_its_cap():
     assert job.spent_usd <= 0.2
 
 
+@pytest.mark.parametrize("text", ["hello world " * 50, "\u4f60\u597d\u4e16\u754c" * 50, "\U0001f600" * 50])
+def test_size_bounds_hold_for_any_script(text):
+    assert chain.most_tokens(text) == len(text.encode()) >= chain.estimate_tokens(text)
+    if not text.isascii():
+        assert chain.estimate_tokens(text) >= 3 * len(text)
+    parts = chain.split_context(text, 40)
+    assert "".join(parts) == text and max(map(chain.estimate_tokens, parts)) <= 40
+
+
+def test_a_call_that_timed_out_counts_as_the_whole_budget():
+    job = chain.run_chain(job_of(cap_usd=2.0), caller([], scout=chain.Reply(error="timeout", maybe_billed=True)))
+    assert job.outcome == "stopped" and job.spent_usd == 2.0
+
+
 def test_split_parts_share_one_cap():
     calls = []
 
-    def writes_all_it_may(model, system, prompt, max_output):
+    def writes_all_it_may(model, system, prompt, max_output, budget):
         calls.append(model)
         return chain.Reply("d", "", [chain.Usage(model, 100, 0, 0, 0, min(8_000, max_output))])
     c = chain.Caller(chain.Board(MODELS), writes_all_it_may)
@@ -308,10 +322,12 @@ def test_operator_sees_the_job_the_model_and_the_most_it_can_cost(monkeypatch, c
     monkeypatch.setattr(sys, "stdin", tty)
     monkeypatch.setattr(sys.stderr, "isatty", lambda: True, raising=False)
     monkeypatch.setattr("builtins.input", lambda _: "typed")
-    job = job_of("Prove the lease is safe")
+    job = job_of("Prove the lease is safe\x1b[2J")
+    job.reason = "cannot\x1b]0;x\x07 tell"
     assert chain.ask_operator(job, chain.Board(MODELS).newest("fable"), 5) == "typed"
     shown = capsys.readouterr().err
     assert all(x in shown for x in (job.id, "Prove the lease is safe", DRAGON, "$5"))
+    assert "\x1b" not in shown and "\x07" not in shown
 
 
 def test_unlock_covers_one_job_once_even_when_the_call_fails(tmp_path):
@@ -390,7 +406,7 @@ def test_cmd_check_refuses_without_a_sandbox(monkeypatch):
 @pytest.mark.skipif(sys.platform == "win32" or chain._sandbox("/tmp") is None, reason="no usable sandbox here")
 def test_sandbox_blocks_the_network_and_writes_elsewhere(tmp_path):
     py = f'"{sys.executable}"'
-    assert chain.run_checks("x", ["cmd:echo ok > here && cat {draft}"]) == []
+    assert chain.run_checks("x", ["cmd:echo ok > $TMPDIR/here && cat {draft}"]) == []
     assert chain.run_checks("x", [f"cmd:echo bad > {tmp_path}/out"]) and not (tmp_path / "out").exists()
     net = "import socket; socket.create_connection(('127.0.0.1', PORT), 2)"
     import socket
@@ -398,6 +414,30 @@ def test_sandbox_blocks_the_network_and_writes_elsewhere(tmp_path):
         go = net.replace("PORT", str(srv.getsockname()[1]))
         assert chain.run_checks("x", [f'cmd:{py} -c "{go}"'], unsandboxed=True) == []
         assert chain.run_checks("x", [f'cmd:{py} -c "{go}"'])
+
+
+@pytest.mark.skipif(sys.platform == "win32" or chain._sandbox("/tmp") is None, reason="no usable sandbox here")
+def test_sandbox_hides_the_home_folder_and_host_sockets(tmp_path, monkeypatch):
+    import socket
+    import tempfile
+    home, repo = tmp_path / "home", tmp_path / "repo"
+    (home / ".ssh").mkdir(parents=True)
+    repo.mkdir()
+    (home / ".ssh" / "id").write_text("s3cret")
+    (repo / "helper.txt").write_text("needed")
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("SSH_AUTH_SOCK", "/tmp/agent")
+    monkeypatch.chdir(repo)
+    assert chain.run_checks("x", [f"cmd:cat {home}/.ssh/id"], unsandboxed=True) == []
+    seen = chain.run_checks("x", [f"cmd:cat {home}/.ssh/id; env; exit 1"])[0]
+    assert "s3cret" not in seen and "SSH_AUTH_SOCK" not in seen
+    assert chain.run_checks("x", ["cmd:grep -q needed helper.txt"]) == []  # the checkout stays readable
+    with tempfile.TemporaryDirectory(dir="/tmp") as d, socket.socket(socket.AF_UNIX) as srv:
+        srv.bind(d + "/s")
+        srv.listen()
+        go = f"import socket; socket.socket(socket.AF_UNIX).connect('{d}/s')"
+        assert chain.run_checks("x", [f'cmd:"{sys.executable}" -c "{go}"'], unsandboxed=True) == []
+        assert chain.run_checks("x", [f'cmd:"{sys.executable}" -c "{go}"'])
 
 
 # --- the claude client -------------------------------------------------------
@@ -412,6 +452,11 @@ def claude_out(**kw):
 def test_claude_json_is_split_by_model_and_cache_life():
     r = chain.parse_claude_json(claude_out())
     assert r.usages == [chain.Usage(SCOUT, 3, 5, 2, 7, 4)] and r.text == "hi" and not r.error
+
+
+@pytest.mark.parametrize("text", ["context limit reached", "Maximum turns limit reached"])
+def test_limits_that_are_not_the_plan_do_not_climb(text):
+    assert rt.classify_error(text) == "error"
 
 
 @pytest.mark.parametrize("text", ["You've hit your limit · resets 3pm", "Claude usage limit reached",
@@ -431,7 +476,8 @@ def test_claude_runs_with_the_exact_model_and_no_way_to_swap_it(monkeypatch):
     monkeypatch.setattr(chain.subprocess, "run", run)
     for k in ("ANTHROPIC_MODEL", "ANTHROPIC_DEFAULT_HAIKU_MODEL", "CLAUDE_CODE_SUBAGENT_MODEL"):
         monkeypatch.setenv(k, DRAGON)
-    chain.claude_runner(SCOUT, "s", "p", 1234)
+    chain.claude_runner(SCOUT, "s", "p", 1234, 0.5)
+    assert seen["cmd"][seen["cmd"].index("--max-budget-usd") + 1] == "0.500000"
     assert seen["env"]["CLAUDE_CODE_MAX_OUTPUT_TOKENS"] == "1234"
     assert seen["cmd"][seen["cmd"].index("--model") + 1] == SCOUT
     assert "--fallback-model" not in seen["cmd"]
@@ -465,8 +511,17 @@ def test_shard_names_the_path_and_the_reason_but_not_the_work():
     got = []
     job = chain.run_chain(job_of("private ask"), caller([], scout="secret draft", mentor=UNSURE, master=READY))
     assert chain.capture_shard(job, got.append) == ""
-    assert "mentor unsure (unsure: cannot tell)" in got[0]
+    assert "mentor unsure (unsure)" in got[0] and "cannot tell" not in got[0]
     assert "private ask" not in got[0] and "secret draft" not in got[0]
+
+
+def test_shard_never_holds_what_a_check_printed():
+    got = []
+    job = chain.run_chain(job_of(checks=["cmd:cat {draft}; exit 1"]),
+                          caller([], scout="secret draft", mentor=READY, master=UNSURE))
+    chain.capture_shard(job, got.append)
+    assert "secret draft" in job.steps[0].why_next  # kept in the private job file
+    assert "secret draft" not in got[0] and "failed cmd" in got[0]
 
 
 def test_job_round_trips_through_disk(tmp_path):
