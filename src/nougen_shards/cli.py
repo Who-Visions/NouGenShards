@@ -2560,8 +2560,9 @@ def cmd_dashboard(args):
     # app.py is in the project root. When installed, we assume it's discoverable
     # in the path or we use absolute import if available.
     try:
-        # For local execution from root
-        sys.path.append(os.getcwd())
+        # The checkout this package runs from. Not the current folder: that is the caller's, and
+        # an app.py in it is not ours to run.
+        sys.path.append(str(Path(__file__).resolve().parents[2]))
         import app
         dashboard_app = app.app
     except ImportError:
