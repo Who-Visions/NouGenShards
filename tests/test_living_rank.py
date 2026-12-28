@@ -390,3 +390,16 @@ def test_a_disputed_ruling_that_was_itself_replaced_still_outranks_the_claim(ord
     c = {"_db_index": 1, "id": 3, "timestamp": "2026-02-01", "s": 0.3}
     lr.settle([[a, b, c][i] for i in order], "s")
     assert c["s"] == 0.3 and c["s"] > a["s"] > b["s"]
+
+
+@pytest.mark.parametrize("claim_age", [1, 8])
+def test_a_note_against_a_replaced_ruling_never_leads_through_recall(vault, claim_age):
+    """The note is newer than the current ruling in one case and older in the other."""
+    old = put("Parcel scanner channel", OLD, 20, kind="DECISION")
+    current = put("Scanner change", NEW + " Background on the base unit, the walk and the vendor call." * 60, 4,
+                  kind="DECISION", tags=[pinned(old)], utility=0.5)
+    note = put("Scanner note", "The parcel scanner uses channel two. Which channel does the parcel scanner use: "
+               "channel two.", claim_age, tags=[pinned(old)])
+    order = refs(ask())
+    assert order[0] == current and old not in order
+    assert note not in order or order.index(note) > 0
