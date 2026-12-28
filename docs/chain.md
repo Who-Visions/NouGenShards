@@ -91,7 +91,8 @@ terminal. A process that runs as the operator and fakes a terminal could type th
 ## Records
 
 Each call goes to Trckr as one row per served model: lane `<box>-chain-<rank>`, session
-`chain-<job>`. The path, the reason for each step and the cost go to one shard tagged `model-ladder`,
+`chain-<job>`. The key is `TRCKR_INGEST_KEY`, or this machine's own `TRCKR_INGEST_KEY_<machine>_CLAUDE_CODE`, from the
+environment or the vault; another machine's key is never used. The path, the reason for each step and the cost go to one shard tagged `model-ladder`,
 without the ask, the answer or anything a check printed. Job files are in `~/.nougen/chain/jobs`. A record that does not land is
 reported on stderr.
 
