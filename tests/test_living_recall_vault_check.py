@@ -126,4 +126,23 @@ def test_sensitive_and_encrypted_shards_are_never_asked_about(tmp_path):
     core.get_connection = lambda i: sqlite3.connect(core.get_db_path(i))
     core._capture_machine = lambda: "here"
     core.MAX_DB_COUNT = 1
-    assert check.replaced_pairs(core, 9, 1) == [("channel parcel scanner", "2@1", "1@1")]
+    assert check.replaced_pairs(core, 9, 1) == [("channel parcel scanner", "2@1", "1@1", "parcel scanner channel")]
+
+
+@pytest.mark.parametrize("linked, scored, led, both_ways, shown", [
+    (0, 0, 0, 0, False),   # no links in the vault
+    (5, 0, 0, 0, False),   # links, but every sweep was thrown out
+    (5, 5, 0, 0, False),   # scored, and the new one never led: equal zeros are not a pass
+    (5, 5, 3, 0, False),   # led, but the old one can no longer be found
+    (5, 5, 3, 1, True),
+])
+def test_the_promise_is_reported_apart_from_the_loss_check(linked, scored, led, both_ways, shown):
+    said = check.replacement({"linked_pairs": linked, "pairs": scored, "pairs_new_first": led, "both_ways": both_ways})
+    assert said.startswith("shown") is shown
+
+
+def test_the_built_in_example_needs_the_ranking(monkeypatch):
+    from nougen_shards import core, living_rank
+    assert check.example_passes(core)
+    monkeypatch.setattr(living_rank, "on", lambda *a: False)
+    assert not check.example_passes(core)

@@ -25,7 +25,12 @@ none can leave the machine: connections to anything but this machine are refused
 * HOLD: something is.
 * INCONCLUSIVE: the run proves nothing, because too few questions were asked, too many
   came from a sweep with a failed lane, or the old order found too little itself. Treat
-  it like HOLD. A vault with no replaced pairs can still pass; the output says so.
+  it like HOLD.
+
+That word is about loss only. Whether the current fact really leads is a line of its own,
+REPLACEMENT: "shown" needs a live pair where the new shard led and the old one still came
+back when asked for by its exact title. Otherwise it says why not, and only the built-in
+example in a throwaway vault, which runs first and must pass, speaks for it.
 """
 from __future__ import annotations
 
@@ -86,7 +91,7 @@ def words(text: str) -> set:
 
 
 def replaced_pairs(core, n: int, seed: int) -> list:
-    """[(question, new key, old key)] from the links written in the vault."""
+    """[(question, new key, old key, old title)] from the links written in the vault."""
     from nougen_shards import living_rank
     node = core._capture_machine()
     conns = {i: core.get_connection(i) for i in range(1, core.MAX_DB_COUNT + 1) if core.get_db_path(i).exists()}
@@ -110,7 +115,7 @@ def replaced_pairs(core, n: int, seed: int) -> list:
                     new_words = words(f"{title} {new_body}")
                     if len(old_words) < 2 or len(old_words & new_words) < MIN_SHARED * len(old_words):
                         continue
-                    pairs.append((" ".join(sorted(old_words)), f"{sid}@{db}", f"{key[1]}@{key[0]}"))
+                    pairs.append((" ".join(sorted(old_words)), f"{sid}@{db}", f"{key[1]}@{key[0]}", old[0]))
     finally:
         for conn in conns.values():
             conn.close()
@@ -215,15 +220,20 @@ def compare(golden: dict, pairs: list, k: int) -> tuple:
         for m in (0, 1) if ranked else ():
             tiers[m].setdefault(item["tier"], []).append(ev.score_query(ranked[m], item["relevant"], k))
     scored = 0
-    for q, new, old in pairs:
+    both_ways = 0
+    for q, new, old, title in pairs:
         ranked = both(q)
         scored += bool(ranked)
         for m in (0, 1) if ranked else ():
             r = ranked[m]
-            first[m] += new in r and (old not in r or r.index(new) < r.index(old))
+            led = new in r and (old not in r or r.index(new) < r.index(old))
+            first[m] += led
+            if m and led and not both_ways:
+                both_ways += old in ask(title, 1)[0]
     return tuple({"known": ev.aggregate([s for t in tiers[m].values() for s in t]),
                   "by_tier": {t: ev.aggregate(s) for t, s in tiers[m].items()},
-                  "pairs_new_first": first[m], "pairs": scored, "asked": asked, "incomplete": skipped,
+                  "pairs_new_first": first[m], "pairs": scored, "linked_pairs": len(pairs),
+                  "both_ways": both_ways, "asked": asked, "incomplete": skipped,
                   "latency_ms": ev._latency_summary(lat[m])} for m in (0, 1))
 
 
@@ -237,6 +247,41 @@ def unproven(old: dict) -> list:
     if old["incomplete"] > MAX_INCOMPLETE * max(1, old["asked"]):
         why.append(f"{old['incomplete']} of {old['asked']} questions had a failed lane")
     return why
+
+
+def replacement(new: dict) -> str:
+    """What this vault shows about the promise itself: the current fact leads."""
+    if not new["linked_pairs"]:
+        return "not shown on this vault: it holds no replaced pair that can be scored"
+    if not new["pairs"]:
+        return f"not shown on this vault: all {new['linked_pairs']} pairs had a failed lane"
+    count = f"the new shard led in {new['pairs_new_first']} of {new['pairs']} pairs"
+    if not new["pairs_new_first"]:
+        return f"not shown on this vault: {count}"
+    return f"shown: {count}, and the old one still answers to its title" if new["both_ways"] else \
+        f"not shown on this vault: {count}, but no old one came back by its title"
+
+
+def example_passes(core) -> bool:
+    """A known-valid pair in a throwaway vault: the new one leads, the old one is still there."""
+    import living_recall_eval as example
+    from nougen_shards import federation
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp, example.isolated_vault(core, Path(tmp)):
+        os.environ.pop("NOUGEN_LIVING_RANK", None)
+
+        def put(title, content, day, tags):
+            r = core.capture("KNOWLEDGE", title, content, tags=tags, domain_key="example",
+                             original_timestamp=f"2026-01-{day:02d}T00:00:00+00:00")
+            return f"{r['shard_id']}@db{r['db_index']}"
+        # The new text shares almost no words with the question, so only the link can bring it to the top.
+        old = put("Parcel scanner channel", "The parcel scanner uses channel four. The parcel scanner channel is set "
+                  "on the parcel scanner base.", 1, [])
+        new = put("Reader change", "Base unit set to nine after the interference, channel retired.", 9,
+                  [f"supersedes:{old}@{core._capture_machine()}"])
+
+        def ask(q):
+            return [f"{h['id']}@db{h['_db_index']}" for h in federation.federated_retrieve(q, limit=5, domain_key="*")]
+        return ask("which channel does the parcel scanner use")[:1] == [new] and old in ask("Parcel scanner channel")
 
 
 def verdict(old: dict, new: dict) -> list:
@@ -266,6 +311,9 @@ def main(argv=None) -> int:
     from nougen_shards import core
     os.environ["NOUGEN_LOCAL_ONLY"] = "1"
     stay_on_this_machine()
+    if not example_passes(core):
+        print("HOLD: the built-in example failed, so the ranking is not working here; the vault was not read")
+        return 1
     folder = a.copy_to or a.use_copy
     if a.live:
         open_read_only(core)
@@ -297,11 +345,11 @@ def main(argv=None) -> int:
     why = [] if gaps else verdict(old, new)
     word = "INCONCLUSIVE" if gaps else "HOLD" if why else "OK"
     if a.out:
-        a.out.write_text(json.dumps({"verdict": word, "why": gaps or why, "old": old, "living": new}, indent=1),
+        a.out.write_text(json.dumps({"verdict": word, "why": gaps or why, "replacement": replacement(new),
+                                     "old": old, "living": new}, indent=1),
                          encoding="utf-8")
     print(f"asked {old['asked']}, left out for a failed lane {old['incomplete']}")
-    if not old["pairs"]:
-        print("replaced pairs: none in this vault, so putting the new one first was not measured")
+    print("REPLACEMENT:", replacement(new))
     print(f"{word}: " + ("; ".join(gaps or why) or "no worse than the old order on this vault"))
     return {"OK": 0, "HOLD": 1, "INCONCLUSIVE": 2}[word]
 
