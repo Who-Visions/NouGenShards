@@ -380,3 +380,13 @@ def test_living_recall_gate(monkeypatch, path, floor):
     assert rep["by_kind"]["replaced"]["passed"] >= 9, detail  # one true link is refused by the control group
     for kind in ("title_correction", "authority", "history", "exact"):
         assert rep["by_kind"][kind]["passed"] == rep["by_kind"][kind]["n"], detail
+
+
+@pytest.mark.parametrize("order", [(0, 1, 2), (2, 1, 0), (1, 0, 2)])
+def test_a_disputed_ruling_that_was_itself_replaced_still_outranks_the_claim(order):
+    """Ruling A, a weaker newer claim B against it, and A's real replacement C."""
+    a = {"_db_index": 1, "id": 1, "timestamp": "2026-01-01", "s": 1.0, "_replaced_by": (1, 3), "_replaced_whole": True}
+    b = {"_db_index": 1, "id": 2, "timestamp": "2026-03-01", "s": 0.8, "_outranked_by": (1, 1)}
+    c = {"_db_index": 1, "id": 3, "timestamp": "2026-02-01", "s": 0.3}
+    lr.settle([[a, b, c][i] for i in order], "s")
+    assert c["s"] == 0.3 and c["s"] > a["s"] > b["s"]

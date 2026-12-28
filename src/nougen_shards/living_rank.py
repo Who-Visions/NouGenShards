@@ -368,11 +368,19 @@ def settle(items: List[Dict[str, Any]], score_field: str) -> None:
     directly below the shard that outranks it. An exact title or id asks for that
     very shard, so it is never moved."""
     have = {(it.get("_db_index"), it.get("id")): it for it in items}
-    # Newest first: a correction is settled before the shard it caps.
-    for it in sorted(items, key=lambda x: str(x.get("timestamp") or ""), reverse=True):
-        over = have.get(it.get("_replaced_by")) or have.get(it.get("_outranked_by"))
-        if over is not None and not (it.get("_title_exact") or it.get("_token_exact")):
-            it[score_field] = min(it[score_field], over[score_field] * JUST_BELOW)
+    pairs = [(it, over) for it in items if not (it.get("_title_exact") or it.get("_token_exact"))
+             and (over := have.get(it.get("_replaced_by")) or have.get(it.get("_outranked_by"))) is not None]
+    # A cap can lower a shard that others sit below, so repeat until nothing moves.
+    # Every step up has more authority, or equal authority and a newer date, so no
+    # loop can form and the longest chain bounds the passes.
+    for _ in pairs:
+        moved = False
+        for it, over in pairs:
+            cap = over[score_field] * JUST_BELOW
+            if it[score_field] > cap:
+                it[score_field], moved = cap, True
+        if not moved:
+            break
 
 
 def drop_replaced(survivors: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
