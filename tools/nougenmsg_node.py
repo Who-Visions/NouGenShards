@@ -1229,9 +1229,10 @@ class Handler(BaseHTTPRequestHandler):
 
 def resolve_port() -> "tuple":
     """Listen port and where it came from, so startup can log its provenance."""
-    raw = os.environ.get("NOUGEN_AGY_MSG_PORT", "").strip()
-    if raw.isdigit() and 0 < int(raw) < 65536:
-        return int(raw), "env"
+    from nougen_shards.ports import configured_msg_port  # pylint: disable=import-outside-toplevel
+    port = configured_msg_port()
+    if port:
+        return port, "env"
     return DEFAULT_PORT, "fallback"
 
 

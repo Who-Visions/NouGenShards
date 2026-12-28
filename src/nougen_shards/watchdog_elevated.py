@@ -15,6 +15,7 @@ import subprocess
 import time
 from typing import Any, Dict, Optional
 import urllib.error
+import urllib.parse
 import urllib.request
 from .ports import msg_port
 
@@ -83,7 +84,8 @@ class AutonomousWatchdog:
     def probe_all(self) -> Dict[str, ServiceProbeResult]:
         """Probes all core fleet runtime dependencies."""
         return {
-            "msgnode": self.probe_http_service("msgnode", self.msgnode_url, msg_port()),
+            "msgnode": self.probe_http_service("msgnode", self.msgnode_url,
+                                               urllib.parse.urlsplit(self.msgnode_url).port or msg_port()),
             "ollama": self.probe_http_service("ollama", self.ollama_url, 11434),
         }
 

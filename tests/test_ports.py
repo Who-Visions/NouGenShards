@@ -33,3 +33,21 @@ def test_local_probe_list_swaps_moved_ports(monkeypatch):
     monkeypatch.setenv("NOUGEN_AGY_MSG_PORT", "29463")
     monkeypatch.setenv("NOUGEN_MESH_PORT", "29473")
     assert live._local_ports([22, 8765, 8766]) == [22, 29473, 29463]
+
+
+@pytest.mark.parametrize("bad", ["65536", "0", "\u00b2", "abc"])
+def test_invalid_settings_fall_back(monkeypatch, bad):
+    monkeypatch.setenv("NOUGEN_AGY_MSG_PORT", bad)
+    monkeypatch.setenv("NOUGEN_MESH_PORT", bad)
+    assert (ports.msg_port(), ports.mesh_port()) == (8766, 8765)
+
+
+def test_one_node_setting_moves_listener_and_client(monkeypatch):
+    monkeypatch.setenv("NOUGEN_NODE_ALPHA_PORT", "29463")
+    assert ports.configured_msg_port() == ports.msg_port() == 29463
+
+
+def test_remote_host_keeps_standard_ports(monkeypatch):
+    monkeypatch.setenv("NOUGEN_AGY_MSG_PORT", "29463")
+    assert live._default_ports("10.0.0.9") == live.STANDARD_PORTS
+    assert 29463 in live._default_ports("127.0.0.1")
