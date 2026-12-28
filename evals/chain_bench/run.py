@@ -1,6 +1,6 @@
 """Run the bench jobs through the chain and through the master alone, then compare.
 
-    PYTHONPATH=src python evals/chain_bench/run.py --out chain-bench.json
+    TRCKR_URL=<board> PYTHONPATH=src python evals/chain_bench/run.py --out chain-bench.json
 
 Needs a signed-in `claude` on PATH. The locked model is never called: both sides go
 through chain.Caller, which refuses it. Costs are list price from the Trckr board.

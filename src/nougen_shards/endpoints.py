@@ -21,6 +21,7 @@ _ENV = {
     "fleet_gateway_url": "NOUGEN_FLEET_GATEWAY_URL",
     "hf_space_url": "HF_SPACE_URL",
     "workers_subdomain": "NOUGEN_WORKERS_SUBDOMAIN",
+    "trckr_url": "TRCKR_URL",
 }
 
 
@@ -64,6 +65,11 @@ def fleet_gateway_url() -> Optional[str]:
 
 def hf_space_url() -> Optional[str]:
     url = resolve("hf_space_url")
+    return url.rstrip("/") if url else None
+
+
+def trckr_url() -> Optional[str]:
+    url = resolve("trckr_url")
     return url.rstrip("/") if url else None
 
 

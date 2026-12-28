@@ -7,7 +7,8 @@
 | master | Opus | hard judgement, audits, architecture; the chain ends here |
 | dragon | Fable | locked; not a step of the chain |
 
-The newest model of each family and its price come from the Trckr board when the command runs.
+The newest model of each family and its price come from the Trckr board when the command runs. Its address is
+`TRCKR_URL`, or `trckr_url` in `~/.nougen/endpoints.json`.
 
 ```
 nougen chain ranks

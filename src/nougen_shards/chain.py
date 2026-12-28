@@ -42,6 +42,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
+from . import endpoints
 from . import roundtable as rt
 
 
@@ -151,10 +152,6 @@ def home() -> Path:
     return Path(os.environ.get("NOUGEN_CHAIN_DIR") or Path.home() / ".nougen" / "chain")
 
 
-def _trckr_url() -> str:
-    return os.environ.get("TRCKR_URL", "https://trckr.nougenai.com").rstrip("/")
-
-
 def _http_json(url: str, *, body: Optional[Any] = None, key: str = "", timeout: float = 20) -> Any:
     headers = {"User-Agent": "nougen-chain", "Accept": "application/json"}
     if key:
@@ -197,8 +194,11 @@ class Board:
 
 def load_board(fetch: Callable[[str], Any] = _http_json) -> Board:
     """The live board, else the last good copy. Never a built-in guess."""
-    cache, url = home() / "prices.json", _trckr_url() + "/v1/prices"
+    cache, base = home() / "prices.json", endpoints.trckr_url()
+    url = f"{base}/v1/prices" if base else "TRCKR_URL (not set)"
     try:
+        if not base:
+            raise OSError("no Trckr address")
         data = fetch(url)
         block = next(p for p in data["providers"] if p["provider"] == "anthropic" and p.get("models"))
         cache.parent.mkdir(parents=True, exist_ok=True)
@@ -687,11 +687,14 @@ def log_trckr(job: Job, steps: Sequence[Step], post: Callable[..., Any] = _http_
     rows = trckr_turns(job, steps)
     if not rows:
         return ""
+    base = endpoints.trckr_url()
+    if not base:
+        return "TRCKR_URL is not set"
     key = _trckr_key()
     if not key:
         return "no TRCKR_INGEST_KEY here"
     try:
-        res = post(_trckr_url() + "/v1/turns", body={"turns": rows}, key=key)
+        res = post(base + "/v1/turns", body={"turns": rows}, key=key)
     except (OSError, ValueError) as e:
         return f"{type(e).__name__}: {e}"
     bad = [r.get("error") for r in res.get("turns") or [] if not r.get("ok", True)]

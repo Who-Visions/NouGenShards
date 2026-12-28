@@ -77,6 +77,11 @@ def test_price_uses_the_band_for_the_whole_prompt_cache_included():
 
 def test_board_falls_back_to_the_saved_copy_and_never_to_a_guess(tmp_path, monkeypatch):
     monkeypatch.setenv("NOUGEN_CHAIN_DIR", str(tmp_path))
+    monkeypatch.setenv("NOUGEN_ENDPOINTS_FILE", str(tmp_path / "none.json"))
+    monkeypatch.delenv("TRCKR_URL", raising=False)
+    with pytest.raises(RuntimeError, match="TRCKR_URL"):
+        chain.load_board(lambda url: pytest.fail("called with no address"))
+    monkeypatch.setenv("TRCKR_URL", "https://trckr.example/")
 
     def down(url):
         raise OSError("down")
@@ -339,6 +344,7 @@ def test_claude_runs_with_the_exact_model_and_no_way_to_swap_it(monkeypatch):
 
 def test_trckr_rows_carry_rank_model_tokens_and_no_ask(monkeypatch):
     monkeypatch.setenv("TRCKR_INGEST_KEY", "k")
+    monkeypatch.setenv("TRCKR_URL", "https://trckr.example")
     job = chain.run_chain(chain.Job("private ask"), caller([], scout="d", mentor=READY))
     sent = {}
     assert chain.log_trckr(job, job.steps, lambda url, **kw: sent.update(kw) or {"turns": [{"ok": True}]}) == ""
@@ -350,6 +356,7 @@ def test_trckr_rows_carry_rank_model_tokens_and_no_ask(monkeypatch):
 
 def test_a_record_that_does_not_land_says_so(monkeypatch):
     monkeypatch.delenv("TRCKR_INGEST_KEY", raising=False)
+    monkeypatch.setenv("TRCKR_URL", "https://trckr.example")
     monkeypatch.setattr(chain, "_trckr_key", lambda: "")
     job = chain.run_chain(chain.Job("x"), caller([], scout="d", mentor=READY))
     assert "TRCKR_INGEST_KEY" in chain.log_trckr(job, job.steps)
