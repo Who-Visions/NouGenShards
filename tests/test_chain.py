@@ -6,6 +6,7 @@ import json
 import re
 import subprocess
 import sys
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -418,41 +419,65 @@ def test_cmd_check_refuses_without_a_sandbox(monkeypatch):
         chain.run_checks("x", ["cmd:true"])
 
 
-@pytest.mark.skipif(sys.platform == "win32" or chain._sandbox("/tmp") is None, reason="no usable sandbox here")
+needs_sandbox = pytest.mark.skipif(sys.platform == "win32" or chain._sandbox("/tmp") is None,
+                                   reason="no usable sandbox here")
+
+
+def open_and_boxed(cmd):
+    """The same command without a sandbox (the control) and in it."""
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr(chain, "_sandbox", lambda workdir: None)
+        control = chain.run_checks("x", ["cmd:" + cmd], unsandboxed=True)
+    # The flag is passed here too: it must not switch off a sandbox that works.
+    return control, chain.run_checks("x", ["cmd:" + cmd], unsandboxed=True)
+
+
+@needs_sandbox
 def test_sandbox_blocks_the_network_and_writes_elsewhere(tmp_path):
-    py = f'"{sys.executable}"'
+    import socket
     assert chain.run_checks("x", ["cmd:echo ok > $TMPDIR/here && cat {draft}"]) == []
     assert chain.run_checks("x", [f"cmd:echo bad > {tmp_path}/out"]) and not (tmp_path / "out").exists()
-    net = "import socket; socket.create_connection(('127.0.0.1', PORT), 2)"
-    import socket
     with socket.create_server(("127.0.0.1", 0)) as srv:
-        go = net.replace("PORT", str(srv.getsockname()[1]))
-        assert chain.run_checks("x", [f'cmd:{py} -c "{go}"'], unsandboxed=True) == []
-        assert chain.run_checks("x", [f'cmd:{py} -c "{go}"'])
+        go = f"import socket; socket.create_connection(('127.0.0.1', {srv.getsockname()[1]}), 2)"
+        control, boxed = open_and_boxed(f'"{sys.executable}" -c "{go}"')
+    assert control == [] and boxed
 
 
-@pytest.mark.skipif(sys.platform == "win32" or chain._sandbox("/tmp") is None, reason="no usable sandbox here")
-def test_sandbox_hides_the_home_folder_and_host_sockets(tmp_path, monkeypatch):
+@needs_sandbox
+@pytest.mark.parametrize("base", ["/tmp", "/var/tmp"])
+def test_sandbox_reads_only_what_it_was_given(base, tmp_path, monkeypatch):
+    """/var/tmp stands for any place outside home: nothing names it, so only an allowlist hides it."""
     import socket
     import tempfile
-    home, repo = tmp_path / "home", tmp_path / "repo"
-    (home / ".ssh").mkdir(parents=True)
-    repo.mkdir()
-    (home / ".ssh" / "id").write_text("s3cret")
-    (repo / "helper.txt").write_text("needed")
-    monkeypatch.setenv("HOME", str(home))
+    (tmp_path / "helper.txt").write_text("needed")
+    monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("SSH_AUTH_SOCK", "/tmp/agent")
-    monkeypatch.chdir(repo)
-    assert chain.run_checks("x", [f"cmd:cat {home}/.ssh/id"], unsandboxed=True) == []
-    seen = chain.run_checks("x", [f"cmd:cat {home}/.ssh/id; env; exit 1"])[0]
-    assert "s3cret" not in seen and "SSH_AUTH_SOCK" not in seen
     assert chain.run_checks("x", ["cmd:grep -q needed helper.txt"]) == []  # the checkout stays readable
-    with tempfile.TemporaryDirectory(dir="/tmp") as d, socket.socket(socket.AF_UNIX) as srv:
+    assert chain.run_checks("x", [f'cmd:"{sys.executable}" -c "import json, ssl, sqlite3"']) == []
+    with tempfile.TemporaryDirectory(dir=base) as d, socket.socket(socket.AF_UNIX) as srv:
+        Path(d, "id").write_text("s3cret")
+        control, boxed = open_and_boxed(f"cat {d}/id")
+        assert control == [] and boxed and "s3cret" not in boxed[0]
+        control, boxed = open_and_boxed(f"ls {d}")
+        assert control == [] and boxed
         srv.bind(d + "/s")
         srv.listen()
-        go = f"import socket; socket.socket(socket.AF_UNIX).connect('{d}/s')"
-        assert chain.run_checks("x", [f'cmd:"{sys.executable}" -c "{go}"'], unsandboxed=True) == []
-        assert chain.run_checks("x", [f'cmd:"{sys.executable}" -c "{go}"'])
+        control, boxed = open_and_boxed(
+            f"\"{sys.executable}\" -c \"import socket; socket.socket(socket.AF_UNIX).connect('{d}/s')\"")
+        assert control == [] and boxed
+    assert "SSH_AUTH_SOCK" not in chain.run_checks("x", ["cmd:env; exit 1"])[0]
+
+
+@needs_sandbox
+def test_sandbox_has_no_terminal():
+    assert chain.run_checks("x", ["cmd:exec 3<>/dev/tty"])
+    assert chain.run_checks("x", ["cmd:cat"]) == []  # stdin is empty, not the operator's
+
+
+def test_the_unsandboxed_flag_needs_a_person(monkeypatch, capsys):
+    monkeypatch.setattr(chain, "load_board", lambda: pytest.fail("went on without a terminal"))
+    assert chain.main(["run", "x", "--unsandboxed-checks"]) == 2
+    assert "at a terminal" in capsys.readouterr().err
 
 
 # --- the claude client -------------------------------------------------------
@@ -500,6 +525,47 @@ def test_claude_runs_with_the_exact_model_and_no_way_to_swap_it(monkeypatch):
     assert DRAGON not in seen["env"].values()
 
 
+def unpriced_mentor():
+    """The scout answers as usual; the mentor's call is served by a model the board does not list."""
+    replies = iter([chain.Reply("draft", "", [chain.Usage(SCOUT, 100, output=10)], "r1"),
+                    chain.Reply("VERDICT: READY", "", [chain.Usage("claude-sonnet-99", 700, output=30)], "r2")])
+    return chain.Caller(chain.Board(MODELS), lambda *a: next(replies))
+
+
+def test_a_model_with_no_price_is_recorded_counted_and_not_trusted():
+    job = chain.run_chain(job_of(), unpriced_mentor())
+    scout, mentor = job.steps
+    assert job.outcome == "stopped" and "no price for claude-sonnet-99" in job.reason
+    assert scout.cost_usd > 0 and not scout.price_unknown
+    assert mentor.price_unknown and mentor.usages[0].input == 700
+    assert job.spent_usd == pytest.approx(job.cap_usd)  # nothing is left to spend on a guess
+    assert [r["model"] for r in chain.trckr_turns(job, job.steps)] == [SCOUT, "claude-sonnet-99"]
+    assert "price unknown" in chain.render(job)
+    shard = []
+    chain.capture_shard(job, shard.append)
+    assert '"price_unknown": true' in shard[0]
+
+
+def test_an_unlisted_dragon_is_still_caught_by_the_lock():
+    c = chain.Caller(chain.Board(MODELS), lambda *a: chain.Reply("hi", "", [chain.Usage("claude-fable-99", 5)], "r"))
+    text, step = c.call(chain.RANKS[0], "s", "p", 5.0)
+    assert (text, step.outcome, step.price_unknown) == ("", "locked", True)
+
+
+@pytest.mark.parametrize("out", ["", "not json", "[]", "null", '{"result": "hi"}'])
+def test_a_run_with_no_receipt_is_unknown_spend_not_zero(out, monkeypatch):
+    monkeypatch.setattr(chain.shutil, "which", lambda n: "claude")
+    monkeypatch.setattr(chain.subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(a, 0, out, ""))
+    text, step = chain.Caller(chain.Board(MODELS)).call(chain.RANKS[0], "s", "p", 5.0)
+    assert (text, step.outcome, step.price_unknown, step.cost_usd) == ("", "error", True, 5.0)
+
+
+def test_a_refused_login_is_not_spend():
+    r = chain.parse_claude_json(json.dumps({"is_error": True, "result": "Failed to authenticate", "modelUsage": {}}))
+    _, step = chain.Caller(chain.Board(MODELS), lambda *a: r).call(chain.RANKS[0], "s", "p", 5.0)
+    assert (step.outcome, step.price_unknown, step.cost_usd) == ("error", False, 0.0)
+
+
 # --- records -----------------------------------------------------------------
 
 def test_trckr_rows_carry_rank_model_tokens_and_no_ask(monkeypatch):
@@ -532,7 +598,8 @@ def test_shard_names_the_path_and_the_reason_but_not_the_work():
 
 def test_shard_never_holds_what_a_check_printed():
     got = []
-    job = chain.run_chain(job_of(checks=["cmd:cat {draft}; exit 1"]),
+    show = f'"{sys.executable}" -c "import sys; print(open(sys.argv[1]).read()); sys.exit(1)" {{draft}}'
+    job = chain.run_chain(job_of(checks=["cmd:" + show]),
                           caller([], scout="secret draft", mentor=READY, master=UNSURE))
     chain.capture_shard(job, got.append)
     assert "secret draft" in job.steps[0].why_next  # kept in the private job file

@@ -33,10 +33,16 @@ Before each call the cap has to cover the prompt at its dearest price plus the m
 limit and the dollars left are passed to `claude`. The prompt is counted at one token a byte, which is never too low,
 so a long prompt can need a higher `--cap-usd` than it ends up spending. A job with too little left stops.
 
-A `cmd` check may run code a model wrote, and what it prints goes to the next model. It runs with no network, no
-home folder, no host sockets, a short list of environment variables and write access only to `$TMPDIR` (bubblewrap
-on Linux, sandbox-exec on macOS). It can still read the checkout you start in, so keep secrets out of that. A
-machine with neither tool refuses unless you pass `--unsandboxed-checks`.
+A call that comes back with no usable receipt, or from a model the price board does not list, counts as everything
+the job had left. Its usage is still recorded, its answer is dropped and the job stops.
+
+A `cmd` check may run code a model wrote, and what it prints goes to the next model. It runs in a sandbox
+(bubblewrap on Linux, sandbox-exec on macOS) that starts with nothing and is given only the system's programs and
+libraries, this Python, the checkout you start in and its own folder. It has no network, no host sockets, no
+terminal, a short list of environment variables and write access only to `$TMPDIR`. The checkout is readable, so
+keep secrets and sockets out of it. A tool installed anywhere else is not found. A machine with no sandbox, Windows
+included, refuses `cmd` checks unless a person at a terminal passes `--unsandboxed-checks`; where a sandbox works,
+that flag changes nothing.
 
 Each rank is called once. The next rank gets the ask, the context, the latest draft, what failed and
 the last reviewer's one-line note, not the transcripts below it. A scout prompt that would cross the

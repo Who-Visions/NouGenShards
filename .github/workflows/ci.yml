@@ -37,6 +37,13 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -e . pytest pytest-asyncio ruff
+      - name: Sandbox for cmd checks
+        # Without a working bubblewrap the sandbox tests skip themselves. Ubuntu
+        # blocks its user namespaces by default, so allow them on this runner.
+        run: |
+          sudo apt-get install -y --no-install-recommends bubblewrap
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          bwrap --unshare-all --ro-bind / / true
       - name: Lint
         # tools/ gets the bug-class rules only (undefined names, unused
         # imports/vars, bare except): a missing import there crashed the

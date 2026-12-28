@@ -231,7 +231,7 @@ class Reply:
     error: str = ""
     usages: List[Usage] = field(default_factory=list)  # one per model the provider served
     request_id: str = ""
-    maybe_billed: bool = False  # the call was cut off, so what it cost is unknown
+    maybe_billed: bool = False  # the client ran but gave no usable receipt, so what it cost is unknown
 
 
 # (model id, system prompt, prompt, most output tokens, most dollars)
@@ -245,8 +245,10 @@ def parse_claude_json(out: str) -> Reply:
     """Read `claude -p --output-format json`."""
     try:
         d = json.loads(out)
+        if not isinstance(d, dict):
+            raise ValueError("not an object")
     except ValueError:
-        return Reply(error="claude gave no JSON: " + out[-300:])
+        return Reply(error="claude gave no JSON: " + out[-300:], maybe_billed=True)
     one_hour = ((d.get("usage") or {}).get("cache_creation") or {}).get("ephemeral_1h_input_tokens") or 0
     usages = []
     for mid, u in (d.get("modelUsage") or {}).items():
@@ -284,7 +286,7 @@ def claude_runner(model: str, system: str, prompt: str, max_output: int, budget_
         except subprocess.TimeoutExpired:
             return Reply(error=f"timeout after {CALL_TIMEOUT_S:.0f}s", maybe_billed=True)
     if not (p.stdout or "").strip():
-        return Reply(error=(p.stderr or f"exit {p.returncode}").strip()[-500:])
+        return Reply(error=(p.stderr or f"exit {p.returncode}").strip()[-500:], maybe_billed=True)
     return parse_claude_json(p.stdout)
 
 
@@ -298,6 +300,7 @@ class Step:
     usages: List[Usage] = field(default_factory=list)
     cost_usd: float = 0.0
     cost_without_cache_usd: float = 0.0
+    price_unknown: bool = False  # the costs above are then the most it can have been, not what it was
     parts: int = 1
     error: str = ""
     request_id: str = ""
@@ -327,13 +330,23 @@ class Caller:
         reply = self.runner(model.id, system, prompt, room, budget_usd)
         step = Step(rank.name, model.id, "draft", usages=reply.usages, error=reply.error[:500],
                     request_id=reply.request_id)
-        if reply.maybe_billed and not reply.usages:
-            step.cost_usd = step.cost_without_cache_usd = budget_usd  # the most it can have been
-        # Whatever was served was paid for, so price it before judging it.
+        # Whatever was served was paid for, so price it before judging it. A model with no price
+        # must not raise here: the usage and the steps before it would never be recorded.
+        unpriced, served = [], set()
         for u in reply.usages:
-            priced = self.board.lookup(u.model)
-            step.cost_usd += cost_usd(u, priced)
-            step.cost_without_cache_usd += cost_without_cache_usd(u, priced)
+            try:
+                priced = self.board.lookup(u.model)
+                cost, uncached = cost_usd(u, priced), cost_without_cache_usd(u, priced)
+            except (RuntimeError, ValueError, KeyError):
+                unpriced.append(u.model)
+                continue
+            served.add(priced.id)
+            step.cost_usd += cost
+            step.cost_without_cache_usd += uncached
+        if unpriced or (not reply.usages and (reply.maybe_billed or not reply.error)):
+            step.price_unknown = True  # count the whole budget, so nothing more is spent on this job
+            step.cost_usd = max(step.cost_usd, budget_usd)
+            step.cost_without_cache_usd = max(step.cost_without_cache_usd, budget_usd)
         try:
             for u in reply.usages:
                 guard(u.model, unleashed=unleashed)
@@ -344,7 +357,11 @@ class Caller:
             kind = rt.classify_error(reply.error)
             step.outcome = "error" if kind == "unusable" else kind
             return "", step
-        if model.id not in {self.board.lookup(u.model).id for u in reply.usages}:
+        if unpriced:
+            step.outcome = "error"
+            step.error = f"no price for {', '.join(unpriced)}, so the cost is unknown; answer dropped"
+            return "", step
+        if model.id not in served:
             step.outcome, step.error = "error", f"no usage reported for {model.id}, so who answered is unknown"
             return "", step
         return reply.text, step
@@ -360,9 +377,19 @@ def strip_fence(text: str) -> str:
     return m.group(1) + "\n" if m and "\n```" not in m.group(1) else text
 
 
+# What programs need to start, and nothing that holds data or sockets. Missing ones are skipped.
+_LINUX_RUNTIME = ("/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/etc/ld.so.cache", "/etc/ld.so.conf",
+                  "/etc/ld.so.conf.d", "/etc/alternatives", "/etc/localtime")
+_MAC_RUNTIME = ("/bin", "/sbin", "/usr/bin", "/usr/sbin", "/usr/lib", "/usr/libexec", "/usr/share", "/System",
+                "/usr/local/bin", "/usr/local/lib", "/usr/local/opt", "/usr/local/Cellar", "/opt/homebrew/bin",
+                "/opt/homebrew/lib", "/opt/homebrew/opt", "/opt/homebrew/Cellar", "/Library/Developer/CommandLineTools",
+                "/private/var/db/dyld", "/private/var/db/timezone", "/private/etc/localtime",
+                "/dev/null", "/dev/zero", "/dev/random", "/dev/urandom", "/dev/fd")
+
+
 def _readable(workdir: str) -> List[str]:
-    """What a cmd check may read under the folders that are hidden from it: its own folder, the
-    checkout it was started in, and this Python. A checkout that holds the home folder is left out."""
+    """What a cmd check may read besides the system's own programs: its own folder, the checkout it
+    was started in, and this Python. A checkout that holds the home folder is left out."""
     hidden = os.path.realpath(Path.home())
     keep = [os.path.realpath(workdir)]
     for p in (os.getcwd(), sys.prefix, sys.base_prefix):
@@ -373,32 +400,34 @@ def _readable(workdir: str) -> List[str]:
 
 
 def _sandbox(workdir: str) -> Optional[List[str]]:
-    """A prefix that runs a command with no network, no home folder, no host sockets and nothing
-    writable but workdir. None when this machine cannot do that."""
+    """A prefix that runs a command with no network, nothing writable but workdir, and nothing
+    readable but `_readable` and the runtime lists above. None when this machine cannot do that."""
     keep = _readable(workdir)
     start = os.path.realpath(os.getcwd())
     start = start if start in keep else keep[0]
-    hide = [os.path.realpath(p) for p in dict.fromkeys(
-        [str(Path.home()), "/home", "/root", "/Users", "/run", "/var/run", "/tmp", tempfile.gettempdir()])
-        if os.path.isdir(p)]
     if shutil.which("bwrap"):
-        pre = ["bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc"]
-        for p in dict.fromkeys(hide):
-            pre += ["--tmpfs", p]
+        # The root starts empty. --new-session keeps the command off the operator's terminal.
+        pre = ["bwrap", "--unshare-all", "--die-with-parent", "--new-session"]
+        for p in _LINUX_RUNTIME:
+            pre += ["--ro-bind-try", p, p]
+        pre += ["--dev", "/dev", "--proc", "/proc"]
         for p in keep[1:]:
             pre += ["--ro-bind", p, p]
-        pre += ["--bind", keep[0], keep[0], "--unshare-all", "--die-with-parent", "--chdir", start]
+        pre += ["--bind", keep[0], keep[0], "--chdir", start]
     elif shutil.which("sandbox-exec"):
         def paths(ps: Sequence[str]) -> str:
             return " ".join("(subpath %s)" % json.dumps(p, ensure_ascii=False) for p in ps)
-        # The last matching rule wins. Metadata stays readable so that paths can be walked.
-        pre = ["sandbox-exec", "-p", "(version 1)(allow default)(deny network*)(deny file-write*)"
-               f'(allow file-write* {paths(keep[:1])} (literal "/dev/null"))'
-               f"(deny file-read-data {paths(hide)})(allow file-read-data {paths(keep)})"]
+        # Metadata stays readable so that paths can be walked. Contents and folder listings do not.
+        pre = ["sandbox-exec", "-p", "(version 1)(deny default)(allow process-fork)(allow process-exec*)"
+               "(allow signal (target same-sandbox))(allow sysctl-read)(allow file-read-metadata)"
+               f'(allow file-read-data (literal "/") {paths([*_MAC_RUNTIME, *keep])})'
+               f'(allow file-map-executable {paths([*_MAC_RUNTIME, *keep])})'
+               f'(allow file-write* {paths(keep[:1])} (literal "/dev/null"))']
     else:
         return None
     try:  # present is not the same as allowed, for example inside another sandbox
-        ok = subprocess.run([*pre, "/bin/sh", "-c", "exit 0"], capture_output=True, timeout=20).returncode == 0
+        ok = subprocess.run([*pre, "/bin/sh", "-c", "exit 0"], stdin=subprocess.DEVNULL, capture_output=True,
+                            timeout=20).returncode == 0
     except (OSError, subprocess.SubprocessError):
         ok = False
     return pre if ok else None
@@ -447,7 +476,7 @@ def _check_cmd(draft: str, cmd: str, unsandboxed: bool = False) -> str:
     The command may run code a model wrote, and what it prints goes to the next model. So it
     runs without network, home folder or host sockets, can write only to $TMPDIR, and gets a
     short list of environment variables. A machine that has no sandbox refuses, unless the
-    caller says `unsandboxed`.
+    caller says `unsandboxed`; where there is one, it is always used.
     """
     with tempfile.TemporaryDirectory(prefix="nougen-chain-check-") as d:
         f = Path(d) / "draft"
@@ -456,17 +485,18 @@ def _check_cmd(draft: str, cmd: str, unsandboxed: bool = False) -> str:
         env.update(CHAIN_DRAFT=str(f), HOME=d, USERPROFILE=d, TMPDIR=d, TEMP=d, TMP=d, PYTHONDONTWRITEBYTECODE="1")
         line = cmd.replace("{draft}", subprocess.list2cmdline([str(f)]) if os.name == "nt" else shlex.quote(str(f)))
         cwd = os.getcwd()  # a check may need the checkout it was started in
-        if unsandboxed:
-            run: Dict[str, Any] = {"args": line, "shell": True}
-        else:
-            pre = _sandbox(d)
-            if pre is None:
-                raise CheckBroken("no sandbox here for a cmd check; --unsandboxed-checks runs it without one")
-            run = {"args": [*pre, "/bin/sh", "-c", line]}
+        pre = _sandbox(d)
+        if pre is not None:
+            run: Dict[str, Any] = {"args": [*pre, "/bin/sh", "-c", line]}
             cwd = cwd if os.path.realpath(cwd) in _readable(d) else d
+        elif unsandboxed:
+            run = {"args": line, "shell": True}
+        else:
+            raise CheckBroken("no sandbox here for a cmd check; --unsandboxed-checks runs it without one")
         try:
-            p = subprocess.run(**run, cwd=cwd, capture_output=True, text=True, encoding="utf-8", errors="replace",
-                               env=env, timeout=CHECK_TIMEOUT_S)
+            # A session of its own: the command must not reach the operator's terminal.
+            p = subprocess.run(**run, cwd=cwd, stdin=subprocess.DEVNULL, start_new_session=True, capture_output=True,
+                               text=True, encoding="utf-8", errors="replace", env=env, timeout=CHECK_TIMEOUT_S)
         except subprocess.TimeoutExpired:
             return f"timed out after {CHECK_TIMEOUT_S:.0f}s"
     if p.returncode in (126, 127) or "is not recognized as an internal or external command" in p.stderr:
@@ -645,6 +675,7 @@ def _scout_draft(job: Job, caller: Caller) -> Tuple[str, Step]:
             total.usages += step.usages
             total.cost_usd += step.cost_usd
             total.cost_without_cache_usd += step.cost_without_cache_usd
+            total.price_unknown |= step.price_unknown
             total.outcome, total.error = step.outcome, step.error
         total.parts = i
         if step.outcome != "draft":
@@ -853,7 +884,8 @@ def capture_shard(job: Job, add: Optional[Callable[[str], None]] = None) -> str:
             + json.dumps({"job": job.id, "kind": job.kind, "outcome": job.outcome, "accepted_by": job.accepted_by,
                           "cost_usd": round(job.spent_usd, 6),
                           "steps": [{"rank": s.rank, "model": s.model, "outcome": s.outcome,
-                                     "cost_usd": round(s.cost_usd, 6)} for s in job.steps]}) + "\n")
+                                     "cost_usd": round(s.cost_usd, 6), "price_unknown": s.price_unknown}
+                                    for s in job.steps]}) + "\n")
     try:
         if add:
             add(body)
@@ -882,6 +914,7 @@ def render(job: Job) -> str:
         t = totals([s])
         out.append(f"  {s.rank:<7}{s.model:<20}{s.outcome:<9}in {t['input']}  cache read {t['cache_read']}  "
                    f"cache write {t['cache_write']}  out {t['output']}  ${s.cost_usd:.6f}"
+                   + (" at most, price unknown" if s.price_unknown else "")
                    + (f"  -> {s.why_next}" if s.why_next else ""))
     out.append(f"  total ${job.spent_usd:.6f}")
     if job.outcome == "dragon required":
@@ -914,7 +947,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                    help="json[:keys], diff:<repo>, cites:<root> or cmd:<command using {draft}> (repeatable)")
     r.add_argument("--cap-usd", type=float, default=DEFAULT_CAP_USD)
     r.add_argument("--unsandboxed-checks", action="store_true",
-                   help="Let a cmd check run with your own access when this machine has no sandbox")
+                   help="At a terminal only: let a cmd check run with your own access when this machine has no sandbox")
     r.add_argument("--json", action="store_true")
     u = sub.add_parser("unleash", help="One locked-model call on a job that ended in dragon required")
     u.add_argument("job")
@@ -932,6 +965,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 print(f"{rank.name:<7}{m.id:<20}{bands}" + ("  LOCKED" if rank is DRAGON else ""))
             return 0
         if a.cmd == "run":
+            if a.unsandboxed_checks and not sys.stderr.isatty():
+                raise ValueError("--unsandboxed-checks is for a person at a terminal, not an unattended lane")
             ask = sys.stdin.read() if a.ask == "-" else a.ask
             ctx = "\n".join(f"--- {f} ---\n{Path(f).read_text(encoding='utf-8')}" for f in a.context)
             job = run_chain(Job(ask, ctx, a.kind, a.check, a.cap_usd, a.unsandboxed_checks), Caller(load_board()))
