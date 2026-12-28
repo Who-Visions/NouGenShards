@@ -77,3 +77,6 @@ TRCKR_URL=<board> PYTHONPATH=src python evals/chain_bench/run.py --out chain-ben
 
 Eight jobs through the chain and through the master alone. The grades are computed by code and held
 back from the router, so an answer that the chain passed and should not have shows up as a low grade.
+
+Not yet run on real models, as of Dec 28, 2026. The one attempt was refused at login. The tests use fake models, so
+what the chain saves and how good its answers are is still unmeasured.
