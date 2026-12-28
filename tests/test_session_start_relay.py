@@ -7,6 +7,9 @@ import sys
 from pathlib import Path
 
 HOOK = Path(__file__).resolve().parents[1] / "tools" / "hooks" / "session_start_relay.py"
+# A machine that uses this hook has these set; they must not steer the tests to its real clone.
+for _name in ("NOUGEN_HOOK_RELAY_DIR", "NOUGEN_CLAUDE_INBOX"):
+    os.environ.pop(_name, None)
 
 
 def load():
