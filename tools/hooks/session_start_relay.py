@@ -9,7 +9,8 @@ Safety properties (tested in tests/test_session_start_relay.py):
   * Leg and inbox text is written by other agents, so it is DATA. Each field is reduced
     to one line of printable characters, capped, and printed under a header that says so.
     Nothing from a leg is printed as a bare line that could read as an instruction.
-  * `git pull` is --ff-only with a short cap, and never touches a dirty checkout.
+  * `git pull` is --ff-only with a short cap, and never touches a dirty checkout. One exception: in
+    the clone dedicated to this hook, leftovers already on the remote byte for byte are cleared.
 
 Config (env, all optional):
   NOUGEN_RELAY_DIR    NouGenRelay checkout (default: first of ~/Watchtower/NouGenRelay-main,
@@ -68,6 +69,29 @@ def local_time(stamp):
         return clean(stamp, 32)
 
 
+def _leftovers_are_upstream(rdir, cap):
+    """True when moving this clone to its upstream loses nothing.
+
+    An interrupted leg write leaves a staged file that later reaches the remote by another path. The
+    clone then counts as edited for good and every session is shown the legs of that day.
+    """
+    def git(*args):
+        r = subprocess.run(["git", "-C", rdir, *args], capture_output=True, text=True, timeout=cap)
+        return r.stdout.strip() if r.returncode == 0 else None
+
+    if git("fetch", "-q") is None or git("merge-base", "--is-ancestor", "HEAD", "@{u}") is None:
+        return False
+    changed = git("diff", "--name-only", "HEAD")
+    staged = git("diff", "--name-only", "--cached", "HEAD")
+    if changed is None or staged is None:
+        return False
+    for path in set(changed.splitlines()) | set(staged.splitlines()):
+        want = git("rev-parse", "--verify", "-q", "@{u}:" + path)
+        if not want or git("rev-parse", "--verify", "-q", ":" + path) != want or git("hash-object", "--", path) != want:
+            return False
+    return git("reset", "--hard", "-q", "@{u}") is not None
+
+
 def pull_ff_only(rdir):
     cap = _int_env("NOUGEN_HOOK_PULL_S", "15")
     if cap <= 0:
@@ -76,6 +100,9 @@ def pull_ff_only(rdir):
         dirty = subprocess.run(["git", "-C", rdir, "status", "--porcelain", "--untracked-files=no"],
                                capture_output=True, text=True, timeout=cap)
         if dirty.stdout.strip():
+            own = os.environ.get("NOUGEN_HOOK_RELAY_DIR")
+            if own and os.path.normpath(own) == os.path.normpath(rdir) and _leftovers_are_upstream(rdir, cap):
+                return "up to date, cleared leftovers already on the remote"
             return "checkout has local edits: not pulled, legs may be stale"
         r = subprocess.run(["git", "-C", rdir, "pull", "--ff-only", "-q"],
                            capture_output=True, text=True, timeout=cap)
