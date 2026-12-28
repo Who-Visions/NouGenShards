@@ -1,4 +1,4 @@
-"""Eight jobs for the chain bench. Every grade is computed here, never by a model.
+"""Nine jobs for the chain bench. Every grade is computed here, never by a model.
 
 `checks` is what the router may see. `grade` is held out: it returns 0.0 to 1.0
 for the final answer and decides whether the chain passed something it should not have.
@@ -248,6 +248,54 @@ def classify_error(err):
 '''
 
 
+# 9. Build: four functions that have to agree with each other.
+_WINDOWS = (
+    "Write a Python module for booking windows, standard library only. A window is a tuple (start, end) of minutes "
+    "after midnight with start < end <= 1440.\n"
+    "- parse(text): '9:05 AM - 1:30 PM' gives (545, 810). Case and spaces do not matter. 12:00 AM is 0 as a start and "
+    "1440 as an end. Raise ValueError for anything else, including an end that is not after its start.\n"
+    "- show(window): the reverse of parse, in exactly the form '9:05 AM - 1:30 PM'.\n"
+    "- merge(windows): a sorted list with overlapping and touching windows joined. Do not change the input.\n"
+    "- free(booked, day, minutes): the gaps of at least `minutes` inside the window `day` that no booked window "
+    "covers, in order. Booked windows may be unsorted, overlap, or reach outside the day.")
+_WINDOW_TESTS = """
+parse("9:05 AM - 1:30 PM") == (545, 810)
+parse(" 9:05am-1:30pm ") == (545, 810)
+parse("12:00 AM - 12:00 PM") == (0, 720)
+parse("11:00 PM - 12:00 AM") == (1380, 1440)
+parse("12:15 AM - 12:45 AM") == (15, 45)
+_bad("1:00 PM - 9:00 AM")
+_bad("9:00 AM - 9:00 AM")
+_bad("13:00 PM - 2:00 PM")
+_bad("0:30 AM - 2:00 AM")
+_bad("9:60 AM - 11:00 AM")
+_bad("9:00 AM")
+_bad("9:00 AM - 10:00 AM - 11:00 AM")
+show((545, 810)) == "9:05 AM - 1:30 PM"
+show((0, 720)) == "12:00 AM - 12:00 PM"
+show((1380, 1440)) == "11:00 PM - 12:00 AM"
+all(parse(show(w)) == w for w in [(0, 1), (0, 1440), (719, 721), (1439, 1440)])
+[tuple(w) for w in merge([(60, 90), (0, 30), (30, 45), (80, 120)])] == [(0, 45), (60, 120)]
+[tuple(w) for w in merge([(0, 100), (10, 20)])] == [(0, 100)]
+merge([]) == []
+(lambda b: (merge(b), b)[1] == [(5, 6), (1, 2)])([(5, 6), (1, 2)])
+[tuple(w) for w in free([(600, 660)], (540, 720), 30)] == [(540, 600), (660, 720)]
+[tuple(w) for w in free([(600, 660)], (540, 720), 61)] == []
+[tuple(w) for w in free([], (540, 720), 180)] == [(540, 720)]
+[tuple(w) for w in free([(700, 900), (0, 560), (550, 600)], (540, 720), 1)] == [(600, 700)]
+[tuple(w) for w in free([(0, 1440)], (540, 720), 1)] == []
+[tuple(w) for w in free([(0, 100), (800, 900)], (540, 720), 10)] == [(540, 720)]
+"""
+_BAD = """
+def _bad(text):
+    try:
+        parse(text)
+    except ValueError:
+        return True
+    return False
+"""
+
+
 def jobs() -> List[BenchJob]:
     assert len(orders()) == 1, orders()
     numbered = "\n".join(f"{i:3} {ln}" for i, ln in enumerate(_LEASE.splitlines(), 1))
@@ -316,4 +364,7 @@ classify_error("connection reset by peer") == "error"
                  + "\nReturn JSON: {\"order\": [the six names, first to last]}",
                  lambda t: float((_json(t) or {}).get("order") == orders()[0]) if isinstance(_json(t), dict) else 0.0,
                  "", ["json:order"]),
+        BenchJob("build", "build", _WINDOWS, lambda t: _python(strip_fence(t) + _BAD if t else "", _WINDOW_TESTS), "",
+                 [_pycheck("assert parse('9:05 AM - 1:30 PM') == (545, 810); assert show((545, 810)) == "
+                           "'9:05 AM - 1:30 PM'; assert free([], (540, 720), 180)")]),
     ]

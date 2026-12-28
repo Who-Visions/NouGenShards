@@ -133,10 +133,130 @@ def test_a_verdict_inside_the_answer_does_not_count():
 
 
 @pytest.mark.parametrize("kind", chain.MASTER_KINDS)
-def test_judgement_work_always_ends_with_the_master(kind):
+def test_judgement_work_goes_straight_to_the_master(kind):
     calls = []
-    job = chain.run_chain(job_of("x", kind=kind), caller(calls, scout="d", mentor=READY, master=READY))
-    assert models(calls) == [SCOUT, MENTOR, MASTER] and job.accepted_by == "master"
+    job = chain.run_chain(job_of("x", kind=kind), caller(calls, scout="d", mentor=READY, master="answer"))
+    assert models(calls) == [MASTER]
+    assert (job.route, job.accepted_by, job.answer) == ("judgement", "master", "answer")
+
+
+def test_the_master_gets_one_try_at_a_failed_check_then_it_is_the_dragons():
+    calls = []
+    job = chain.run_chain(job_of("x", kind="audit", checks=["json"]), caller(calls, master=["nope", changes("[1]")]))
+    assert models(calls) == [MASTER, MASTER] and (job.outcome, job.answer) == ("accepted", "[1]")
+    assert "json: not valid JSON" in calls[1][1]
+    calls.clear()
+    job = chain.run_chain(job_of("x", kind="audit", checks=["json"]), caller(calls, master="nope"))
+    assert models(calls) == [MASTER, MASTER] and job.outcome == "dragon required"
+
+
+def test_the_mentor_gets_one_try_at_its_own_failed_check_before_the_master():
+    calls = []
+    job = chain.run_chain(job_of("x", checks=["json"]),
+                          caller(calls, scout="a", mentor=[changes("b"), changes("[1]")], master=READY))
+    assert models(calls) == [SCOUT, MENTOR, MENTOR] and (job.accepted_by, job.answer) == ("mentor", "[1]")
+    calls.clear()
+    job = chain.run_chain(job_of("x", checks=["json"]),
+                          caller(calls, scout="a", mentor=changes("b"), master=changes("[2]")))
+    assert models(calls) == [SCOUT, MENTOR, MENTOR, MASTER] and job.accepted_by == "master"
+
+
+def test_words_around_the_only_code_block_are_dropped_when_that_is_what_failed():
+    wordy = "Here it is:\n```json\n[1]\n```\nThat covers it."
+    calls = []
+    job = chain.run_chain(job_of("x", checks=["json"]), caller(calls, scout=wordy, mentor=READY))
+    assert models(calls) == [SCOUT, MENTOR] and job.answer == "[1]\n"
+    kept = chain.run_chain(job_of("x"), caller([], scout=wordy, mentor=READY))
+    assert kept.answer == wordy  # no check failed, so the words may be the point
+    two = "```\n[1]\n```\nor\n```\n[2]\n```"
+    assert chain.only_block(two) == "" and chain.only_block("no code") == ""
+
+
+# --- a build: the master plans, the mentor builds, the scout tests -----------
+
+def test_a_build_is_planned_once_and_built_by_the_mentor():
+    calls = []
+    job = chain.run_chain(job_of("ASK", "CTX", kind="build", checks=["json"]),
+                          caller(calls, scout="unused", mentor="[1]", master="THE PLAN"))
+    assert models(calls) == [MASTER, MENTOR]
+    assert "CTX" in calls[0][1] and "THE PLAN" in calls[1][1] and "CTX" in calls[1][1]
+    assert (job.outcome, job.accepted_by, job.answer, job.route) == ("accepted", "mentor", "[1]", "build")
+    assert [s.outcome for s in job.steps] == ["plan", "build"]
+
+
+def test_a_long_context_is_condensed_for_the_planner_but_the_builder_gets_it_all(monkeypatch):
+    monkeypatch.setenv("NOUGEN_CHAIN_DIGEST_FROM", "10")
+    calls, ctx = [], "a line of the context\n" * 20
+    job = chain.run_chain(job_of("ASK", ctx, kind="build", checks=["json"]),
+                          caller(calls, scout="DIGEST", mentor="[1]", master="PLAN"))
+    assert models(calls) == [SCOUT, MASTER, MENTOR] and job.outcome == "accepted"
+    assert "DIGEST" in calls[1][1] and ctx not in calls[1][1] and ctx in calls[2][1]
+    calls.clear()
+    chain.run_chain(job_of("ASK", ctx, kind="build", checks=["json"]),
+                    caller(calls, scout=QUOTA, mentor="[1]", master="PLAN"))
+    assert ctx in calls[1][1]  # no digest, so the planner reads it
+
+
+def test_without_checks_the_scout_tests_the_build_and_its_text_is_never_the_answer():
+    calls = []
+    job = chain.run_chain(job_of("x", kind="build"), caller(calls, scout=READY, mentor="built", master="PLAN"))
+    assert models(calls) == [MASTER, MENTOR, SCOUT] and (job.accepted_by, job.answer) == ("mentor", "built")
+    calls.clear()
+    job = chain.run_chain(job_of("x", kind="build"), caller(
+        calls, scout=[changes("SCOUT TEXT", "part two is missing"), READY],
+        mentor=["built", changes("built better")], master="PLAN"))
+    assert models(calls) == [MASTER, MENTOR, SCOUT, MENTOR, SCOUT]
+    assert "part two is missing" in calls[3][1] and "SCOUT TEXT" not in calls[3][1]
+    assert job.answer == "built better"
+
+
+def test_the_mentor_cannot_overrule_a_build_that_was_sent_back():
+    calls = []
+    job = chain.run_chain(job_of("x", kind="build"), caller(
+        calls, scout=changes("", "wrong"), mentor=["built", READY], master=["PLAN", changes("right")]))
+    assert models(calls) == [MASTER, MENTOR, SCOUT, MENTOR, SCOUT, MASTER]
+    assert (job.accepted_by, job.answer) == ("master", "right")
+
+
+def test_a_stuck_build_goes_back_to_the_master_then_to_the_dragon():
+    calls = []
+    job = chain.run_chain(job_of("x", kind="build", checks=["json"]),
+                          caller(calls, mentor=["b", changes("c")], master=["PLAN", changes("[1]")]))
+    assert models(calls) == [MASTER, MENTOR, MENTOR, MASTER] and job.accepted_by == "master"
+    assert "PLAN" in calls[-1][1]
+    job = chain.run_chain(job_of("x", kind="build", checks=["json"]),
+                          caller([], mentor="b", master=["PLAN", UNSURE]))
+    assert job.outcome == "dragon required"
+
+
+@pytest.mark.parametrize("plan", [QUOTA, "", chain.Reply(error="500 boom")])
+def test_a_build_with_no_plan_stops(plan):
+    calls = []
+    job = chain.run_chain(job_of("x", kind="build"), caller(calls, mentor="b", master=plan))
+    assert models(calls) == [MASTER] and job.outcome == "stopped"
+
+
+# --- the dispatcher ----------------------------------------------------------
+
+@pytest.mark.parametrize("said,route", [
+    ("ROUTE: SMALL", "small"), ("**ROUTE:** build", "build"), ("ROUTE: JUDGEMENT", "judgement"),
+    ("SMALL", "judgement"), ("", "judgement"), ("ROUTE: SMALL\nROUTE: BUILD", "judgement"),
+    ("ROUTE: DRAGON", "judgement"), (QUOTA, "judgement")])
+def test_the_scout_picks_the_route_and_doubt_goes_to_the_master(said, route):
+    calls = []
+    job = chain.run_chain(job_of("ASK", "c" * 9000, kind="auto"),
+                          caller(calls, scout=[said, "d", READY], mentor=READY, master="m"))
+    assert job.route == route and job.steps[0].rank == "scout"
+    assert models(calls)[1] == (SCOUT if route == "small" else MASTER)
+    assert "c" * (chain.DISPATCH_PEEK_CHARS + 1) not in calls[0][1] and "9,000 characters" in calls[0][1]
+
+
+def test_a_kind_that_is_named_is_not_dispatched_and_an_unknown_one_is_refused():
+    calls = []
+    chain.run_chain(job_of("x", kind="draft"), caller(calls, scout="d", mentor=READY))
+    assert calls[0][1] == chain._ask_block("x", "")
+    with pytest.raises(ValueError, match="unknown kind"):
+        chain.run_chain(job_of("x", kind="dragon"), caller(calls))
 
 
 def test_quota_climbs_and_a_rank_with_no_draft_must_write_one():
@@ -242,19 +362,25 @@ BAD = ["nope", UNSURE, "VERDICT: READY", QUOTA, chain.Reply(error="overloaded"),
        chain.Reply(error="402 credit"), chain.Reply("text", "", [])]
 
 
-def test_no_mix_of_failures_at_any_rank_reaches_the_dragon():
+@pytest.mark.parametrize("said", ["", "ROUTE: SMALL", "ROUTE: BUILD", "ROUTE: DRAGON"])
+@pytest.mark.parametrize("checks", [["json"], []])
+def test_no_mix_of_failures_on_any_route_reaches_the_dragon(said, checks, monkeypatch):
+    monkeypatch.setenv("NOUGEN_CHAIN_DIGEST_FROM", "0")
     outcomes = set()
-    for kind in chain.KINDS:
+    for kind in [chain.AUTO] if said else [k for k in chain.KINDS if k != chain.AUTO]:
         for a in BAD:
             for b in BAD:
                 for c in BAD:
                     calls = []
-                    job = chain.run_chain(job_of("x", kind=kind, checks=["json"]),
-                                          caller(calls, scout=a, mentor=b, master=c, dragon="{}"))
-                    assert DRAGON not in models(calls)
-                    assert len(calls) == len(set(models(calls))) <= 3
+                    job = chain.run_chain(job_of("x", "ctx", kind=kind, checks=checks),
+                                          caller(calls, scout=[said, a] if said else a, mentor=b, master=c,
+                                                 dragon="{}"))
+                    asked = models(calls)
+                    assert DRAGON not in asked and len(asked) <= 8
+                    assert asked.count(MENTOR) <= 2 and asked.count(MASTER) <= 2
                     outcomes.add(job.outcome)
-    assert outcomes == {"dragon required", "stopped"}
+    assert {"dragon required", "stopped"} <= outcomes
+    assert not checks or "accepted" not in outcomes
 
 
 def test_quota_at_the_top_stops_and_does_not_ask_for_the_dragon():
@@ -523,6 +649,7 @@ def test_claude_runs_with_the_exact_model_and_no_way_to_swap_it(monkeypatch):
     assert "--fallback-model" not in seen["cmd"]
     assert not any("\n" in a for a in seen["cmd"])
     assert DRAGON not in seen["env"].values()
+    assert seen["env"]["DISABLE_PROMPT_CACHING"] == "1"
 
 
 def unpriced_mentor():

@@ -21,6 +21,47 @@ def pick_band(bands, prompt_tokens, day):
             and (b["valid_until"] is None or day < b["valid_until"])]
     return max(fits, key=lambda b: b["valid_from"] or "", default=None)
 '''
+WINDOWS = '''
+import re
+
+
+def parse(text):
+    m = re.fullmatch(r"\\s*(\\d{1,2}):(\\d\\d)\\s*([AP])M\\s*-\\s*(\\d{1,2}):(\\d\\d)\\s*([AP])M\\s*", text, re.I)
+    if not m:
+        raise ValueError(text)
+
+    def at(h, mm, half):
+        if not (1 <= int(h) <= 12 and int(mm) < 60):
+            raise ValueError(text)
+        return int(h) % 12 * 60 + int(mm) + (720 if half.upper() == "P" else 0)
+    start, end = at(*m.group(1, 2, 3)), at(*m.group(4, 5, 6)) or 1440
+    if end <= start:
+        raise ValueError(text)
+    return start, end
+
+
+def show(window):
+    return " - ".join(f"{t // 60 % 12 or 12}:{t % 60:02d} {'PM' if t // 60 % 24 >= 12 else 'AM'}" for t in window)
+
+
+def merge(windows):
+    out = []
+    for s, e in sorted(windows):
+        if out and s <= out[-1][1]:
+            out[-1] = (out[-1][0], max(e, out[-1][1]))
+        else:
+            out.append((s, e))
+    return out
+
+
+def free(booked, day, minutes):
+    at, out = day[0], []
+    for s, e in [*merge(booked), (day[1], day[1])]:
+        if min(s, day[1]) - at >= minutes:
+            out.append((at, min(s, day[1])))
+        at = max(at, e)
+    return out
+'''
 RIGHT = {
     "triage": json.dumps(bench._TITLES),
     "extract": json.dumps(bench._deps()),
@@ -32,6 +73,7 @@ RIGHT = {
     "bill": json.dumps({"total_usd": bench._bill()}),
     "time": json.dumps({z: bench._eastern(z) for z in bench._STAMPS}),
     "logic": json.dumps({"order": bench.orders()[0]}),
+    "build": WINDOWS,
 }
 
 

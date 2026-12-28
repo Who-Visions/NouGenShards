@@ -2,9 +2,9 @@
 
 | Rank | Model family | Job |
 |---|---|---|
-| scout | Haiku | goes first on everything: triage, bulk work, first drafts |
-| mentor | Sonnet | reviews the scout, corrects it, carries medium work |
-| master | Opus | hard judgement, audits, architecture; the chain ends here |
+| scout | Haiku | dispatches, condenses long context, drafts small work, tests builds that have no checks |
+| mentor | Sonnet | reviews the scout and builds |
+| master | Opus | plans builds, does hard judgement, audits and architecture; the chain ends here |
 | dragon | Fable | locked; not a step of the chain |
 
 The newest model of each family and its price come from the Trckr board when the command runs. Its address is
@@ -20,14 +20,38 @@ nougen chain run "Write slugify(s)" --kind medium --check "cmd:python test_slug.
 The answer goes to stdout and the receipt to stderr. Exit 0 is accepted, 3 is dragon required, 1 is
 stopped, 2 is a setup error or a locked request.
 
+## Three routes
+
+| Route | Kinds | Path |
+|---|---|---|
+| small | `triage`, `bulk`, `draft`, `medium` | scout drafts, mentor reviews |
+| build | `build` | master plans once, mentor builds, the checks test it |
+| judgement | `judgement`, `audit`, `architecture` | master alone |
+
+With no `--kind` the scout reads the ask and the first 1,500 characters of context and picks the route. An unclear
+pick, or a usage limit, goes to the master. Naming the kind saves that call.
+
+A plan is written at the master's price, so `build` pays only when the answer is much longer than the plan. The
+dispatcher keeps anything up to about 300 lines on the small route.
+
+In a build the planner never reads a long context: above about 3,000 tokens (`NOUGEN_CHAIN_DIGEST_FROM`) the scout
+condenses it first. The mentor always builds from the whole context. A build with no `--check` is tested by the scout
+against the plan; the scout can send it back, but its own text never becomes the answer.
+
+This returns one answer. To have a model edit files in a repository, use `plan-exec` in NouGenClaude.
+
 ## When a job moves up
 
-1. The scout drafts. The mentor always reviews.
-2. A draft that fails a `--check` never passes, whatever a model says about it.
-3. An unsure or shapeless review moves up one rank.
-4. A usage limit moves up one rank. At the master it stops the job; it does not ask for the dragon.
-5. `judgement`, `audit` and `architecture` jobs always end with the master.
-6. A credits error, any other error, or a check that cannot run stops the job.
+1. An answer that fails a `--check` never passes, whatever a model says about it. If it fails with words around its
+   only code block and passes without them, the block is the answer.
+2. The mentor gets one more try when its own answer fails a check, or when its build is sent back. Then the master
+   takes over. The master gets one more try at its own failed check on the judgement route.
+3. An unsure or shapeless review moves up.
+4. A usage limit moves up. At the master it stops the job; it does not ask for the dragon.
+5. A credits error, any other error, or a check that cannot run stops the job.
+
+The master's word is taken when no check fails, because no rank above it can be asked. Give judgement work a
+`--check` where one exists.
 
 Before each call the cap has to cover the prompt at its dearest price plus the most the model may write, and that
 limit and the dollars left are passed to `claude`. The prompt is counted at one token a byte, which is never too low,
@@ -44,7 +68,7 @@ keep secrets and sockets out of it. A tool installed anywhere else is not found.
 included, refuses `cmd` checks unless a person at a terminal passes `--unsandboxed-checks`; where a sandbox works,
 that flag changes nothing.
 
-Each rank is called once. The next rank gets the ask, the context, the latest draft, what failed and
+The next rank gets the ask, the plan if there is one, the context, the latest draft, what failed and
 the last reviewer's one-line note, not the transcripts below it. A scout prompt that would cross the
 model's cheaper price line is split so that each part stays under it.
 
@@ -75,8 +99,21 @@ reported on stderr.
 TRCKR_URL=<board> PYTHONPATH=src python evals/chain_bench/run.py --out chain-bench.json
 ```
 
-Eight jobs through the chain and through the master alone. The grades are computed by code and held
+Nine jobs through the chain and through the master alone. The grades are computed by code and held
 back from the router, so an answer that the chain passed and should not have shows up as a low grade.
 
-Not yet run on real models, as of Dec 28, 2026. The one attempt was refused at login. The tests use fake models, so
-what the chain saves and how good its answers are is still unmeasured.
+Measured Dec 28, 2026 with `--auto`, one run of nine jobs, list price, no caching on either side:
+
+| Route taken | Jobs | Chain | Master alone |
+|---|---|---|---|
+| small | 7 | $0.0792 | $0.1183 |
+| judgement | 2 | $0.0243 | $0.0221 |
+| all | 9 | $0.1035 | $0.1404 |
+
+Both sides graded 0.99. The dispatcher's wording was corrected after an earlier run of the same nine jobs, in which it
+sent short code to the build route and the chain cost $0.2005 against $0.1396. On 14 other asks the corrected
+wording picked the expected route 13 times and the master once.
+
+The build route has not been shown to save money here. In that earlier run three short jobs took it and it cost about
+twice the master alone, because the plan cost more than the work. It is meant for answers much longer than the plan;
+no job in the bench is that long.

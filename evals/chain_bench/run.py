@@ -35,7 +35,7 @@ def alone(job: bench.BenchJob, caller: chain.Caller) -> chain.Job:
 
 def side(job: bench.BenchJob, done: chain.Job) -> dict:
     return {"outcome": done.outcome, "by": done.accepted_by, "grade": round(job.grade(done.answer), 3),
-            "path": chain.climb_line(done), "reason": done.reason, "answer": done.answer,
+            "route": done.route, "job_id": done.id, "path": chain.climb_line(done), "reason": done.reason, "answer": done.answer,
             "totals": chain.totals(done.steps), "steps": [asdict(s) for s in done.steps]}
 
 
@@ -86,6 +86,7 @@ def main() -> int:
     p.add_argument("--repeat", type=int, default=1)
     p.add_argument("--cap-usd", type=float, default=3.0, help="Stop starting jobs past this list-price spend")
     p.add_argument("--no-trckr", action="store_true")
+    p.add_argument("--auto", action="store_true", help="Let the scout pick each route instead of naming the kind")
     a = p.parse_args()
     board = chain.load_board()
     caller, rows, spent, code = chain.Caller(board), [], 0.0, 0
@@ -95,8 +96,8 @@ def main() -> int:
         if spent >= a.cap_usd:
             print(f"stopped before {job.name}: ${spent:.4f} of ${a.cap_usd:g} used", file=sys.stderr)
             break
-        both = {"chain": chain.run_chain(chain.Job(job.ask, job.context, job.kind, job.checks,
-                                                    unsandboxed_checks=True), caller),
+        both = {"chain": chain.run_chain(chain.Job(job.ask, job.context, chain.AUTO if a.auto else job.kind,
+                                                    job.checks, unsandboxed_checks=True), caller),
                 "alone": alone(job, caller)}
         for done in both.values():
             spent += done.spent_usd
