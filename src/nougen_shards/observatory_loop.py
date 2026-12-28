@@ -13,6 +13,7 @@ from typing import Dict, List, Any
 from .persona_math import compute_shannon_entropy, BayesianTraitPrior
 from .algorithms_elevated import damerau_levenshtein_distance, jaro_winkler_similarity
 from .keymaker import get_secret
+from .ports import msg_port
 
 
 @dataclass
@@ -67,7 +68,7 @@ class ObservatoryEngine:
                 "priority": "high"
             }
             req = urllib.request.Request(
-                "http://127.0.0.1:8766/msg",
+                f"http://127.0.0.1:{msg_port()}/msg",
                 data=json.dumps(body).encode(),
                 headers={"Content-Type": "application/json", "X-NGS-Token": token}
             )

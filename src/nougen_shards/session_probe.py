@@ -27,6 +27,7 @@ from typing import Any, Dict, List, Optional
 
 from . import handoff, machine, relay_watch, nougenmsg
 from nougen_time import format_log_time, now as nougen_now
+from .ports import mesh_port
 
 # Repos this probe sweeps for dirty state. Override with NOUGEN_PROBE_REPOS
 # (":"-separated absolute paths). Falls back to this repo plus any sibling
@@ -40,7 +41,7 @@ DEV_SERVER_PORTS = [
     (5173, "Vite dev"),
     (8000, "Python HTTP/dev"),
     (8080, "Generic dev"),
-    (8765, "Mesh service"),
+    (mesh_port(), "Mesh service"),
     (4444, "NGS node (primary)"),
     (4445, "NGS node (secondary)"),
     (11434, "Ollama"),

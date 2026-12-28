@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Dict, Any, List, Optional, Tuple
 from .fleet_nodes import fleet_nodes as configured_fleet_nodes, local_node
 from . import target_resolver
+from .ports import msg_port, peer_msg_port
 
 # Every child (ssh, scp) spawns windowless: a console child of a console-less
 # parent (MCP server, hook, pythonw) otherwise opens a terminal window.
@@ -2084,11 +2085,10 @@ class NouGenMsgBus:
         """TCP-probe each fleet node's NouGenMsg receiver instead of listing a constant.
 
         Host: NOUGEN_NODE_<NODE>_IP, else <node>.local (mDNS); this node dials
-        loopback. Port NOUGEN_MSG_PORT, timeout NOUGEN_MSG_PROBE_TIMEOUT_S.
+        loopback. Port per node (see ports.py), timeout NOUGEN_MSG_PROBE_TIMEOUT_S.
         """
         import socket
         from concurrent.futures import ThreadPoolExecutor
-        port = int(os.environ.get("NOUGEN_MSG_PORT", "8766"))
         timeout = float(os.environ.get("NOUGEN_MSG_PROBE_TIMEOUT_S", "1.5"))
         nodes = sorted(set(fleet_identity_maps()[0].values()) | {curr})
 
@@ -2102,6 +2102,9 @@ class NouGenMsgBus:
                 return f"{local_node()}.local"
             return f"{node}.local"
 
+        def port_for(node: str) -> int:
+            return msg_port() if node == curr else peer_msg_port(node)
+
         def up(node: str) -> bool:
             # Resolve IPv4 first: create_connection on an mDNS name tries the
             # AAAA answer before falling back, which cost ~6s per call to
@@ -2109,10 +2112,10 @@ class NouGenMsgBus:
             # in 0.13s.
             try:
                 addrs = [ai[4] for ai in socket.getaddrinfo(
-                    host_for(node), port, socket.AF_INET, socket.SOCK_STREAM)]
+                    host_for(node), port_for(node), socket.AF_INET, socket.SOCK_STREAM)]
             except OSError:
                 addrs = []
-            for addr in addrs or [(host_for(node), port)]:
+            for addr in addrs or [(host_for(node), port_for(node))]:
                 try:
                     with socket.create_connection(addr, timeout=timeout):
                         return True

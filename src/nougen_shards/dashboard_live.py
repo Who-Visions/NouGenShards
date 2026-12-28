@@ -10,6 +10,7 @@ import subprocess
 import sys
 import urllib.request
 from pathlib import Path
+from .ports import MSG_FALLBACK, msg_port, peer_msg_port
 
 def read_json(path, fallback=None):
     try:
@@ -67,7 +68,11 @@ def fleet_nodes(home=None):
         ports = node.get('ports', [])
         ports = ports if isinstance(ports, list) else []
         health = None
-        for port in [p for p in ports if p in (4444, 8766)]:
+        msg = msg_port() if is_local else peer_msg_port(key)
+        candidates = [p for p in ports if p in (4444, MSG_FALLBACK, msg)]
+        if msg != MSG_FALLBACK and msg not in candidates:
+            candidates.insert(0, msg)  # moved port that a stale ports list lacks
+        for port in candidates:
             health = get_json(f'http://{target}:{port}/health')
             if isinstance(health, dict):
                 break

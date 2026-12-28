@@ -40,7 +40,12 @@ $MsgNode  = Join-Path $PSScriptRoot 'nougenmsg_node.py'
 $NodeLane = Join-Path $PSScriptRoot 'node_lane.ps1'
 $MsgPid   = Join-Path $RunDir 'msgnode.pid'
 
-if ($env:NOUGEN_AGY_MSG_PORT) { $MsgPort = $env:NOUGEN_AGY_MSG_PORT } else { $MsgPort = '8766' }
+# Ask the same resolver the listener uses, so both agree on the port.
+# Continue here: under 'Stop', PS 5.1 makes any stderr line from python end the script.
+$MsgPort = & { $ErrorActionPreference = 'Continue'; & $Python -c "import sys; sys.path.insert(0, sys.argv[1]); from nougen_shards.ports import msg_port; print(msg_port())" (Join-Path (Split-Path $PSScriptRoot -Parent) 'src') 2>$null | Select-Object -Last 1 }
+if ("$MsgPort" -notmatch '^\d+$') {
+    if ($env:NOUGEN_AGY_MSG_PORT) { $MsgPort = $env:NOUGEN_AGY_MSG_PORT } else { $MsgPort = '8766' }
+}
 if ($env:NGS_PORT)            { $NodePort = $env:NGS_PORT }            else { $NodePort = '4444' }
 
 function Test-Listening {

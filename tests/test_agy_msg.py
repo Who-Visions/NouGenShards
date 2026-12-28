@@ -45,7 +45,7 @@ def test_http_timeout(monkeypatch, caplog):
 
 def test_http_url_empty_env_falls_back(monkeypatch):
     monkeypatch.setenv("NOUGEN_AGY_MSG_URL", "")
-    assert agy_msg._http_url() == agy_msg.DEFAULT_HTTP_URL
+    assert agy_msg._http_url() == f"http://127.0.0.1:{agy_msg.msg_port()}/msg"
 
 
 def test_send_local_http_uses_env_url_and_timeout(monkeypatch):
