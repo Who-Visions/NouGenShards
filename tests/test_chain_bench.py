@@ -37,7 +37,7 @@ RIGHT = {
 
 @pytest.mark.parametrize("job", bench.jobs(), ids=lambda j: j.name)
 def test_grader(job):
-    assert chain.run_checks(RIGHT[job.name], job.checks) == []
+    assert chain.run_checks(RIGHT[job.name], job.checks, unsandboxed=True) == []
     assert job.grade(RIGHT[job.name]) == 1.0
     assert job.grade("```\n" + RIGHT[job.name] + "\n```") == 1.0
     assert job.grade("") == 0.0
@@ -56,7 +56,7 @@ def bench_with(monkeypatch, tmp_path, runner):
 
 def test_a_signed_out_client_stops_the_bench_and_is_not_graded(monkeypatch, tmp_path, capsys):
     calls = []
-    code, out = bench_with(monkeypatch, tmp_path, lambda m, s, p: calls.append(m) or chain.Reply(
+    code, out = bench_with(monkeypatch, tmp_path, lambda m, s, p, n: calls.append(m) or chain.Reply(
         error="Failed to authenticate: run claude auth login"))
     assert code == 2 and len(calls) == 2 and not out.exists()
     said = capsys.readouterr()
@@ -64,6 +64,6 @@ def test_a_signed_out_client_stops_the_bench_and_is_not_graded(monkeypatch, tmp_
 
 
 def test_a_wrong_answer_is_graded_not_skipped(monkeypatch, tmp_path):
-    code, out = bench_with(monkeypatch, tmp_path, lambda m, s, p: chain.Reply(
+    code, out = bench_with(monkeypatch, tmp_path, lambda m, s, p, n: chain.Reply(
         "VERDICT: CHANGES\nREASON: x\n=== ANSWER ===\n{}", "", [chain.Usage(m, 10, 0, 0, 0, 5)]))
     assert code == 0 and len(json.loads(out.read_text())["rows"]) == len(bench.jobs())

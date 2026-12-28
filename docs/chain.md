@@ -29,24 +29,30 @@ stopped, 2 is a setup error or a locked request.
 5. `judgement`, `audit` and `architecture` jobs always end with the master.
 6. A credits error, any other error, or a check that cannot run stops the job.
 
+Before each call the cap has to cover the prompt at its dearest price plus the most the model may write, and that
+limit is passed to `claude`. A job with too little left stops. The prompt size is an estimate, on the high side.
+
+A `cmd` check may run code a model wrote. It runs with no network, nothing writable outside its own folder and no
+keys (bubblewrap on Linux, sandbox-exec on macOS). Files stay readable. A machine with neither refuses unless you
+pass `--unsandboxed-checks`.
+
 Each rank is called once. The next rank gets the ask, the context, the latest draft, what failed and
 the last reviewer's one-line note, not the transcripts below it. A scout prompt that would cross the
 model's cheaper price line is split so that each part stays under it.
 
 ## The dragon
 
-A job the master cannot settle ends as `dragon required` and prints the words that unlock it:
+A job the master cannot settle ends as `dragon required`. The operator can then run
+`nougen chain unleash <job>` at a terminal. It shows the job, the model and the most the call can cost, and
+waits for `unleash the dragon on <job>`.
 
-```
-nougen chain unleash <job> --word "unleash the dragon on <job>" --ref <where the operator said it>
-```
-
-The words name one job and buy one call. The unlock is spent before the call, so a failed call needs
-new words. The words and the reference are kept with the job.
+The words name one job and buy one call. The unlock is spent before the call, so a failed call cannot be
+repeated on that job. There is no flag or file that gives the words, so a script, a hook or an unattended lane is
+refused.
 
 What the lock does: `guard()` allows only the three chain families, every call goes through
-`Caller.call`, and the models the provider reports serving are checked too. What it cannot do: code
-cannot tell who typed the words. A lane must quote the operator, never write them itself.
+`Caller.call`, and the models the provider reports serving are checked too. What it cannot do: tell who is at the
+terminal. A process that runs as the operator and fakes a terminal could type the words.
 
 ## Records
 
@@ -58,7 +64,7 @@ reported on stderr.
 ## Bench
 
 ```
-PYTHONPATH=src python evals/chain_bench/run.py --out chain-bench.json
+TRCKR_URL=<board> PYTHONPATH=src python evals/chain_bench/run.py --out chain-bench.json
 ```
 
 Eight jobs through the chain and through the master alone. The grades are computed by code and held

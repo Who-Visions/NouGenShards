@@ -24,7 +24,7 @@ NUMBERS = ("calls", "input", "cache_read", "cache_write", "output", "cost_before
 def alone(job: bench.BenchJob, caller: chain.Caller) -> chain.Job:
     """The same ask and context, one call, straight to the master."""
     out = chain.Job(job.ask, job.context, job.kind, job.checks)
-    text, step = caller.call(chain.RANKS[-1], chain._DRAFT_SYSTEM, chain._ask_block(job.ask, job.context))
+    text, step = caller.call(chain.RANKS[-1], chain._DRAFT_SYSTEM, chain._ask_block(job.ask, job.context), out.cap_usd)
     verdict, _, answer = chain.parse_reply(text)
     out.answer = answer if verdict else text.strip("\n")
     out.steps.append(step)
@@ -90,11 +90,13 @@ def main() -> int:
     board = chain.load_board()
     caller, rows, spent, code = chain.Caller(board), [], 0.0, 0
     pick = set(a.only.split(",")) if a.only else None
+    # The prompts are fixed and carry nothing from outside, so the code checks may run without a sandbox.
     for job in [j for j in bench.jobs() if not pick or j.name in pick] * a.repeat:
         if spent >= a.cap_usd:
             print(f"stopped before {job.name}: ${spent:.4f} of ${a.cap_usd:g} used", file=sys.stderr)
             break
-        both = {"chain": chain.run_chain(chain.Job(job.ask, job.context, job.kind, job.checks), caller),
+        both = {"chain": chain.run_chain(chain.Job(job.ask, job.context, job.kind, job.checks,
+                                                    unsandboxed_checks=True), caller),
                 "alone": alone(job, caller)}
         for done in both.values():
             spent += done.spent_usd

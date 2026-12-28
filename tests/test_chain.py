@@ -50,12 +50,16 @@ def caller(calls, **answers):
     ids = {"scout": SCOUT, "mentor": MENTOR, "master": MASTER, "dragon": DRAGON}
     by_id = {ids[k]: list(v) if isinstance(v, list) else [v] for k, v in answers.items()}
 
-    def run(model, system, prompt):
+    def run(model, system, prompt, max_output):
         calls.append((model, prompt))
         q = by_id[model]
         a = q.pop(0) if len(q) > 1 else q[0]
         return a if isinstance(a, chain.Reply) else chain.Reply(a, "", [chain.Usage(model, 100, 0, 0, 0, 10)], "r")
     return chain.Caller(chain.Board(MODELS), run)
+
+
+def job_of(ask="x", context="", **kw):
+    return chain.Job(ask, context, **{"cap_usd": 50.0, "unsandboxed_checks": True, **kw})
 
 
 def models(calls):
@@ -95,20 +99,20 @@ def test_board_falls_back_to_the_saved_copy_and_never_to_a_guess(tmp_path, monke
 
 def test_scout_goes_first_and_the_mentor_passes_it():
     calls = []
-    job = chain.run_chain(chain.Job("do it"), caller(calls, scout="draft", mentor=READY))
+    job = chain.run_chain(job_of("do it"), caller(calls, scout="draft", mentor=READY))
     assert models(calls) == [SCOUT, MENTOR]
     assert (job.outcome, job.accepted_by, job.answer) == ("accepted", "mentor", "draft")
     assert job.steps[0].why_next == "first draft, needs a review"
 
 
 def test_mentor_correction_replaces_the_draft():
-    job = chain.run_chain(chain.Job("x"), caller([], scout="bad", mentor=changes("good")))
+    job = chain.run_chain(job_of("x"), caller([], scout="bad", mentor=changes("good")))
     assert (job.outcome, job.answer) == ("accepted", "good")
 
 
 def test_a_failed_check_beats_a_ready_verdict():
     calls = []
-    job = chain.run_chain(chain.Job("x", checks=["json:a"]),
+    job = chain.run_chain(job_of("x", checks=["json:a"]),
                           caller(calls, scout="nope", mentor=READY, master=changes('{"a": 1}')))
     assert models(calls) == [SCOUT, MENTOR, MASTER]
     assert (job.outcome, job.accepted_by) == ("accepted", "master")
@@ -118,7 +122,7 @@ def test_a_failed_check_beats_a_ready_verdict():
 @pytest.mark.parametrize("mentor", [UNSURE, "I think it is fine.", "VERDICT: CHANGES\nREASON: wrong"])
 def test_an_inconclusive_mentor_climbs(mentor):
     calls = []
-    job = chain.run_chain(chain.Job("x"), caller(calls, scout="d", mentor=mentor, master=READY))
+    job = chain.run_chain(job_of("x"), caller(calls, scout="d", mentor=mentor, master=READY))
     assert models(calls) == [SCOUT, MENTOR, MASTER]
     assert job.steps[1].why_next.startswith("unsure")
 
@@ -130,13 +134,13 @@ def test_a_verdict_inside_the_answer_does_not_count():
 @pytest.mark.parametrize("kind", chain.MASTER_KINDS)
 def test_judgement_work_always_ends_with_the_master(kind):
     calls = []
-    job = chain.run_chain(chain.Job("x", kind=kind), caller(calls, scout="d", mentor=READY, master=READY))
+    job = chain.run_chain(job_of("x", kind=kind), caller(calls, scout="d", mentor=READY, master=READY))
     assert models(calls) == [SCOUT, MENTOR, MASTER] and job.accepted_by == "master"
 
 
 def test_quota_climbs_and_a_rank_with_no_draft_must_write_one():
     calls = []
-    job = chain.run_chain(chain.Job("x"), caller(calls, scout=QUOTA, mentor=READY, master=changes("done")))
+    job = chain.run_chain(job_of("x"), caller(calls, scout=QUOTA, mentor=READY, master=changes("done")))
     assert models(calls) == [SCOUT, MENTOR, MASTER]
     assert (job.outcome, job.answer) == ("accepted", "done")
 
@@ -144,26 +148,63 @@ def test_quota_climbs_and_a_rank_with_no_draft_must_write_one():
 @pytest.mark.parametrize("error", ["402 credit balance is too low", "500 internal error"])
 def test_other_errors_stop_instead_of_climbing(error):
     calls = []
-    job = chain.run_chain(chain.Job("x"), caller(calls, scout=chain.Reply(error=error), mentor=READY))
+    job = chain.run_chain(job_of("x"), caller(calls, scout=chain.Reply(error=error), mentor=READY))
     assert models(calls) == [SCOUT] and job.outcome == "stopped"
 
 
 def test_a_broken_check_stops_instead_of_burning_the_ladder():
     calls = []
-    job = chain.run_chain(chain.Job("x", checks=["cmd:no-such-command-here {draft}"]),
+    job = chain.run_chain(job_of("x", checks=["cmd:no-such-command-here {draft}"]),
                           caller(calls, scout="d", mentor=READY))
     assert models(calls) == [SCOUT] and job.outcome == "stopped" and "could not run" in job.reason
 
 
-def test_cap_stops_before_the_call_that_could_pass_it():
+def test_cap_covers_the_most_the_model_may_write():
+    b = chain.Board(MODELS)
+    seen = []
+    c = chain.Caller(b, lambda m, s, p, n: seen.append(n) or chain.Reply("d", "", [chain.Usage(m, 1, 0, 0, 0, 1)]))
+    c.call(chain.RANKS[2], "s", "p", 1.0)
+    size = chain.estimate_tokens("sp") + chain.CLIENT_OVERHEAD_TOKENS
+    assert seen[0] * 200 / 1e6 + size * 80 / 1e6 <= 1.0  # 200 out and 80 for a one-hour cache write
+    with pytest.raises(chain.OverCap):
+        c.call(chain.RANKS[2], "s", "p", 0.2)
+    c.call(chain.RANKS[2], "s", "p", 1000)
+    assert len(seen) == 2 and seen[1] == chain.MAX_OUTPUT_TOKENS
+
+
+def test_one_large_answer_cannot_push_the_job_past_its_cap():
+    calls, big = [], chain.Reply("d", "", [chain.Usage(SCOUT, 100, 0, 0, 0, 30_000)])
+    job = chain.run_chain(job_of(cap_usd=0.2), caller(calls, scout=big, mentor=READY))
+    assert models(calls) == [SCOUT] and job.outcome == "stopped" and "cap" in job.reason
+    assert job.spent_usd <= 0.2
+
+
+def test_split_parts_share_one_cap():
     calls = []
-    job = chain.run_chain(chain.Job("x" * 3000, cap_usd=0.02), caller(calls, scout="d", mentor=READY))
-    assert models(calls) == [SCOUT] and "cap" in job.reason
+
+    def writes_all_it_may(model, system, prompt, max_output):
+        calls.append(model)
+        return chain.Reply("d", "", [chain.Usage(model, 100, 0, 0, 0, min(8_000, max_output))])
+    c = chain.Caller(chain.Board(MODELS), writes_all_it_may)
+    chain.run_chain(job_of("x", "line\n" * 12000), c)
+    parts = calls.count(SCOUT)
+    calls.clear()
+    job = chain.run_chain(job_of("x", "line\n" * 12000, cap_usd=0.15), c)
+    assert 1 < len(calls) < parts and job.outcome == "stopped" and "cap" in job.reason
+    assert job.spent_usd <= 0.15
+
+
+@pytest.mark.parametrize("usd", [0, -1, float("nan"), float("inf")])
+def test_a_cap_must_be_a_real_amount(usd, tmp_path):
+    with pytest.raises(ValueError):
+        job_of(cap_usd=usd)
+    with pytest.raises(ValueError):
+        chain.unleash(stuck(), caller([]), job_dir=tmp_path, cap_usd=usd, ask=lambda *a: pytest.fail("asked"))
 
 
 def test_handoff_carries_the_draft_and_failures_but_not_lower_transcripts():
     calls = []
-    chain.run_chain(chain.Job("ASK", "CTX", checks=["json"]),
+    chain.run_chain(job_of("ASK", "CTX", checks=["json"]),
                     caller(calls, scout="first try", mentor=changes("second try"), master=changes("{}")))
     last = calls[-1][1]
     assert "ASK" in last and "CTX" in last and "second try" in last and "first try" not in last
@@ -172,7 +213,7 @@ def test_handoff_carries_the_draft_and_failures_but_not_lower_transcripts():
 def test_scout_prompt_over_its_cheap_line_is_split_and_loses_nothing():
     calls = []
     ctx = "".join(f"line {i:04d}\n" for i in range(600))
-    job = chain.run_chain(chain.Job("x", ctx, cap_usd=5), caller(calls, scout="part", mentor=READY))
+    job = chain.run_chain(job_of("x", ctx), caller(calls, scout="part", mentor=READY))
     scouts = [p for m, p in calls if m == SCOUT]
     assert len(scouts) > 1 and job.steps[0].parts == len(scouts)
     assert all(chain.estimate_tokens(p) < 1000 for p in scouts)
@@ -193,7 +234,7 @@ def test_no_mix_of_failures_at_any_rank_reaches_the_dragon():
             for b in BAD:
                 for c in BAD:
                     calls = []
-                    job = chain.run_chain(chain.Job("x", kind=kind, checks=["json"]),
+                    job = chain.run_chain(job_of("x", kind=kind, checks=["json"]),
                                           caller(calls, scout=a, mentor=b, master=c, dragon="{}"))
                     assert DRAGON not in models(calls)
                     assert len(calls) == len(set(models(calls))) <= 3
@@ -202,7 +243,7 @@ def test_no_mix_of_failures_at_any_rank_reaches_the_dragon():
 
 
 def test_quota_at_the_top_stops_and_does_not_ask_for_the_dragon():
-    job = chain.run_chain(chain.Job("x"), caller([], scout=QUOTA, mentor=QUOTA, master=QUOTA))
+    job = chain.run_chain(job_of("x"), caller([], scout=QUOTA, mentor=QUOTA, master=QUOTA))
     assert job.outcome == "stopped" and "usage limit" in job.reason
 
 
@@ -216,7 +257,7 @@ def test_guard_refuses_everything_off_the_chain(mid):
 def test_a_silent_fallback_to_the_dragon_is_caught_priced_and_dropped():
     sneaky = chain.Reply("great answer", "", [chain.Usage(DRAGON, 100, 0, 0, 0, 10)])
     calls = []
-    job = chain.run_chain(chain.Job("x"), caller(calls, scout="d", mentor=sneaky, master=READY))
+    job = chain.run_chain(job_of("x"), caller(calls, scout="d", mentor=sneaky, master=READY))
     assert job.outcome == "stopped" and job.steps[-1].outcome == "locked"
     assert job.steps[-1].cost_usd > 0 and job.answer == "d" and MASTER not in models(calls)
 
@@ -225,7 +266,7 @@ def test_a_board_that_names_the_dragon_as_the_top_opus_is_still_refused():
     trick = chain.Board([{"model": DRAGON, "bands": [band(1, 1, 1)]}])
     trick.newest = lambda family: trick.models[DRAGON]
     with pytest.raises(chain.DragonLocked):
-        chain.Caller(trick, lambda *a: pytest.fail("called")).call(chain.RANKS[2], "s", "p")
+        chain.Caller(trick, lambda *a: pytest.fail("called")).call(chain.RANKS[2], "s", "p", 1.0)
 
 
 def test_only_unleash_can_pass_the_lock():
@@ -237,7 +278,11 @@ def test_only_unleash_can_pass_the_lock():
 
 
 def stuck():
-    return chain.run_chain(chain.Job("x"), caller([], scout="d", mentor=UNSURE, master=UNSURE))
+    return chain.run_chain(job_of("x"), caller([], scout="d", mentor=UNSURE, master=UNSURE))
+
+
+def says(word):
+    return lambda job, model, cap: word
 
 
 def test_unlock_needs_the_phrase_for_this_job(tmp_path):
@@ -246,32 +291,64 @@ def test_unlock_needs_the_phrase_for_this_job(tmp_path):
     for word in ("", "yes", "unleash the dragon", chain.unlock_phrase(other.id)):
         calls = []
         with pytest.raises(chain.DragonLocked):
-            chain.unleash(job, caller(calls, dragon=changes("a")), word, "m1", job_dir=tmp_path)
+            chain.unleash(job, caller(calls, dragon=changes("a")), job_dir=tmp_path, ask=says(word))
         assert not calls
+
+
+def test_nothing_unattended_can_unlock(tmp_path, monkeypatch):
+    monkeypatch.setattr(sys, "stdin", SimpleNamespace(isatty=lambda: False))
+    calls = []
+    with pytest.raises(chain.DragonLocked, match="terminal"):
+        chain.unleash(stuck(), caller(calls, dragon=changes("a")), job_dir=tmp_path)
+    assert not calls and not (tmp_path / "dragon.spent").exists()
+
+
+def test_operator_sees_the_job_the_model_and_the_most_it_can_cost(monkeypatch, capsys):
+    tty = SimpleNamespace(isatty=lambda: True)
+    monkeypatch.setattr(sys, "stdin", tty)
+    monkeypatch.setattr(sys.stderr, "isatty", lambda: True, raising=False)
+    monkeypatch.setattr("builtins.input", lambda _: "typed")
+    job = job_of("Prove the lease is safe")
+    assert chain.ask_operator(job, chain.Board(MODELS).newest("fable"), 5) == "typed"
+    shown = capsys.readouterr().err
+    assert all(x in shown for x in (job.id, "Prove the lease is safe", DRAGON, "$5"))
 
 
 def test_unlock_covers_one_job_once_even_when_the_call_fails(tmp_path):
     job, calls = stuck(), []
     c = caller(calls, dragon=[QUOTA, changes("a")])
-    word = chain.unlock_phrase(job.id)
-    chain.unleash(job, c, word, "m1", job_dir=tmp_path)
-    assert models(calls) == [DRAGON] and job.outcome == "stopped" and job.dragon["ref"] == "m1"
+    ask = says(chain.unlock_phrase(job.id))
+    chain.unleash(job, c, job_dir=tmp_path, ask=ask)
+    assert models(calls) == [DRAGON] and job.outcome == "stopped" and job.dragon["model"] == DRAGON
     job.outcome = "dragon required"
     with pytest.raises(chain.DragonLocked, match="already spent"):
-        chain.unleash(job, c, word, "m1", job_dir=tmp_path)
+        chain.unleash(job, c, job_dir=tmp_path, ask=ask)
     assert len(calls) == 1
+
+
+def test_two_unlocks_at_once_make_one_call(tmp_path):
+    job, calls = stuck(), []
+    c = caller(calls, dragon=changes("a"))
+
+    def second_gets_in_first(j, m, cap):
+        (tmp_path / "dragon.spent").write_text("{}")
+        return chain.unlock_phrase(j.id)
+    with pytest.raises(chain.DragonLocked, match="already spent"):
+        chain.unleash(job, c, job_dir=tmp_path, ask=second_gets_in_first)
+    assert not calls
 
 
 def test_unleashed_dragon_can_finish_the_job(tmp_path):
     job = stuck()
-    chain.unleash(job, caller([], dragon=changes("solved")), "Unleash the DRAGON on " + job.id, "m1", job_dir=tmp_path)
+    chain.unleash(job, caller([], dragon=changes("solved")), job_dir=tmp_path,
+                  ask=says("Unleash the DRAGON on " + job.id))
     assert (job.outcome, job.accepted_by, job.answer) == ("accepted", "dragon", "solved")
 
 
 def test_a_job_that_passed_cannot_be_unleashed(tmp_path):
-    job = chain.run_chain(chain.Job("x"), caller([], scout="d", mentor=READY))
+    job = chain.run_chain(job_of("x"), caller([], scout="d", mentor=READY))
     with pytest.raises(chain.DragonLocked):
-        chain.unleash(job, caller([]), chain.unlock_phrase(job.id), "m", job_dir=tmp_path)
+        chain.unleash(job, caller([]), job_dir=tmp_path, ask=says(chain.unlock_phrase(job.id)))
 
 
 # --- checks ------------------------------------------------------------------
@@ -297,9 +374,30 @@ def test_cmd_check_gets_the_draft_and_no_keys(monkeypatch):
     monkeypatch.setenv("SOME_API_KEY", "s3cret")
     py = f'"{sys.executable}"'
     assert chain.run_checks("```\nhello\n```",
-                            [f"cmd:{py} -c \"import sys; sys.exit(open(sys.argv[1]).read() != 'hello\\n')\" {{draft}}"]) == []
-    seen = chain.run_checks("x", [f"cmd:{py} -c \"import os, sys; print(dict(os.environ)); sys.exit(1)\""])[0]
+                            [f"cmd:{py} -c \"import sys; sys.exit(open(sys.argv[1]).read() != 'hello\\n')\" {{draft}}"],
+                            unsandboxed=True) == []
+    seen = chain.run_checks("x", [f"cmd:{py} -c \"import os, sys; print(dict(os.environ)); sys.exit(1)\""],
+                            unsandboxed=True)[0]
     assert "exit 1" in seen and "s3cret" not in seen
+
+
+def test_cmd_check_refuses_without_a_sandbox(monkeypatch):
+    monkeypatch.setattr(chain.shutil, "which", lambda n: None)
+    with pytest.raises(chain.CheckBroken, match="no sandbox"):
+        chain.run_checks("x", ["cmd:true"])
+
+
+@pytest.mark.skipif(sys.platform == "win32" or chain._sandbox("/tmp") is None, reason="no usable sandbox here")
+def test_sandbox_blocks_the_network_and_writes_elsewhere(tmp_path):
+    py = f'"{sys.executable}"'
+    assert chain.run_checks("x", ["cmd:echo ok > here && cat {draft}"]) == []
+    assert chain.run_checks("x", [f"cmd:echo bad > {tmp_path}/out"]) and not (tmp_path / "out").exists()
+    net = "import socket; socket.create_connection(('127.0.0.1', PORT), 2)"
+    import socket
+    with socket.create_server(("127.0.0.1", 0)) as srv:
+        go = net.replace("PORT", str(srv.getsockname()[1]))
+        assert chain.run_checks("x", [f'cmd:{py} -c "{go}"'], unsandboxed=True) == []
+        assert chain.run_checks("x", [f'cmd:{py} -c "{go}"'])
 
 
 # --- the claude client -------------------------------------------------------
@@ -333,7 +431,8 @@ def test_claude_runs_with_the_exact_model_and_no_way_to_swap_it(monkeypatch):
     monkeypatch.setattr(chain.subprocess, "run", run)
     for k in ("ANTHROPIC_MODEL", "ANTHROPIC_DEFAULT_HAIKU_MODEL", "CLAUDE_CODE_SUBAGENT_MODEL"):
         monkeypatch.setenv(k, DRAGON)
-    chain.claude_runner(SCOUT, "s", "p")
+    chain.claude_runner(SCOUT, "s", "p", 1234)
+    assert seen["env"]["CLAUDE_CODE_MAX_OUTPUT_TOKENS"] == "1234"
     assert seen["cmd"][seen["cmd"].index("--model") + 1] == SCOUT
     assert "--fallback-model" not in seen["cmd"]
     assert not any("\n" in a for a in seen["cmd"])
@@ -345,7 +444,7 @@ def test_claude_runs_with_the_exact_model_and_no_way_to_swap_it(monkeypatch):
 def test_trckr_rows_carry_rank_model_tokens_and_no_ask(monkeypatch):
     monkeypatch.setenv("TRCKR_INGEST_KEY", "k")
     monkeypatch.setenv("TRCKR_URL", "https://trckr.example")
-    job = chain.run_chain(chain.Job("private ask"), caller([], scout="d", mentor=READY))
+    job = chain.run_chain(job_of("private ask"), caller([], scout="d", mentor=READY))
     sent = {}
     assert chain.log_trckr(job, job.steps, lambda url, **kw: sent.update(kw) or {"turns": [{"ok": True}]}) == ""
     rows = sent["body"]["turns"]
@@ -358,13 +457,13 @@ def test_a_record_that_does_not_land_says_so(monkeypatch):
     monkeypatch.delenv("TRCKR_INGEST_KEY", raising=False)
     monkeypatch.setenv("TRCKR_URL", "https://trckr.example")
     monkeypatch.setattr(chain, "_trckr_key", lambda: "")
-    job = chain.run_chain(chain.Job("x"), caller([], scout="d", mentor=READY))
+    job = chain.run_chain(job_of("x"), caller([], scout="d", mentor=READY))
     assert "TRCKR_INGEST_KEY" in chain.log_trckr(job, job.steps)
 
 
 def test_shard_names_the_path_and_the_reason_but_not_the_work():
     got = []
-    job = chain.run_chain(chain.Job("private ask"), caller([], scout="secret draft", mentor=UNSURE, master=READY))
+    job = chain.run_chain(job_of("private ask"), caller([], scout="secret draft", mentor=UNSURE, master=READY))
     assert chain.capture_shard(job, got.append) == ""
     assert "mentor unsure (unsure: cannot tell)" in got[0]
     assert "private ask" not in got[0] and "secret draft" not in got[0]
@@ -374,6 +473,8 @@ def test_job_round_trips_through_disk(tmp_path):
     job = stuck()
     chain.save_job(job, tmp_path)
     assert chain.load_job(job.id, tmp_path) == job
+    if sys.platform != "win32":
+        assert (tmp_path / job.id / "job.json").stat().st_mode & 0o077 == 0
     with pytest.raises(ValueError):
         chain.load_job("../x", tmp_path)
 

@@ -69,10 +69,17 @@ CALL_TIMEOUT_S = 900.0
 CHECK_TIMEOUT_S = 600.0
 DEFAULT_CAP_USD = 1.0
 DRAGON_CAP_USD = 5.0
+MAX_OUTPUT_TOKENS = 32_000   # most one call may write, thinking included
+MIN_OUTPUT_TOKENS = 1_000    # below this a call is not worth starting
+CLIENT_OVERHEAD_TOKENS = 2_000  # what the client may add around the prompt
 
 
 class DragonLocked(RuntimeError):
     """A model outside the chain was asked for, or answered."""
+
+
+class OverCap(RuntimeError):
+    """The next call could pass the job's dollar cap, so it was not made."""
 
 
 class CheckBroken(RuntimeError):
@@ -225,7 +232,7 @@ class Reply:
     request_id: str = ""
 
 
-Runner = Callable[[str, str, str], Reply]  # (model id, system prompt, prompt)
+Runner = Callable[[str, str, str, int], Reply]  # (model id, system prompt, prompt, most output tokens)
 
 _MODEL_ENV_RE = re.compile(r"^(ANTHROPIC_.*MODEL.*|CLAUDE_CODE_SUBAGENT_MODEL|CLAUDE_CODE_.*FALLBACK.*)$")
 _SECRET_ENV_RE = re.compile(r"KEY|TOKEN|SECRET|PASSW|CREDENTIAL", re.I)
@@ -253,12 +260,13 @@ def parse_claude_json(out: str) -> Reply:
     return Reply(text, "", usages, rid)
 
 
-def claude_runner(model: str, system: str, prompt: str) -> Reply:
+def claude_runner(model: str, system: str, prompt: str, max_output: int) -> Reply:
     """One plain `claude -p` turn: no tools, no settings, no hooks, no saved session, no fallback model."""
     exe = shutil.which("claude")
     if not exe:
         return Reply(error="claude is not on PATH")
     env = {k: v for k, v in os.environ.items() if not _MODEL_ENV_RE.match(k)}
+    env["CLAUDE_CODE_MAX_OUTPUT_TOKENS"] = str(max_output)
     cmd = [exe, "-p", "--model", model, "--output-format", "json", "--tools", "", "--strict-mcp-config",
            "--setting-sources", "", "--disable-slash-commands", "--no-session-persistence"]
     with tempfile.TemporaryDirectory(prefix="nougen-chain-") as cwd:
@@ -296,10 +304,21 @@ class Caller:
     def __init__(self, board: Board, runner: Runner = claude_runner):
         self.board, self.runner = board, runner
 
-    def call(self, rank: Rank, system: str, prompt: str, *, unleashed: bool = False) -> Tuple[str, Step]:
+    def output_room(self, model: Model, system: str, prompt: str, budget_usd: float) -> int:
+        """Output tokens this budget still buys after the prompt, at the dearest way to bill the prompt."""
+        size = estimate_tokens(system + prompt) + CLIENT_OVERHEAD_TOKENS
+        b = model.band(size)
+        left = budget_usd - size * max(b["input"], b["cache_write_1h"]) / 1e6
+        room = min(MAX_OUTPUT_TOKENS, int(left * 1e6 / b["output"])) if b["output"] else MAX_OUTPUT_TOKENS
+        if left <= 0 or room < MIN_OUTPUT_TOKENS:
+            raise OverCap(f"a {model.id} call could pass the cap: ${budget_usd:.4f} left")
+        return room
+
+    def call(self, rank: Rank, system: str, prompt: str, budget_usd: float, *,
+             unleashed: bool = False) -> Tuple[str, Step]:
         model = self.board.newest(rank.family)
         guard(model.id, unleashed=unleashed)
-        reply = self.runner(model.id, system, prompt)
+        reply = self.runner(model.id, system, prompt, self.output_room(model, system, prompt, budget_usd))
         step = Step(rank.name, model.id, "draft", usages=reply.usages, error=reply.error[:500],
                     request_id=reply.request_id)
         # Whatever was served was paid for, so price it before judging it.
@@ -331,6 +350,24 @@ def strip_fence(text: str) -> str:
     """Drop one code fence that wraps the whole answer."""
     m = re.fullmatch(r"\s*```[\w+-]*\n(.*?)\n?```\s*", text, re.S)
     return m.group(1) + "\n" if m and "\n```" not in m.group(1) else text
+
+
+def _sandbox(workdir: str) -> Optional[List[str]]:
+    """A prefix that runs a command with no network and nothing writable but workdir, or None."""
+    if shutil.which("bwrap"):
+        pre = ["bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--bind", workdir, workdir,
+               "--unshare-all", "--die-with-parent", "--chdir", workdir]
+    elif shutil.which("sandbox-exec"):
+        real = os.path.realpath(workdir)
+        pre = ["sandbox-exec", "-p", "(version 1)(allow default)(deny network*)(deny file-write*)"
+               f'(allow file-write* (subpath "{real}") (literal "/dev/null"))']
+    else:
+        return None
+    try:  # present is not the same as allowed, for example inside another sandbox
+        ok = subprocess.run([*pre, "/bin/sh", "-c", "exit 0"], capture_output=True, timeout=20).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        ok = False
+    return pre if ok else None
 
 
 def _check_json(draft: str, arg: str) -> str:
@@ -368,19 +405,29 @@ def _check_cites(draft: str, root: str) -> str:
     return "; ".join(bad)
 
 
-def _check_cmd(draft: str, cmd: str) -> str:
+def _check_cmd(draft: str, cmd: str, unsandboxed: bool = False) -> str:
     """Exit 0 passes. The draft is a file: {draft} in the command, and $CHAIN_DRAFT.
 
-    The command may run code a model wrote, so it gets no keys from this environment.
+    The command may run code a model wrote, so it runs without network, without write access
+    outside its own folder and without keys from this environment. A machine that has no
+    sandbox refuses, unless the caller says `unsandboxed`.
     """
     with tempfile.TemporaryDirectory(prefix="nougen-chain-check-") as d:
         f = Path(d) / "draft"
         f.write_text(strip_fence(draft), encoding="utf-8")
         env = {k: v for k, v in os.environ.items() if not _SECRET_ENV_RE.search(k)}
-        env["CHAIN_DRAFT"] = str(f)
+        env.update(CHAIN_DRAFT=str(f), TMPDIR=d, PYTHONDONTWRITEBYTECODE="1")
+        line = cmd.replace("{draft}", str(f))
+        if unsandboxed:
+            run: Dict[str, Any] = {"args": line, "shell": True}
+        else:
+            pre = _sandbox(d)
+            if pre is None:
+                raise CheckBroken("no sandbox here for a cmd check; --unsandboxed-checks runs it without one")
+            run = {"args": [*pre, "/bin/sh", "-c", line]}
         try:
-            p = subprocess.run(cmd.replace("{draft}", str(f)), shell=True, capture_output=True, text=True,
-                               encoding="utf-8", errors="replace", env=env, timeout=CHECK_TIMEOUT_S)
+            p = subprocess.run(**run, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                               env=env, timeout=CHECK_TIMEOUT_S)
         except subprocess.TimeoutExpired:
             return f"timed out after {CHECK_TIMEOUT_S:.0f}s"
     if p.returncode in (126, 127) or "is not recognized as an internal or external command" in p.stderr:
@@ -388,18 +435,18 @@ def _check_cmd(draft: str, cmd: str) -> str:
     return "" if p.returncode == 0 else f"exit {p.returncode}: " + (p.stdout + p.stderr).strip()[-1500:]
 
 
-_CHECKS: Dict[str, Callable[[str, str], str]] = {
+_CHECKS: Dict[str, Callable[..., str]] = {
     "json": _check_json, "diff": _check_diff, "cites": _check_cites, "cmd": _check_cmd}
 
 
-def run_checks(draft: str, specs: Sequence[str]) -> List[str]:
+def run_checks(draft: str, specs: Sequence[str], unsandboxed: bool = False) -> List[str]:
     """Failures, one line each. Specs look like `json:keys`, `diff:repo`, `cites:root`, `cmd:command`."""
     out = []
     for spec in specs:
         name, _, arg = spec.partition(":")
         if name not in _CHECKS:
             raise CheckBroken(f"unknown check {name!r}; known: {', '.join(_CHECKS)}")
-        why = _CHECKS[name](draft, arg)
+        why = _check_cmd(draft, arg, unsandboxed) if name == "cmd" else _CHECKS[name](draft, arg)
         if why:
             out.append(f"{name}: {why}")
     return out
@@ -477,6 +524,11 @@ def split_context(context: str, max_tokens: int) -> List[str]:
 # The chain
 # --------------------------------------------------------------------------
 
+def check_cap(usd: float) -> None:
+    if not (math.isfinite(usd) and usd > 0):
+        raise ValueError(f"a cap must be a positive number of dollars, not {usd}")
+
+
 @dataclass
 class Job:
     ask: str
@@ -484,6 +536,7 @@ class Job:
     kind: str = "draft"
     checks: List[str] = field(default_factory=list)
     cap_usd: float = DEFAULT_CAP_USD
+    unsandboxed_checks: bool = False
     id: str = field(default_factory=lambda: dt.datetime.now().strftime("%m%d-%H%M-") + secrets.token_hex(3))
     outcome: str = ""         # accepted, dragon required, stopped
     accepted_by: str = ""
@@ -492,6 +545,9 @@ class Job:
     failures: List[str] = field(default_factory=list)
     steps: List[Step] = field(default_factory=list)
     dragon: Optional[dict] = None
+
+    def __post_init__(self) -> None:
+        check_cap(self.cap_usd)
 
     @property
     def spent_usd(self) -> float:
@@ -508,11 +564,18 @@ def _scout_draft(job: Job, caller: Caller) -> Tuple[str, Step]:
         if room > 0:
             parts = split_context(job.context, room)
     if len(parts) == 1:
-        return caller.call(RANKS[0], _DRAFT_SYSTEM, _ask_block(job.ask, job.context))
+        return caller.call(RANKS[0], _DRAFT_SYSTEM, _ask_block(job.ask, job.context), job.cap_usd)
     texts, total = [], None
     for i, part in enumerate(parts, 1):
         note = f"\n\nThe context is part {i} of {len(parts)}. Do the job for this part only."
-        text, step = caller.call(RANKS[0], _DRAFT_SYSTEM, _ask_block(job.ask + note, part))
+        try:
+            text, step = caller.call(RANKS[0], _DRAFT_SYSTEM, _ask_block(job.ask + note, part),
+                                     job.cap_usd - (total.cost_usd if total else 0))
+        except OverCap as e:
+            if total is None:
+                raise
+            total.outcome, total.error = "stop", str(e)
+            return "", total
         if total is None:
             total = step
         else:
@@ -531,15 +594,12 @@ def run_chain(job: Job, caller: Caller) -> Job:
     """Walk the ranks once, bottom to top. There is no setting that adds the dragon."""
     signoff = 2 if job.kind in MASTER_KINDS else 1
     for i, rank in enumerate(RANKS):
-        model = caller.board.newest(rank.family)
-        prompt = (_ask_block(job.ask, job.context) if i == 0
-                  else handoff(job.ask, job.context, job.answer, job.failures, job.reason))
-        size = estimate_tokens(prompt)
-        # Input alone, at the dearest way it can be billed. Output is not known yet.
-        if job.spent_usd + size * model.band(size)["cache_write_1h"] / 1e6 > job.cap_usd:
-            return _finish(job, "stopped", f"the next step ({rank.name}) could pass the ${job.cap_usd:g} cap")
-
-        text, step = _scout_draft(job, caller) if i == 0 else caller.call(rank, _REVIEW_SYSTEM, prompt)
+        try:
+            text, step = _scout_draft(job, caller) if i == 0 else caller.call(
+                rank, _REVIEW_SYSTEM, handoff(job.ask, job.context, job.answer, job.failures, job.reason),
+                job.cap_usd - job.spent_usd)
+        except OverCap as e:
+            return _finish(job, "stopped", f"${job.cap_usd:g} cap: {e}")
         job.steps.append(step)
         if step.outcome == "quota":
             step.why_next = "hit a usage limit"
@@ -559,7 +619,7 @@ def run_chain(job: Job, caller: Caller) -> Job:
             step.outcome = (verdict or "UNSURE").lower()
         job.reason = reason
         try:
-            job.failures = run_checks(job.answer, job.checks) if job.answer else []
+            job.failures = run_checks(job.answer, job.checks, job.unsandboxed_checks) if job.answer else []
         except CheckBroken as e:
             return _finish(job, "stopped", str(e))
 
@@ -592,31 +652,45 @@ def unlock_phrase(job_id: str) -> str:
     return f"unleash the dragon on {job_id}"
 
 
-def unleash(job: Job, caller: Caller, word: str, ref: str, *, job_dir: Path,
-            cap_usd: float = DRAGON_CAP_USD) -> Job:
+def ask_operator(job: Job, model: Model, cap_usd: float) -> str:
+    """Show the operator what they would unlock and read the phrase from their terminal."""
+    if not (sys.stdin.isatty() and sys.stderr.isatty()):
+        raise DragonLocked("locked. The operator has to type the words at a terminal; "
+                           "a script, a hook or an unattended lane cannot")
+    print(f"Job {job.id} ({job.kind}): {' '.join(job.ask.split())[:300]}\n"
+          f"Stuck because: {job.reason}\n"
+          f"One call to {model.id}, at most ${cap_usd:g}.\nType: {unlock_phrase(job.id)}", file=sys.stderr)
+    return input("> ")
+
+
+def unleash(job: Job, caller: Caller, *, job_dir: Path, cap_usd: float = DRAGON_CAP_USD,
+            ask: Callable[[Job, Model, float], str] = ask_operator) -> Job:
     """One call to the locked model, for one job that ended in "dragon required".
 
-    `word` must be the phrase for this very job. The unlock is spent before the
-    call, so a crash, a quota error or a second try cannot reuse it.
+    The operator types the phrase for this very job after seeing the job, the model and
+    the most it can cost. The call follows at once, on what they saw. The unlock is spent
+    before the call, so a crash, a quota error or a second try cannot reuse it.
     """
+    check_cap(cap_usd)
     if job.outcome != "dragon required":
         raise DragonLocked(f"job {job.id} ended as {job.outcome or 'unfinished'}, not as dragon required")
-    if " ".join(word.lower().split()) != unlock_phrase(job.id):
-        raise DragonLocked(f"locked. The operator has to say: {unlock_phrase(job.id)}")
+    if (job_dir / "dragon.spent").exists():
+        raise DragonLocked(f"the unlock for job {job.id} is already spent")
+    model = caller.board.newest(DRAGON.family)
     prompt = handoff(job.ask, job.context, job.answer, job.failures, job.reason)
-    size = estimate_tokens(prompt)
-    if size * caller.board.newest(DRAGON.family).band(size)["cache_write_1h"] / 1e6 > cap_usd:
-        raise DragonLocked(f"the prompt alone could pass the ${cap_usd:g} cap")
+    caller.output_room(model, _REVIEW_SYSTEM, prompt, cap_usd)  # refuse before asking, not after
+    if " ".join(ask(job, model, cap_usd).lower().split()) != unlock_phrase(job.id):
+        raise DragonLocked(f"locked. Those were not the words: {unlock_phrase(job.id)}")
     job_dir.mkdir(parents=True, exist_ok=True)
     try:
-        fd = os.open(job_dir / "dragon.spent", os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        fd = os.open(job_dir / "dragon.spent", os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
     except FileExistsError:
         raise DragonLocked(f"the unlock for job {job.id} is already spent") from None
-    job.dragon = {"word": word, "ref": ref, "at": _now()}
+    job.dragon = {"model": model.id, "cap_usd": cap_usd, "at": _now()}
     with os.fdopen(fd, "w", encoding="utf-8") as fh:
         json.dump(job.dragon, fh)
 
-    text, step = caller.call(DRAGON, _REVIEW_SYSTEM, prompt, unleashed=True)
+    text, step = caller.call(DRAGON, _REVIEW_SYSTEM, prompt, cap_usd, unleashed=True)
     job.steps.append(step)
     if step.outcome != "draft":
         return _finish(job, "stopped", f"dragon: {step.error}")
@@ -624,7 +698,8 @@ def unleash(job: Job, caller: Caller, word: str, ref: str, *, job_dir: Path,
     job.answer = answer or job.answer
     step.outcome = (verdict or "UNSURE").lower()
     try:
-        job.failures = run_checks(job.answer, job.checks) if job.answer else ["no answer"]
+        job.failures = (run_checks(job.answer, job.checks, job.unsandboxed_checks)
+                        if job.answer else ["no answer"])
     except CheckBroken as e:
         return _finish(job, "stopped", str(e))
     if step.outcome == "unsure" or job.failures:
@@ -645,7 +720,11 @@ def _now() -> str:
 def save_job(job: Job, root: Optional[Path] = None) -> Path:
     d = (root or home() / "jobs") / job.id
     d.mkdir(parents=True, exist_ok=True)
-    (d / "job.json").write_text(json.dumps(asdict(job), indent=2), encoding="utf-8")
+    d.chmod(0o700)  # the job file holds the ask, the context and the answer
+    fd, tmp = tempfile.mkstemp(dir=d)  # 0600
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        json.dump(asdict(job), fh, indent=2)
+    os.replace(tmp, d / "job.json")
     return d
 
 
@@ -746,7 +825,7 @@ def render(job: Job) -> str:
                    + (f"  -> {s.why_next}" if s.why_next else ""))
     out.append(f"  total ${job.spent_usd:.6f}")
     if job.outcome == "dragon required":
-        out.append(f"  The operator can say: {unlock_phrase(job.id)}")
+        out.append(f"  Locked. The operator can run: nougen chain unleash {job.id}")
     return "\n".join(out)
 
 
@@ -774,11 +853,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     r.add_argument("--check", action="append", default=[],
                    help="json[:keys], diff:<repo>, cites:<root> or cmd:<command using {draft}> (repeatable)")
     r.add_argument("--cap-usd", type=float, default=DEFAULT_CAP_USD)
+    r.add_argument("--unsandboxed-checks", action="store_true",
+                   help="Let a cmd check run with your own access when this machine has no sandbox")
     r.add_argument("--json", action="store_true")
     u = sub.add_parser("unleash", help="One locked-model call on a job that ended in dragon required")
     u.add_argument("job")
-    u.add_argument("--word", help="The operator's exact words (asked for at the terminal when left out)")
-    u.add_argument("--ref", help="Where the operator said it, e.g. a message id. Required with --word")
     u.add_argument("--cap-usd", type=float, default=DRAGON_CAP_USD)
     sub.add_parser("ranks", help="Show the ranks, their models and prices right now")
     a = p.parse_args(argv)
@@ -795,20 +874,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         if a.cmd == "run":
             ask = sys.stdin.read() if a.ask == "-" else a.ask
             ctx = "\n".join(f"--- {f} ---\n{Path(f).read_text(encoding='utf-8')}" for f in a.context)
-            job = run_chain(Job(ask, ctx, a.kind, a.check, a.cap_usd), Caller(load_board()))
+            job = run_chain(Job(ask, ctx, a.kind, a.check, a.cap_usd, a.unsandboxed_checks), Caller(load_board()))
             _record(job, job.steps)
         else:
             job = load_job(a.job)
             before = len(job.steps)
-            if a.word is None:
-                if not sys.stdin.isatty():
-                    raise DragonLocked("locked. Pass the operator's words with --word and --ref")
-                word, ref = input(f"Type: {unlock_phrase(job.id)}\n> "), "terminal"
-            elif not a.ref:
-                raise DragonLocked("--word needs --ref: where the operator said it")
-            else:
-                word, ref = a.word, a.ref
-            job = unleash(job, Caller(load_board()), word, ref, job_dir=home() / "jobs" / job.id, cap_usd=a.cap_usd)
+            job = unleash(job, Caller(load_board()), job_dir=home() / "jobs" / job.id, cap_usd=a.cap_usd)
             _record(job, job.steps[before:])
     except (RuntimeError, ValueError, OSError) as e:
         print(f"[chain] {e}", file=sys.stderr)
