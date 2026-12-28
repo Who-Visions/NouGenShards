@@ -39,6 +39,12 @@ def side(job: bench.BenchJob, done: chain.Job) -> dict:
             "totals": chain.totals(done.steps), "steps": [asdict(s) for s in done.steps]}
 
 
+def no_answer(done: chain.Job) -> str:
+    """The error, when a side ended because a model could not be reached. That says nothing about quality."""
+    last = done.steps[-1] if done.steps else None
+    return last.error if last and last.outcome in ("error", "stop", "quota", "locked") else ""
+
+
 def summed(rows: list, who: str) -> dict:
     t = {k: round(sum(r[who]["totals"][k] for r in rows), 6) for k in NUMBERS}
     t["grade"] = round(sum(r[who]["grade"] for r in rows) / len(rows), 3)
@@ -82,7 +88,7 @@ def main() -> int:
     p.add_argument("--no-trckr", action="store_true")
     a = p.parse_args()
     board = chain.load_board()
-    caller, rows, spent = chain.Caller(board), [], 0.0
+    caller, rows, spent, code = chain.Caller(board), [], 0.0, 0
     pick = set(a.only.split(",")) if a.only else None
     for job in [j for j in bench.jobs() if not pick or j.name in pick] * a.repeat:
         if spent >= a.cap_usd:
@@ -95,6 +101,13 @@ def main() -> int:
             why = "" if a.no_trckr else chain.log_trckr(done, done.steps)
             if why:
                 print(f"[chain-bench] Trckr not written: {why}", file=sys.stderr)
+        failed = {who: no_answer(done) for who, done in both.items() if no_answer(done)}
+        if failed:
+            # Leave the job out rather than grade it 0, and stop: the next call would fail the same way.
+            print(f"stopped at {job.name}, not counted: " + "; ".join(f"{w}: {e}" for w, e in failed.items()),
+                  file=sys.stderr)
+            code = 2
+            break
         rows.append({"job": job.name, "kind": job.kind, **{k: side(job, v) for k, v in both.items()}})
         # Written after every job, so a stop part way keeps what was paid for.
         Path(a.out).write_text(json.dumps({"prices": board.source, "prices_fetched_at": board.fetched_at,
@@ -102,7 +115,7 @@ def main() -> int:
         print(f"{job.name}: chain {rows[-1]['chain']['grade']} alone {rows[-1]['alone']['grade']}", file=sys.stderr)
     if rows:
         print(table(rows))
-    return 0
+    return code
 
 
 if __name__ == "__main__":

@@ -9,6 +9,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "evals" / "chain_bench"))
 import jobs as bench  # noqa: E402
+import run as bench_run  # noqa: E402
 
 from nougen_shards import chain  # noqa: E402
 
@@ -41,3 +42,28 @@ def test_grader(job):
     assert job.grade("```\n" + RIGHT[job.name] + "\n```") == 1.0
     assert job.grade("") == 0.0
     assert job.grade("I could not do it.") == 0.0
+
+
+def bench_with(monkeypatch, tmp_path, runner):
+    price = {"input": 1, "output": 1, "cache_read": 1, "cache_write_5m": 1, "cache_write_1h": 1}
+    board = chain.Board([{"model": f"claude-{r.family}-9", "bands": [price]} for r in chain.RANKS])
+    monkeypatch.setattr(chain, "load_board", lambda: board)
+    monkeypatch.setattr(chain, "Caller", lambda b, _real=chain.Caller: _real(b, runner))
+    out = tmp_path / "b.json"
+    monkeypatch.setattr(sys, "argv", ["run.py", "--out", str(out), "--no-trckr"])
+    return bench_run.main(), out
+
+
+def test_a_signed_out_client_stops_the_bench_and_is_not_graded(monkeypatch, tmp_path, capsys):
+    calls = []
+    code, out = bench_with(monkeypatch, tmp_path, lambda m, s, p: calls.append(m) or chain.Reply(
+        error="Failed to authenticate: run claude auth login"))
+    assert code == 2 and len(calls) == 2 and not out.exists()
+    said = capsys.readouterr()
+    assert "Failed to authenticate" in said.err and "0.00" not in said.out
+
+
+def test_a_wrong_answer_is_graded_not_skipped(monkeypatch, tmp_path):
+    code, out = bench_with(monkeypatch, tmp_path, lambda m, s, p: chain.Reply(
+        "VERDICT: CHANGES\nREASON: x\n=== ANSWER ===\n{}", "", [chain.Usage(m, 10, 0, 0, 0, 5)]))
+    assert code == 0 and len(json.loads(out.read_text())["rows"]) == len(bench.jobs())
