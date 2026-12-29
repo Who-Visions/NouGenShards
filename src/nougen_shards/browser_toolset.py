@@ -22,6 +22,8 @@ from pathlib import Path
 from typing import Any, Callable, Iterable, Optional, Protocol
 from urllib.parse import urlsplit
 
+from .approval_ledger import ApprovalLedger
+
 BROWSER = "browser"
 COMPUTER = "computer"
 TOOLSET_TYPES = {
@@ -307,8 +309,11 @@ class ToolsetRunner:
     audit: AuditLog = field(default_factory=AuditLog.from_env)
     pending: dict = field(default_factory=dict)
     confirm: Optional[Callable[[dict], bool]] = None
+    # Lasting record, on when NOUGEN_APPROVAL_LEDGER names a file; otherwise approvals live in memory only.
+    ledger: Optional[ApprovalLedger] = field(default_factory=ApprovalLedger.from_env)
 
     def __post_init__(self) -> None:
+        self._granted: dict = {}  # approval key -> ledger request id
         self.toolset = self.policy.toolset
         self.implemented = frozenset(self.driver.implemented())
 
@@ -350,8 +355,24 @@ class ToolsetRunner:
         """Record a human approval for a call that came back approval_required."""
         if key not in self.pending:
             raise ToolError("Error: unknown approval key.")
-        self.policy.approve(key)
-        del self.pending[key]
+        rid = self.pending.pop(key).get("request_id")
+        if rid:
+            self.approve_request(rid)
+        else:
+            self.policy.approve(key)
+
+    def approve_request(self, request_id: str, by: str = "") -> None:
+        """Approve by ledger id, which also works after a restart. A repeated reply is refused."""
+        row = self.ledger.get(request_id) if self.ledger else None
+        if not row or not self.ledger.decide(request_id, True, by):
+            state = self.ledger.answer(request_id) if self.ledger else "no approval ledger"
+            raise ToolError(f"Error: this approval cannot be used ({state}).")
+        self._granted[row["call_key"]] = request_id
+        self.policy.approve(row["call_key"])
+
+    def _open_request(self, key: str, member: str, page: str) -> str:
+        host = urlsplit(page).hostname or ""
+        return self.ledger.request(key, f"{member} on {host}" if host else member)
 
     def _run_one(self, block: dict) -> tuple[dict, bool]:
         member = block.get("name", "")
@@ -362,11 +383,17 @@ class ToolsetRunner:
         except Exception:
             page = ""
         decision = self.policy.decide(member, tool_input, page)
-        if decision.verdict == APPROVAL_REQUIRED and self.confirm is not None and self.confirm(
-            {"member": member, "page": page, "input": AuditLog.scrub(tool_input)}
-        ):
-            self.policy.approve(decision.approval_key)
-            decision = self.policy.decide(member, tool_input, page)
+        if decision.verdict == APPROVAL_REQUIRED and self.confirm is not None:
+            rid = self._open_request(decision.approval_key, member, page) if self.ledger else ""
+            said_yes = self.confirm({"member": member, "page": page, "input": AuditLog.scrub(tool_input)})
+            if said_yes and rid:
+                self.approve_request(rid)
+            elif said_yes:
+                self.policy.approve(decision.approval_key)
+            elif rid:
+                self.ledger.decide(rid, False)
+            if said_yes:
+                decision = self.policy.decide(member, tool_input, page)
         if decision.verdict == BLOCK:
             self.audit.record(self.toolset, member, tool_input, page, decision, "blocked")
             return self._result(tool_use_id, f"Error: {decision.reason}", is_error=True), False
@@ -374,6 +401,9 @@ class ToolsetRunner:
             self.pending[decision.approval_key] = {
                 "member": member, "page": page, "input": AuditLog.scrub(tool_input),
             }
+            if self.ledger and self.confirm is None:
+                self.pending[decision.approval_key]["request_id"] = self._open_request(
+                    decision.approval_key, member, page)
             self.audit.record(self.toolset, member, tool_input, page, decision, "awaiting_approval")
             return self._result(
                 tool_use_id,
@@ -381,6 +411,19 @@ class ToolsetRunner:
                 is_error=True,
             ), False
         self.policy.consume(decision.approval_key)
+        rid = self._granted.pop(decision.approval_key, None)
+        if rid and not self.ledger.claim(rid, decision.approval_key):
+            self.audit.record(self.toolset, member, tool_input, page, decision, "refused")
+            return self._result(
+                tool_use_id, f"Error: approval already used or expired ({self.ledger.answer(rid)}).", is_error=True,
+            ), False
+        result, ok = self._execute(tool_use_id, member, tool_input, page, decision)
+        if rid:
+            self.ledger.finish(rid, ok)
+        return result, ok
+
+    def _execute(self, tool_use_id: str, member: str, tool_input: dict, page: str,
+                 decision: Decision) -> tuple[dict, bool]:
         if member not in self.implemented:
             self.audit.record(self.toolset, member, tool_input, page, decision, "unimplemented")
             return self._result(
