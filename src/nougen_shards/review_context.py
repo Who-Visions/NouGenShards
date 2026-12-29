@@ -107,7 +107,9 @@ def enclosing(source: str, lines: Set[int], window: int, max_block: int) -> Tupl
         around = [(min([n.lineno] + [d.lineno for d in n.decorator_list]), n.end_lineno or n.lineno, n) for n in nodes]
         around = [x for x in around if x[0] <= ln <= x[1]]
         inner = min(around, key=lambda x: x[1] - x[0], default=None)
-        if inner is not None and not isinstance(inner[2], ast.ClassDef):
+        # A function that is all new has no earlier callers: a match would only share its name.
+        if inner is not None and not isinstance(inner[2], ast.ClassDef) and not lines.issuperset(
+                range(inner[0], inner[1] + 1)):
             names.add(inner[2].name)
         if inner is not None and inner[1] - inner[0] < max_block:
             ranges.append((inner[0], inner[1]))

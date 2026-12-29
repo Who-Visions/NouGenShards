@@ -62,7 +62,7 @@ def test_all_new_code_is_left_to_the_diff(repo):
     git(path, "commit", "-qm", "three")
     sha = git(path, "rev-parse", "HEAD")
     ev = rc.build(str(path), sha, git(path, "diff", base, sha, "--", "fresh.py"))
-    assert (ev.blocks, ev.callers, ev.dropped) == (0, 1, [])
+    assert (ev.blocks, ev.callers, ev.dropped) == (0, 0, [])
 
 
 def test_changed_lines_counts_removals_and_ignores_header_lookalikes():
