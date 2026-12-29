@@ -54,6 +54,17 @@ def test_reads_the_commit_not_the_working_tree(repo):
     assert "base = 3" in rc.build(str(path), sha, git(path, "diff", base, sha)).text
 
 
+def test_all_new_code_is_left_to_the_diff(repo):
+    path, _, base = repo
+    (path / "fresh.py").write_text("def total_new():\n    return 1\n", encoding="utf-8")
+    (path / "shop.py").write_text("from fresh import total_new\nprint(total_new())\n", encoding="utf-8")
+    git(path, "add", ".")
+    git(path, "commit", "-qm", "three")
+    sha = git(path, "rev-parse", "HEAD")
+    ev = rc.build(str(path), sha, git(path, "diff", base, sha, "--", "fresh.py"))
+    assert (ev.blocks, ev.callers, ev.dropped) == (0, 1, [])
+
+
 def test_changed_lines_counts_removals_and_ignores_header_lookalikes():
     diff = ("diff --git a/a.py b/a.py\n--- a/a.py\n+++ b/a.py\n@@ -1,3 +1,3 @@\n one\n-two\n+++ plus\n three\n"
             "@@ -9,2 +9,0 @@\n-x\n-y\ndiff --git a/b.py b/b.py\n--- a/b.py\n+++ /dev/null\n@@ -1 +0,0 @@\n-gone\n")

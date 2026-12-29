@@ -4,7 +4,8 @@ A reviewer handed only a diff has to guess, or explore, to learn what a changed 
 looks like whole and who calls it. This collects both up front, inside a character budget:
 
 1. for each changed Python file, the full function or class around every changed line;
-   other files get a window of lines around the change;
+   other files get a window of lines around the change; code that is all new is left to
+   the diff, which already shows it;
 2. for each changed Python function, the places that call it, in files the diff leaves alone.
 
 Idea: FlashCodeReview (arXiv 2612.45092) gathers evidence first and explores second.
@@ -165,6 +166,8 @@ def build(repo: str, sha: str, diff: str, budget: Optional[int] = None) -> Evide
             w, total = setting("NOUGEN_REVIEW_WINDOW_LINES"), len(source.splitlines())
             ranges = _merge([(max(1, n - w), min(total, n + w)) for n in lines])
         for a, b in ranges:
+            if lines.issuperset(range(a, b + 1)):
+                continue  # all new: the diff already shows every line of it
             ev.blocks += add(f"{path} lines {a}-{b}", _numbered(source, a, b))
     for name in sorted(names):
         hits = callers(repo, sha, name, set(changed), setting("NOUGEN_REVIEW_CALLERS"))
