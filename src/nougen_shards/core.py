@@ -2382,10 +2382,12 @@ def _temporal_decay(ts_str: Optional[str], now: datetime) -> float:
         return 1.0
 
 
-def _read_utility(raw) -> float:
-    """Stored helpfulness as ranking may use it: bounded, unless that part is off."""
-    from . import living_rank  # pylint: disable=import-outside-toplevel
-    return living_rank.bounded_utility(raw) if living_rank.on("utility") else raw
+def _read_utility(raw, shard_id=None, db_index=None) -> float:
+    """Usefulness as ranking may use it: real marks only, unless that part is off."""
+    from . import history, living_rank  # pylint: disable=import-outside-toplevel
+    if not living_rank.on("utility"):
+        return raw
+    return living_rank.usefulness(raw, history.mark_scores().get((db_index, shard_id)))
 
 
 def elevated_final_score(
@@ -2463,9 +2465,7 @@ def _process_fts_result(row, db_index, query_embedding, now: datetime):
     utility_base = float(item.get("utility_score") if item.get("utility_score") is not None else 1.0)
 
     # Compute elevated score component and decayed utility
-    from . import living_rank  # pylint: disable=import-outside-toplevel
-    if living_rank.on("utility"):
-        utility_base = living_rank.bounded_utility(utility_base)
+    utility_base = _read_utility(utility_base, item.get("id"), db_index)
     decayed_utility = utility_base * _temporal_decay(item.get("timestamp"), now)
 
     elevated_score = elevated_final_score(
@@ -3134,7 +3134,7 @@ def _keyword_retrieve(query: str, limit: int = 20, query_embedding: Optional[Lis
                                 sem_score = 0.0
                     likelihood = sem_score if query_embedding is not None else 0.5
 
-                    decayed_utility = _read_utility(item["utility_score"]) * _temporal_decay(item.get("timestamp"), query_now)
+                    decayed_utility = _read_utility(item["utility_score"], item["id"], i) * _temporal_decay(item.get("timestamp"), query_now)
                     item["final_score"] = (likelihood * 0.5) + (decayed_utility * 0.5)
                     db_rows.append(item)
                     db_hits += 1
@@ -3271,7 +3271,7 @@ def _keyword_retrieve(query: str, limit: int = 20, query_embedding: Optional[Lis
                         sim = sim_by_id[item["id"]]
                         item["_db_index"] = i
                         item["_fuzzy"] = True
-                        decayed_utility = _read_utility(item["utility_score"]) * _temporal_decay(item.get("timestamp"), query_now)
+                        decayed_utility = _read_utility(item["utility_score"], item["id"], i) * _temporal_decay(item.get("timestamp"), query_now)
                         item["final_score"] = (sim * 0.5) + (decayed_utility * 0.5) * sim
                         fuzzy.append(item)
                     # `IN (...)` does not preserve order; restore the ranking the
@@ -4088,7 +4088,7 @@ def _vector_retrieve(query_embedding: Optional[List[float]], limit: int = 20,
                 for idx in pool_idx:
                     if sem_scores[idx] <= -1e8:
                         continue
-                    decayed_utility = _read_utility(float(cache["util"][idx])) * _temporal_decay(cache["ts"][idx], query_now)
+                    decayed_utility = _read_utility(float(cache["util"][idx]), int(cache["ids"][idx]), i) * _temporal_decay(cache["ts"][idx], query_now)
                     scored.append((float(sem_scores[idx]) * WEIGHT_LIKELIHOOD
                                    + decayed_utility * WEIGHT_PRIOR, int(cache["ids"][idx]),
                                    float(sem_scores[idx])))
@@ -4103,7 +4103,7 @@ def _vector_retrieve(query_embedding: Optional[List[float]], limit: int = 20,
                         sem = float(np.dot(q_vec, emb_array)) if emb_array.shape[0] == qdim else 0.0
                     except Exception:  # pylint: disable=broad-except
                         sem = 0.0
-                    decayed_utility = _read_utility(utility) * _temporal_decay(ts, query_now)
+                    decayed_utility = _read_utility(utility, sid, i) * _temporal_decay(ts, query_now)
                     scored.append((sem * WEIGHT_LIKELIHOOD + decayed_utility * WEIGHT_PRIOR, sid, sem))
             elif cache and cache["dim"] not in (None, qdim):
                 logger.warning(
@@ -4311,7 +4311,7 @@ def reciprocal_rank_fusion(result_lists: List[List[dict]], k: int = 60,
     merge_now = datetime.now(timezone.utc)
     for key, item in item_map.items():
         consensus_score = rrf_scores[key]
-        decayed_utility = _read_utility(item.get("utility_score", 1.0)) * _temporal_decay(item.get("timestamp"), merge_now)
+        decayed_utility = _read_utility(item.get("utility_score", 1.0), item.get("id"), item.get("_db_index")) * _temporal_decay(item.get("timestamp"), merge_now)
         item["final_score"] = consensus_score * (0.7 + (decayed_utility * 0.3)) * recall_prior_multiplier(item)
         merged.append(item)
 
@@ -5353,6 +5353,9 @@ def mark_shard(shard_id: int, worked: bool, db_index: Optional[int] = None):
     return False
 
 
+DECAY_STOP = 0.01
+
+
 def decay_utility_scores(factor: float = 0.95):
     """
     Module 19: Stabilize Reasoning.
@@ -5379,7 +5382,9 @@ def decay_utility_scores(factor: float = 0.95):
             # init_db() is idempotent and guarded per process.
             init_db(i)
             conn = get_connection(i)
-            conn.execute("UPDATE shards SET utility_score = utility_score * ?", (factor,))
+            # Stop well above living_rank.SUPPRESSED, or years of decay would read as "forgotten".
+            conn.execute("UPDATE shards SET utility_score = utility_score * ? WHERE utility_score > ?",
+                         (factor, DECAY_STOP))
             conn.commit()
         except (sqlite3.DatabaseError, OSError) as exc:
             _note_retrieval_db_failure(i, exc)
