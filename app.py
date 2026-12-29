@@ -141,7 +141,7 @@ def recall_memory(query: str, limit: int = 5) -> list:
     # should not get a narrower corpus than the local CLI.
     sweep_report: dict = {}
     results = federated_retrieve(query, limit=max(1, min(limit, 20)),
-                                 sweep_report=sweep_report)
+                                 sweep_report=sweep_report, domain_key=_NODE_RECALL_DOMAIN)
     out = [_slim_shard(r) for r in results]
     # Same coverage trailer POST /search appends, for the same reason: this is
     # the lane the fleet's connectors actually recall through, and an empty
@@ -2199,6 +2199,15 @@ def _env_num(name: str, default: float) -> float:
 # extra caller may wait for a slot before it is served from the fast local lane
 # (NOUGEN_SEARCH_QUEUE_S, default 1.5).
 _SEARCH_SLOTS = threading.BoundedSemaphore(max(1, int(_env_num("NOUGEN_SEARCH_CONCURRENCY", 3))))
+# Fast callers never queue, but a fuzzy scan is a full-table read per missed DB, so only this many
+# of them may run one at a time. The rest still answer at once from the keyword index.
+_FAST_FUZZY_SLOTS = threading.BoundedSemaphore(max(1, int(_env_num("NOUGEN_SEARCH_CONCURRENCY", 3))))
+
+
+#: Node recall asks for the whole brain by name. Without it core.retrieve takes a domain from the
+#: server's working directory, which says nothing about the caller, and then searches twice
+#: (scoped plus whole brain). WhoArt 2026-12-29: median 1.28 s against 0.39 s for one pass.
+_NODE_RECALL_DOMAIN = "*"
 
 
 def _search_queue_s() -> float:
@@ -2234,20 +2243,21 @@ def _recall_busy_response(exc):
     )
 
 
-def _release_slot_when_done(lane_futs: list) -> None:
+def _release_slot_when_done(lane_futs: list, slots=None) -> None:
     """Free the admission slot once every lane future it admitted has finished.
 
     federated_retrieve returns at the deadline while stragglers keep running on the shared
     pool; releasing on return would admit another full recall on top of their disk work.
     With no futures to wait on, release at once.
     """
+    slots = slots or _SEARCH_SLOTS
     if not lane_futs:
-        _SEARCH_SLOTS.release()
+        slots.release()
         return
 
     def _wait_then_release():
         concurrent.futures.wait(lane_futs)
-        _SEARCH_SLOTS.release()
+        slots.release()
 
     threading.Thread(target=_wait_then_release, name="search-slot-release", daemon=True).start()
 
@@ -2295,18 +2305,35 @@ def _search_admitted(req: SearchRequest, response: Response):
     # the result set down to a handful of in-era rows.
     fetch = min(limit * 5, 250) if bounded else limit
     sweep_report: dict = {}
+    # A fast caller runs the local keyword index only, so it neither waits for nor holds a
+    # full-recall slot. It used to queue for one, and every prompt's hook recall sat behind the
+    # full search of the same prompt (WhoArt 2026-12-29: median 0.34 s alone, 2.20 s beside one,
+    # over the hook's budget).
     # Admission control: a full recall fans out to every grid DB on two lanes, so N concurrent
     # recalls are ~18N SQLite scans on one disk. Recall hooks fire one per prompt from every
     # session; on WhoArt (2026-11-13) a dozen stacked up and EVERY call missed the 20s deadline.
     # Over the cap, answer from the local keyword lane at once (still 200, still marked degraded)
     # instead of joining a queue that can only make everyone late.
-    admitted = _SEARCH_SLOTS.acquire(timeout=_search_queue_s())
-    if not admitted:
-        response.headers["X-NouGen-Busy"] = "1"
+    fast = bool(req.fast)
+    fuzzy_slot = False
+    if fast:
+        # Peek without keeping it: a full node still sheds fuzzy table scans.
+        node_full = not _SEARCH_SLOTS.acquire(blocking=False)
+        if not node_full:
+            _SEARCH_SLOTS.release()
+        admitted = False
+        fuzzy_slot = bool(req.fuzzy) and not node_full and _FAST_FUZZY_SLOTS.acquire(blocking=False)
+        no_fuzzy = not fuzzy_slot
+    else:
+        admitted = _SEARCH_SLOTS.acquire(timeout=_search_queue_s())
+        node_full = not admitted
+        if node_full:
+            response.headers["X-NouGen-Busy"] = "1"
+        no_fuzzy = (not req.fuzzy) or node_full
     # Overflow callers take the keyword lane with fuzzy scans off too: fuzzy is a full-table
     # scan per missed DB, which is exactly the load admission control exists to shed.
-    _no_fuzzy_token = core.NO_FUZZY.set((not req.fuzzy) or not admitted)
-    _fast_token = core.FAST_LOCAL.set(bool(req.fast) or not admitted)
+    _no_fuzzy_token = core.NO_FUZZY.set(no_fuzzy)
+    _fast_token = core.FAST_LOCAL.set(fast or node_full)
     lane_futs: list = []
     try:
         # Federated, not core.retrieve: a remote caller must see the same corpus a
@@ -2317,7 +2344,7 @@ def _search_admitted(req: SearchRequest, response: Response):
         # federated_retrieve degrades every remote lane independently, so this
         # cannot fail worse than the local-only path did.
         results = federated_retrieve(req.query, limit=fetch, sweep_report=sweep_report,
-                                     lane_futures=lane_futs)
+                                     lane_futures=lane_futs, domain_key=_NODE_RECALL_DOMAIN)
     except Exception:
         logger.exception("search: full retrieve failed, falling back to keyword-only")
         try:
@@ -2330,6 +2357,8 @@ def _search_admitted(req: SearchRequest, response: Response):
         core.FAST_LOCAL.reset(_fast_token)
         if admitted:
             _release_slot_when_done(lane_futs)
+        if fuzzy_slot:
+            _release_slot_when_done(lane_futs, _FAST_FUZZY_SLOTS)
 
     if bounded:
         results, held_back = _era_filter(results, req.since, req.until)
