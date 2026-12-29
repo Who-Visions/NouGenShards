@@ -23,7 +23,7 @@ def shard(tmp_path, monkeypatch):
 
 
 def test_exact_then_moved_then_lost(shard, tmp_path):
-    f, ref = tmp_path / "notes.txt", shard("Dave shoots with a 35mm lens.")
+    f, ref = tmp_path / "notes.txt", shard("The operator shoots with a 35mm lens.")
     f.write_text(TEXT, encoding="utf-8")
     sp.pin(ref, str(f), QUOTE)
     assert [(x["state"], x["quote"]) for x in sp.sources(ref)] == [(sp.EXACT, QUOTE)]

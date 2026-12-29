@@ -78,32 +78,73 @@ def runner(ledger, driver, **kw):
     return bt.ToolsetRunner(driver, bt.ScopePolicy(), bt.AuditLog(None), ledger=ledger, **kw)
 
 
-def test_runner_approval_survives_a_restart_and_runs_once(ledger):
-    first = Driver()
-    r = runner(ledger, first)
+def test_runner_runs_an_approved_call_once_and_records_it(ledger):
+    d = Driver()
+    r = runner(ledger, d)
     assert "approval_required" in r.run_batch([BLOCK])[0]["content"]
-    rid = next(iter(r.pending.values()))["request_id"]
-    assert "4242" not in ledger.get(rid)["label"]
-    again = Driver()
-    r2 = runner(ledger, again)
-    r2.approve_request(rid)
-    assert not r2.run_batch([BLOCK])[0].get("is_error")
-    assert ledger.get(rid)["state"] == DONE
-    with pytest.raises(bt.ToolError, match="run once"):
-        r2.approve_request(rid)
-    assert r2.run_batch([BLOCK])[0]["is_error"] and (first.calls, again.calls) == (0, 1)
+    key, info = next(iter(r.pending.items()))
+    assert "4242" not in ledger.get(info["request_id"])["label"]
+    r.approve_pending(key)
+    assert not r.run_batch([BLOCK])[0].get("is_error")
+    assert ledger.get(info["request_id"])["state"] == DONE
+    assert r.run_batch([BLOCK])[0]["is_error"] and d.calls == 1
 
 
-def test_two_runners_cannot_both_spend_one_approval(ledger):
-    a, b = Driver(), Driver()
-    ra, rb = runner(ledger, a), runner(ledger, b)
+def test_a_new_session_cannot_use_an_old_approval(ledger):
+    """Same URL, same click, but the reference may be another control now."""
+    old, new = Driver(), Driver()
+    ra, rb = runner(ledger, old), runner(ledger, new)
     ra.run_batch([BLOCK])
     key, info = next(iter(ra.pending.items()))
     ra.approve_pending(key)
     rb._granted[key] = info["request_id"]
     rb.policy.approve(key)
+    assert "already used or expired" in rb.run_batch([BLOCK])[0]["content"] and new.calls == 0
+    assert ledger.answer(info["request_id"]) == "not run yet: approved"
     ra.run_batch([BLOCK])
-    assert "already used" in rb.run_batch([BLOCK])[0]["content"] and (a.calls, b.calls) == (1, 0)
+    assert old.calls == 1
+
+
+def test_an_approval_the_record_never_saw_is_refused(ledger):
+    d = Driver()
+    r = runner(ledger, d)
+    r.run_batch([BLOCK])
+    r.policy.approve(next(iter(r.pending)))
+    assert "no record" in r.run_batch([BLOCK])[0]["content"] and d.calls == 0
+
+
+def test_a_late_yes_is_refused(tmp_path):
+    d = Driver()
+    r = runner(ApprovalLedger(tmp_path / "late.db", ttl_s=-1), d, confirm=lambda _: True)
+    assert "cannot be used" in r.run_batch([BLOCK])[0]["content"] and d.calls == 0
+
+
+def test_auto_allowed_calls_need_no_approval_record(ledger):
+    d = Driver()
+    r = bt.ToolsetRunner(d, bt.ScopePolicy(auto_allow=["left_click"]), bt.AuditLog(None), ledger=ledger)
+    assert not r.run_batch([BLOCK])[0].get("is_error") and d.calls == 1
+
+
+@pytest.mark.parametrize("with_ledger", [True, False])
+def test_two_batches_at_once_share_no_approval(ledger, with_ledger):
+    d = Driver()
+    r = runner(ledger if with_ledger else None, d)
+    r.run_batch([BLOCK])
+    r.approve_pending(next(iter(r.pending)))
+    real, both = r.policy.decide, threading.Barrier(2)
+
+    def decide(*a):
+        got = real(*a)
+        try:
+            both.wait(timeout=0.5)  # without the lock, both threads meet here holding an ALLOW
+        except threading.BrokenBarrierError:
+            pass
+        return got
+    r.policy.decide = decide
+    ts = [threading.Thread(target=r.run_batch, args=([BLOCK],)) for _ in range(2)]
+    [t.start() for t in ts]
+    [t.join() for t in ts]
+    assert d.calls == 1
 
 
 def test_error_and_crash_are_told_apart(ledger):

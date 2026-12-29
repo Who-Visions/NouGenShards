@@ -42,6 +42,29 @@ def test_secret_files_are_named_but_never_read(repo):
     assert "hunter2" not in ev.text and any(".env" in d for d in ev.dropped)
 
 
+def test_a_secret_file_is_not_searched_for_callers_either(repo):
+    path, _, base = repo
+    (path / ".env.py").write_text("KEY = price('sentinel')\n", encoding="utf-8")
+    (path / "lib.py").write_text((path / "lib.py").read_text(encoding="utf-8").replace("base = 3", "base = 4"), encoding="utf-8")
+    git(path, "add", "-f", ".")
+    git(path, "commit", "-qm", "three")
+    sha = git(path, "rev-parse", "HEAD")
+    ev = rc.build(str(path), sha, git(path, "diff", base, sha, "--", "lib.py"))
+    assert ev.callers == 1 and "shop.py:5" in ev.text and "sentinel" not in ev.text
+
+
+def test_key_shapes_are_redacted(repo):
+    path, _, base = repo
+    key = "ghp_" + "a1B2" * 9
+    (path / "shop.py").write_text(f"def total(x):\n    k = '{key}'\n    return x + 2\n", encoding="utf-8")
+    git(path, "commit", "-qam", "k")
+    (path / "shop.py").write_text(f"def total(x):\n    k = '{key}'\n    return x + 3\n", encoding="utf-8")
+    git(path, "commit", "-qam", "k2")
+    sha = git(path, "rev-parse", "HEAD")
+    ev = rc.build(str(path), sha, git(path, "diff", "HEAD~1", sha))
+    assert "return x + 3" in ev.text and key not in ev.text
+
+
 def test_what_does_not_fit_is_listed(repo):
     path, base, sha = repo
     ev = rc.build(str(path), sha, git(path, "diff", base, sha), budget=10)

@@ -1,8 +1,8 @@
 """One approval, one execution, and a record both sides can read afterwards.
 
-``browser_toolset`` already ties an approval to the exact call, but keeps it in memory: a
-restart forgets it, and a repeated reply cannot be told from a new one. This keeps each
-request as a row that only moves forward:
+``browser_toolset`` already ties an approval to the exact call, but keeps it in memory, so
+after a crash nobody can say whether the action ran. This keeps each request as a row that
+only moves forward:
 
     waiting -> approved -> running -> done | failed
     waiting -> denied
@@ -11,6 +11,9 @@ request as a row that only moves forward:
 * ``claim`` is one conditional UPDATE, so of two processes holding one approval one runs it.
 * A row left in ``running`` means the process died mid-call. It is reported as unknown and
   never retried here: the action may have happened.
+
+The record outlives a restart; permission does not have to. The caller chooses what goes in
+``call_key``, and a browser runner puts its own session in, so a new session asks again.
 
 Calls are stored as a hash and a short label, never their input.
 Idea: arXiv 2612.44732, repeated and misapplied approvals in twelve agent frameworks.

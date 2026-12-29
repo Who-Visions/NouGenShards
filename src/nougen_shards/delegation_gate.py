@@ -116,13 +116,16 @@ def plan(part_seconds: Sequence[float], part_tokens: int = 0, shared_tokens: int
                "there is only one part" if n < 2 else "this machine or its settings allow one helper at most")
         return Plan(pid, SOLO, why, 0, solo_s, solo_s, solo_tokens, solo_tokens, 0.0, 0)
     ratio, runs = correction()
-    best = None
+    best, spare = None, None  # the fastest width within the token limit, and the fastest of all
     for width in range(2, min(cap, n) + 1):
         raw = setting("NOUGEN_DELEGATE_STARTUP_S") + _longest(parts, width) + width * setting("NOUGEN_DELEGATE_MERGE_S")
         tokens = int(width * (shared_tokens + setting("NOUGEN_DELEGATE_RETURN_TOKENS")) + n * part_tokens)
-        if best is None or raw < best[1]:
+        fits = not solo_tokens or tokens <= solo_tokens * setting("NOUGEN_DELEGATE_MAX_TOKEN_GROWTH")
+        if spare is None or raw < spare[1]:
+            spare = (width, raw, tokens)
+        if fits and (best is None or raw < best[1]):
             best = (width, raw, tokens)
-    width, raw, tokens = best
+    width, raw, tokens = best or spare
     helpers_s = raw * ratio
     saving = 1 - helpers_s / solo_s if solo_s else 0.0
     growth = tokens / solo_tokens if solo_tokens else 1.0

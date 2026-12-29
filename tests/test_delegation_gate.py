@@ -25,9 +25,15 @@ def test_one_long_part_hides_behind_nothing():
     assert dg.plan([1000, 5, 5]).choice == dg.SOLO
 
 
-def test_heavy_shared_background_stays_solo():
+def test_heavy_shared_background_stays_solo(monkeypatch):
+    monkeypatch.setenv("NOUGEN_DELEGATE_MAX_TOKEN_GROWTH", "1.5")
     p = dg.plan([600, 600, 600], part_tokens=1_000, shared_tokens=100_000)
     assert p.choice == dg.SOLO and "tokens" in p.why
+
+
+def test_a_width_over_the_token_limit_does_not_hide_one_within_it():
+    p = dg.plan([600, 600, 600], part_tokens=1_000, shared_tokens=3_000)
+    assert (p.choice, p.helpers) == (dg.HELPERS, 2) and p.helpers_tokens <= 2 * p.solo_tokens
 
 
 def test_cap_is_respected(monkeypatch):

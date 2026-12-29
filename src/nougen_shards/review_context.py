@@ -24,6 +24,8 @@ import sys
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Set, Tuple
 
+from .brain_scan.redaction import redact_content
+
 _FALLBACKS = {"NOUGEN_REVIEW_CONTEXT_CHARS": 60_000, "NOUGEN_REVIEW_WINDOW_LINES": 20,
               "NOUGEN_REVIEW_CALLERS": 6, "NOUGEN_REVIEW_BLOCK_LINES": 160}
 _HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
@@ -122,11 +124,19 @@ def _numbered(source: str, a: int, b: int) -> str:
     return "\n".join(f"{i:5} {text}" for i, text in enumerate(source.splitlines()[a - 1:b], a))
 
 
-def callers(repo: str, sha: str, name: str, skip: Set[str], limit: int) -> List[str]:
-    """``path:line: text`` for calls to ``name`` outside the changed files."""
-    if name.startswith("__") or limit <= 0:
+def secret_paths(repo: str, sha: str) -> Optional[List[str]]:
+    """Files in the commit whose names say they may hold secrets. None when the tree cannot be listed."""
+    out = _git(repo, "ls-tree", "-r", "--name-only", "-z", "--full-tree", sha)
+    return None if out is None else [p for p in out.split("\0") if p and _SECRET_FILE.search(p)]
+
+
+def callers(repo: str, sha: str, name: str, skip: Set[str], limit: int, secret: Optional[List[str]] = None) -> List[str]:
+    """``path:line: text`` for calls to ``name`` outside the changed files. Never searches a secret file."""
+    secret = secret_paths(repo, sha) if secret is None else secret
+    if name.startswith("__") or limit <= 0 or secret is None:
         return []
-    out = _git(repo, "grep", "-nIE", rf"(^|[^A-Za-z0-9_]){re.escape(name)}\(", sha, "--", "*.py")
+    out = _git(repo, "grep", "-nIE", "--full-name", rf"(^|[^A-Za-z0-9_]){re.escape(name)}\(", sha, "--", ":(top)*.py",
+               *[f":(top,exclude,literal){p}" for p in secret if p.endswith(".py")])
     hits = []
     for raw in (out or "").splitlines():
         path, _, rest = raw[len(sha) + 1:].partition(":")
@@ -171,13 +181,14 @@ def build(repo: str, sha: str, diff: str, budget: Optional[int] = None) -> Evide
             if lines.issuperset(range(a, b + 1)):
                 continue  # all new: the diff already shows every line of it
             ev.blocks += add(f"{path} lines {a}-{b}", _numbered(source, a, b))
-    for name in sorted(names):
-        hits = callers(repo, sha, name, set(changed), setting("NOUGEN_REVIEW_CALLERS"))
+    secret = secret_paths(repo, sha)
+    for name in sorted(names) if secret is not None else ():
+        hits = callers(repo, sha, name, set(changed), setting("NOUGEN_REVIEW_CALLERS"), secret)
         if hits and add(f"calls to {name}() in unchanged files", "\n".join(hits)):
             ev.callers += len(hits)
     if ev.dropped:
         parts.append("--- NOT INCLUDED, read these yourself if they matter\n" + "\n".join(ev.dropped) + "\n")
-    ev.text = "\n".join(parts)
+    ev.text = redact_content("\n".join(parts))  # known key shapes only: not a promise that none is left
     return ev
 
 

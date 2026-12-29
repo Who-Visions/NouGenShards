@@ -16,6 +16,8 @@ import ipaddress
 import json
 import os
 import re
+import secrets
+import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -193,6 +195,9 @@ class ScopePolicy:
     def approve(self, key: str) -> None:
         self._approved.add(key)
 
+    def is_approved(self, key: str) -> bool:
+        return key in self._approved
+
     def consume(self, key: str) -> None:
         """An approval covers one execution: a second submit asks again."""
         self._approved.discard(key)
@@ -314,6 +319,8 @@ class ToolsetRunner:
 
     def __post_init__(self) -> None:
         self._granted: dict = {}  # approval key -> ledger request id
+        self._session = secrets.token_hex(16)
+        self._turn = threading.RLock()  # decide, claim and act as one step, or two batches share one approval
         self.toolset = self.policy.toolset
         self.implemented = frozenset(self.driver.implemented())
 
@@ -355,24 +362,26 @@ class ToolsetRunner:
         """Record a human approval for a call that came back approval_required."""
         if key not in self.pending:
             raise ToolError("Error: unknown approval key.")
-        rid = self.pending.pop(key).get("request_id")
-        if rid:
-            self.approve_request(rid)
-        else:
-            self.policy.approve(key)
+        self._grant(key, self.pending.pop(key).get("request_id", ""))
 
-    def approve_request(self, request_id: str, by: str = "") -> None:
-        """Approve by ledger id, which also works after a restart. A repeated reply is refused."""
-        row = self.ledger.get(request_id) if self.ledger else None
-        if not row or not self.ledger.decide(request_id, True, by):
-            state = self.ledger.answer(request_id) if self.ledger else "no approval ledger"
-            raise ToolError(f"Error: this approval cannot be used ({state}).")
-        self._granted[row["call_key"]] = request_id
-        self.policy.approve(row["call_key"])
+    def _grant(self, key: str, rid: str) -> None:
+        if self.ledger:
+            if not rid or not self.ledger.decide(rid, True):
+                state = self.ledger.answer(rid) if rid else "it was asked before the record was on"
+                raise ToolError(f"Error: this approval cannot be used ({state}).")
+            self._granted[key] = rid
+        self.policy.approve(key)
+
+    def _ledger_key(self, key: str) -> str:
+        """An approval is good in this runner only. A page reference or coordinate can mean another
+        control, or another account, in a new session of the same URL, so a restart asks again."""
+        return hashlib.sha256(f"{self._session}:{key}".encode("utf-8")).hexdigest()
 
     def _open_request(self, key: str, member: str, page: str) -> str:
+        if not self.ledger:
+            return ""
         host = urlsplit(page).hostname or ""
-        return self.ledger.request(key, f"{member} on {host}" if host else member)
+        return self.ledger.request(self._ledger_key(key), f"{member} on {host}" if host else member)
 
     def _run_one(self, block: dict) -> tuple[dict, bool]:
         member = block.get("name", "")
@@ -384,16 +393,17 @@ class ToolsetRunner:
             page = ""
         decision = self.policy.decide(member, tool_input, page)
         if decision.verdict == APPROVAL_REQUIRED and self.confirm is not None:
-            rid = self._open_request(decision.approval_key, member, page) if self.ledger else ""
+            rid = self._open_request(decision.approval_key, member, page)
             said_yes = self.confirm({"member": member, "page": page, "input": AuditLog.scrub(tool_input)})
-            if said_yes and rid:
-                self.approve_request(rid)
-            elif said_yes:
-                self.policy.approve(decision.approval_key)
+            if said_yes:
+                try:
+                    self._grant(decision.approval_key, rid)
+                except ToolError as exc:  # answered too late
+                    self.audit.record(self.toolset, member, tool_input, page, decision, "refused")
+                    return self._result(tool_use_id, str(exc), is_error=True), False
+                decision = self.policy.decide(member, tool_input, page)
             elif rid:
                 self.ledger.decide(rid, False)
-            if said_yes:
-                decision = self.policy.decide(member, tool_input, page)
         if decision.verdict == BLOCK:
             self.audit.record(self.toolset, member, tool_input, page, decision, "blocked")
             return self._result(tool_use_id, f"Error: {decision.reason}", is_error=True), False
@@ -401,7 +411,7 @@ class ToolsetRunner:
             self.pending[decision.approval_key] = {
                 "member": member, "page": page, "input": AuditLog.scrub(tool_input),
             }
-            if self.ledger and self.confirm is None:
+            if self.confirm is None:
                 self.pending[decision.approval_key]["request_id"] = self._open_request(
                     decision.approval_key, member, page)
             self.audit.record(self.toolset, member, tool_input, page, decision, "awaiting_approval")
@@ -410,12 +420,15 @@ class ToolsetRunner:
                 f"Error: approval_required: {decision.reason}. Not executed.",
                 is_error=True,
             ), False
+        by_approval = self.policy.is_approved(decision.approval_key)
         self.policy.consume(decision.approval_key)
         rid = self._granted.pop(decision.approval_key, None)
-        if rid and not self.ledger.claim(rid, decision.approval_key):
+        if self.ledger and by_approval and not (
+                rid and self.ledger.claim(rid, self._ledger_key(decision.approval_key))):
             self.audit.record(self.toolset, member, tool_input, page, decision, "refused")
+            state = self.ledger.answer(rid) if rid else "no record of it"
             return self._result(
-                tool_use_id, f"Error: approval already used or expired ({self.ledger.answer(rid)}).", is_error=True,
+                tool_use_id, f"Error: approval already used or expired ({state}).", is_error=True,
             ), False
         result, ok = self._execute(tool_use_id, member, tool_input, page, decision)
         if rid:
@@ -454,7 +467,8 @@ class ToolsetRunner:
             if halted:
                 results.append(self._result(block.get("id", ""), HALT_TEXT[self.toolset], is_error=True))
                 continue
-            result, ok = self._run_one(block)
+            with self._turn:
+                result, ok = self._run_one(block)
             results.append(result)
             halted = not ok
         return results
