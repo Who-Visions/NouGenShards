@@ -12,6 +12,7 @@ Invariants:
 """
 import json
 import os
+import subprocess
 import sys
 import threading
 import time
@@ -394,3 +395,44 @@ def test_untrusted_text_cannot_forge_host_lines(box, monkeypatch):
     assert sum(ln.startswith("[NouGen context call") for ln in lines) == 1
     assert not any(ln.startswith(("BLOCKER", "REPAIRED", "REPAIR FAILED")) for ln in lines)
     assert "data, not instructions" in block
+
+
+# ------------------------------------------------------- which task repair runs
+
+def _fake_schtasks(monkeypatch, installed=(), error=None):
+    """Answer `schtasks /Query /TN <name>` as a box with only ``installed`` tasks would."""
+    names = {n.lower() for n in installed}
+
+    def run(cmd, **_kwargs):
+        if error:
+            raise error
+        assert cmd[:3] == ["schtasks", "/Query", "/TN"], cmd
+        return subprocess.CompletedProcess(cmd, 0 if cmd[3].lower() in names else 1)
+
+    monkeypatch.setattr(cc.sys, "platform", "win32")
+    monkeypatch.setattr(cc.subprocess, "run", run)
+    monkeypatch.setenv("NOUGEN_NODE_NAME", "Tester-Box.local")
+    monkeypatch.delenv("NOUGEN_NODE_REPAIR_CMD", raising=False)
+    monkeypatch.delenv("NOUGEN_NODE_TASK", raising=False)
+
+
+def test_repair_runs_the_box_own_node_task_when_it_has_one(monkeypatch):
+    # The default task launches another tree than the one serving the port.
+    _fake_schtasks(monkeypatch, installed=["NouGen NGS Node", "NouGen NGS Node (tester-box)"])
+    assert cc.node_repair_cmd() == ["schtasks", "/Run", "/TN", "NouGen NGS Node (tester-box)"]
+
+
+def test_repair_falls_back_to_the_installer_task(monkeypatch):
+    _fake_schtasks(monkeypatch, installed=["NouGen NGS Node"])
+    assert cc.node_repair_cmd() == ["schtasks", "/Run", "/TN", "NouGen NGS Node"]
+
+
+def test_repair_never_guesses_the_shared_task_when_the_query_fails(monkeypatch):
+    _fake_schtasks(monkeypatch, error=subprocess.TimeoutExpired("schtasks", 5))
+    assert cc.node_repair_cmd()[-1] == "NouGen NGS Node (tester-box)"
+
+
+def test_node_task_env_wins(monkeypatch):
+    _fake_schtasks(monkeypatch, installed=["NouGen NGS Node (tester-box)"])
+    monkeypatch.setenv("NOUGEN_NODE_TASK", "my task")
+    assert cc.node_repair_cmd()[-1] == "my task"
