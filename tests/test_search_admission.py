@@ -306,7 +306,10 @@ def test_only_so_many_fast_searches_may_fuzzy_scan(monkeypatch):
             lane_futures.append(straggler)
         return []
     monkeypatch.setattr(node, "federated_retrieve", fake_fed)
-    ask = lambda: c.post("/search", json={"query": "x", "fast": True}, headers={"X-NGS-Token": "tok"})
+
+    def ask():
+        return c.post("/search", json={"query": "x", "fast": True}, headers={"X-NGS-Token": "tok"})
+
     try:
         assert ask().status_code == 200
         assert ask().status_code == 200
