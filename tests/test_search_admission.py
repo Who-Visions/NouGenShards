@@ -286,3 +286,37 @@ def test_node_recall_is_not_scoped_to_the_server_working_directory(monkeypatch):
     c.post("/search", json={"query": "x"}, headers={"X-NGS-Token": "tok"})
     node.recall_memory.fn("x")
     assert domains == ["*", "*"]
+
+
+def test_only_so_many_fast_searches_may_fuzzy_scan(monkeypatch):
+    """Fast callers never queue, so without their own cap a burst would stack one full-table fuzzy
+    scan per caller. The slot is held until the lanes it started have really finished."""
+    import concurrent.futures
+    import threading
+    import time
+    node, c = _client(monkeypatch, [])
+    from nougen_shards import core
+    monkeypatch.setattr(node, "_FAST_FUZZY_SLOTS", threading.BoundedSemaphore(1))
+    straggler = concurrent.futures.Future()
+    no_fuzzy = []
+
+    def fake_fed(query, limit=3, lane_futures=None, **kw):
+        no_fuzzy.append(core.NO_FUZZY.get())
+        if len(no_fuzzy) == 1:
+            lane_futures.append(straggler)
+        return []
+    monkeypatch.setattr(node, "federated_retrieve", fake_fed)
+    ask = lambda: c.post("/search", json={"query": "x", "fast": True}, headers={"X-NGS-Token": "tok"})
+    try:
+        assert ask().status_code == 200
+        assert ask().status_code == 200
+        assert no_fuzzy == [False, True]  # the first still has a lane running
+    finally:
+        straggler.set_result([])
+    for _ in range(100):
+        if node._FAST_FUZZY_SLOTS.acquire(blocking=False):
+            node._FAST_FUZZY_SLOTS.release()
+            break
+        time.sleep(0.02)
+    ask()
+    assert no_fuzzy[-1] is False
