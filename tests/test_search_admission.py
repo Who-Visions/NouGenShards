@@ -219,3 +219,70 @@ def test_mcp_recall_memory_holds_admission_until_straggler_lane_finishes(monkeyp
         if not straggler.done():
             straggler.set_result([])
         core.reset_search_admission()
+
+
+def _hold_every_slot(node):
+    held = 0
+    while node._SEARCH_SLOTS.acquire(blocking=False):
+        held += 1
+    return held
+
+
+def test_fast_search_does_not_wait_for_a_full_recall_slot(monkeypatch):
+    """A fast caller runs no vector lane and no remote vaults, so it must not queue for the slot a
+    full recall holds: with one slot, every prompt's fast recall waited out the whole queue window."""
+    import time
+    fuzzy_seen, seen = [], []
+    node, c = _client(monkeypatch, seen)
+    from nougen_shards import core
+
+    def fake_fed(query, limit=3, sweep_report=None, **kw):
+        seen.append(core.FAST_LOCAL.get())
+        fuzzy_seen.append(core.NO_FUZZY.get())
+        return []
+    monkeypatch.setattr(node, "federated_retrieve", fake_fed)
+    monkeypatch.setenv("NOUGEN_SEARCH_QUEUE_S", "5")
+    held = _hold_every_slot(node)
+    try:
+        started = time.monotonic()
+        r = c.post("/search", json={"query": "x", "fast": True}, headers={"X-NGS-Token": "tok"})
+        waited = time.monotonic() - started
+    finally:
+        for _ in range(held):
+            node._SEARCH_SLOTS.release()
+    assert r.status_code == 200 and "X-NouGen-Busy" not in r.headers
+    assert waited < 4, f"fast search queued {waited:.1f}s behind a full recall"
+    assert seen == [True]
+    assert fuzzy_seen == [True]  # fuzzy table scans are still shed while the node is full
+
+
+def test_fast_search_takes_no_slot(monkeypatch):
+    import threading
+    free_during = []
+    node, c = _client(monkeypatch, [])
+    monkeypatch.setattr(node, "_SEARCH_SLOTS", threading.BoundedSemaphore(1))
+
+    def fake_fed(query, limit=3, sweep_report=None, **kw):
+        got = node._SEARCH_SLOTS.acquire(blocking=False)
+        free_during.append(got)
+        if got:
+            node._SEARCH_SLOTS.release()
+        return []
+    monkeypatch.setattr(node, "federated_retrieve", fake_fed)
+    c.post("/search", json={"query": "x", "fast": True}, headers={"X-NGS-Token": "tok"})
+    assert free_during == [True]
+
+
+def test_node_recall_is_not_scoped_to_the_server_working_directory(monkeypatch):
+    """core.retrieve reads a domain from the CWD and then searches twice (scoped and whole brain).
+    A server's CWD says nothing about the caller, so node recall asks for the whole brain once."""
+    domains = []
+    node, c = _client(monkeypatch, [])
+
+    def fake_fed(query, limit=3, domain_key=None, **kw):
+        domains.append(domain_key)
+        return []
+    monkeypatch.setattr(node, "federated_retrieve", fake_fed)
+    c.post("/search", json={"query": "x"}, headers={"X-NGS-Token": "tok"})
+    node.recall_memory.fn("x")
+    assert domains == ["*", "*"]
