@@ -476,8 +476,12 @@ def node_repair_cmd() -> Optional[list[str] | str]:
         label = os.environ.get("NGS_NODE_LABEL", "com.whovisions.ngsnode")
         return ["launchctl", "kickstart", "-k", f"gui/{os.getuid()}/{label}"]
     if sys.platform == "win32":
-        from . import node_task  # pylint: disable=import-outside-toplevel
-        return ["schtasks", "/Run", "/TN", node_task.repair_task()]
+        task = os.environ.get("NOUGEN_NODE_TASK", "").strip()
+        if task:
+            return ["schtasks", "/Run", "/TN", task]
+        # Finding the task asks Task Scheduler, which can hang. The detached
+        # worker does that, so the prompt never waits on it.
+        return [sys.executable, str(Path(__file__).with_name("node_task.py"))]
     return None
 
 

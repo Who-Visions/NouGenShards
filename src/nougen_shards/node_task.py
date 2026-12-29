@@ -3,7 +3,8 @@
 A box that serves its node from somewhere other than the installer's tree
 registers "NouGen NGS Node (<node name>)" for it. Every launcher that would
 otherwise start the installer's tree (recall auto-repair, the grid watcher)
-asks here first. Stdlib only: the watcher loads this file by path.
+asks here first. Stdlib only: the watcher loads this file by path, and recall
+repair runs it as a detached script to find and start the task.
 """
 from __future__ import annotations
 
@@ -63,3 +64,20 @@ def delegated_task() -> Optional[str]:
     except (OSError, subprocess.SubprocessError):
         return task
     return None if xml is None or BOOT_SCRIPT in xml else task
+
+
+def main() -> int:
+    """Find this box's node task and run it. Output goes to the repair log."""
+    task = repair_task()
+    try:
+        code = subprocess.run(["schtasks", "/Run", "/TN", task], stdin=subprocess.DEVNULL,
+                              timeout=30, check=False, creationflags=0x08000000).returncode  # NO_WINDOW
+    except (OSError, subprocess.SubprocessError) as exc:
+        print(f"[node_task] could not run '{task}': {type(exc).__name__}", flush=True)
+        return 1
+    print(f"[node_task] ran '{task}' (rc {code})", flush=True)
+    return code
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

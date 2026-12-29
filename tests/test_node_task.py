@@ -47,6 +47,41 @@ def test_watcher_keeps_starting_when_the_own_task_is_the_boot_script(monkeypatch
     assert node_task.repair_task() == OWN
 
 
+@pytest.mark.parametrize("tasks, ran", [
+    ({node_task.DEFAULT_TASK: "x", OWN: "x"}, OWN),
+    ({node_task.DEFAULT_TASK: "x"}, node_task.DEFAULT_TASK),
+])
+def test_repair_worker_runs_the_right_task(monkeypatch, tasks, ran):
+    calls = []
+
+    def run(cmd, **_kwargs):
+        calls.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0 if cmd[3] in tasks else 1, stdout=b"")
+
+    _schtasks(monkeypatch, tasks)
+    monkeypatch.setattr(node_task.subprocess, "run", run)
+    assert node_task.main() == 0
+    assert calls[-1] == ["schtasks", "/Run", "/TN", ran]
+
+
+def test_repair_never_guesses_the_shared_task_when_the_query_fails(monkeypatch):
+    _schtasks(monkeypatch, {})
+
+    def run(cmd, **_kwargs):
+        raise subprocess.TimeoutExpired(cmd, 5)
+
+    monkeypatch.setattr(node_task.subprocess, "run", run)
+    assert node_task.repair_task() == OWN
+    assert node_task.main() == 1
+
+
+def test_node_task_env_wins_in_the_worker(monkeypatch):
+    calls = _schtasks(monkeypatch, {"my task": "x", OWN: "x"})
+    monkeypatch.setenv("NOUGEN_NODE_TASK", "my task")
+    assert node_task.main() == 0
+    assert calls == [["schtasks", "/Run", "/TN", "my task"]]
+
+
 @pytest.mark.skipif(sys.platform != "win32", reason="the grid watcher is Windows only")
 @pytest.mark.parametrize("own, started, ran", [(OWN, 0, [OWN]), (None, 1, [])])
 def test_start_grid_runs_the_own_task_and_still_checks_the_tunnel(tmp_path, monkeypatch, own, started, ran):
