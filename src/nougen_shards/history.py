@@ -49,6 +49,7 @@ MARK_INDEX = "idx_history_marks"
 MARK_INDEX_SQL = (f"CREATE INDEX IF NOT EXISTS {MARK_INDEX} ON shard_events(shard_id, db_index, timestamp) "
                   "WHERE event_type = 'UTILITY_CHANGE'")
 _FALLBACK_MARKS_TTL_S = 5.0
+_FALLBACK_INLINE_MB = 64.0
 _marks_cache: dict = {}  # {history path: (read at, scores)}
 
 
@@ -59,13 +60,30 @@ def _marks_ttl() -> float:
         return _FALLBACK_MARKS_TTL_S
 
 
+def _small_enough_to_index_now() -> bool:
+    """A tenant or CLI-only vault never reaches the node's warm-up, so a small history is indexed on first read."""
+    try:
+        limit = float(os.environ.get("NOUGEN_MARKS_INLINE_MB", ""))
+    except ValueError:
+        limit = _FALLBACK_INLINE_MB
+    try:
+        return get_history_db_path().stat().st_size <= limit * 1024 * 1024
+    except OSError:
+        return False
+
+
+def _has_mark_index(conn) -> bool:
+    return conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = ?", (MARK_INDEX,)).fetchone() is not None
+
+
 def mark_scores() -> dict:
     """{(db_index, shard_id): 1.0 + 1.0 per "worked" - 0.5 per "did not"} for marked shards only.
 
     A mark made before the shard now at that id was created is left out: grids have been
     rebuilt and the ids handed out again, so it was about another shard. Read through a
-    partial index and never by scanning, because this file grows to gigabytes. Until the
-    node's warm-up has built the index, nothing counts as marked. Never raises.
+    partial index and never by scanning, because this file grows to gigabytes. A small
+    history gets the index here, a large one from the node's warm-up or the next mark;
+    until then nothing counts as marked. Never raises.
     """
     path = str(get_history_db_path())
     now = time.monotonic()
@@ -77,6 +95,9 @@ def mark_scores() -> dict:
     try:
         if Path(path).exists():
             conn = get_history_connection()
+            if not _has_mark_index(conn) and _small_enough_to_index_now():
+                conn.execute(MARK_INDEX_SQL)
+                conn.commit()
             for sid, db, worked, missed in conn.execute(f"""
                     SELECT m.shard_id, m.db_index, SUM(m.new_score > m.old_score), SUM(m.new_score < m.old_score)
                     FROM shard_events m INDEXED BY {MARK_INDEX}
@@ -96,7 +117,7 @@ def mark_scores() -> dict:
 
 
 def build_mark_index() -> bool:
-    """Build the index mark_scores() needs. One pass over the file, so only the node's warm-up calls it."""
+    """Build the index mark_scores() needs. One pass over the file, for the node's warm-up."""
     conn = None
     try:
         if not get_history_db_path().exists():
@@ -201,6 +222,8 @@ def log_event(shard_id: int, db_index: int, event_type: str,
         conn.commit()
         if event_type == "UTILITY_CHANGE":
             _marks_cache.clear()
+            conn.execute(MARK_INDEX_SQL)  # a no-op once it exists; the first mark on an old vault pays for it
+            conn.commit()
     except sqlite3.Error as exc:
         # Module 10: Graceful Degradation (Log failure but don't crash main memory).
         # Write to stderr: a stray stdout line corrupts the MCP stdio JSON-RPC stream.

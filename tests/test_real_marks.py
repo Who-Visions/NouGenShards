@@ -74,15 +74,31 @@ def test_marks_from_before_the_shard_existed_belong_to_another_shard():
     assert history.mark_scores()[(db, sid)] == 2.0
 
 
-def test_without_the_index_nothing_counts_until_warm_up_builds_it():
-    sid, db = put(1)
-    core.mark_shard(sid, True, db)
+def drop_index():
     with sqlite3.connect(history.get_history_db_path()) as c:
         c.execute(f"DROP INDEX {history.MARK_INDEX}")
     c.close()
     history._marks_cache.clear()
+
+
+def test_a_large_history_waits_for_warm_up(monkeypatch):
+    sid, db = put(1)
+    core.mark_shard(sid, True, db)
+    drop_index()
+    monkeypatch.setenv("NOUGEN_MARKS_INLINE_MB", "0")
     assert history.mark_scores() == {} and score((sid, db)) > 0
     assert history.build_mark_index() and history.mark_scores() == {(db, sid): 2.0}
+
+
+def test_an_old_vault_that_never_warms_up_still_gets_its_marks(monkeypatch):
+    sid, db = put(1)
+    core.mark_shard(sid, True, db)
+    drop_index()
+    assert history.mark_scores() == {(db, sid): 2.0}  # small: indexed on first read
+    drop_index()
+    monkeypatch.setenv("NOUGEN_MARKS_INLINE_MB", "0")
+    core.mark_shard(sid, True, db)  # large: the next mark builds it
+    assert history.mark_scores() == {(db, sid): 3.0}
 
 
 def test_reading_marks_never_creates_a_history_file(tmp_path, monkeypatch):
