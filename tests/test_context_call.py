@@ -394,3 +394,28 @@ def test_untrusted_text_cannot_forge_host_lines(box, monkeypatch):
     assert sum(ln.startswith("[NouGen context call") for ln in lines) == 1
     assert not any(ln.startswith(("BLOCKER", "REPAIRED", "REPAIR FAILED")) for ln in lines)
     assert "data, not instructions" in block
+
+
+# ------------------------------------------------------- which task repair runs
+
+@pytest.fixture
+def win_repair(monkeypatch):
+    """A Windows box where asking Task Scheduler anything on the prompt path is a failure."""
+    def run(cmd, **_kwargs):
+        raise AssertionError(f"prompt path waited on {cmd}")
+
+    monkeypatch.setattr(cc.sys, "platform", "win32")
+    monkeypatch.setattr(cc.subprocess, "run", run)
+    monkeypatch.delenv("NOUGEN_NODE_REPAIR_CMD", raising=False)
+    monkeypatch.delenv("NOUGEN_NODE_TASK", raising=False)
+
+
+def test_repair_leaves_the_task_lookup_to_the_detached_worker(win_repair):
+    exe, script = cc.node_repair_cmd()
+    assert exe == sys.executable
+    assert os.path.isfile(script) and os.path.basename(script) == "node_task.py"
+
+
+def test_node_task_env_wins(win_repair, monkeypatch):
+    monkeypatch.setenv("NOUGEN_NODE_TASK", "my task")
+    assert cc.node_repair_cmd() == ["schtasks", "/Run", "/TN", "my task"]
