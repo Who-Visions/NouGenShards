@@ -66,8 +66,6 @@ RELAY_SCAN = 200
 DEFAULT_SLOW_STRIKES = 3
 COOLDOWN_S = {"node_down": 300, "node_slow": 1800, "relay_stale": 300}
 RELAY_STALE_S = 600
-#: The task tools/install_ngs_node_task.ps1 installs.
-DEFAULT_NODE_TASK = "NouGen NGS Node"
 
 
 # ------------------------------------------------------------------ config
@@ -469,28 +467,6 @@ def diagnose(recall: dict, probe_budget_s: float = 0.3) -> list[dict]:
 
 # ------------------------------------------------------------------ repair
 
-def _windows_node_task() -> str:
-    """The scheduled task that owns this box's node.
-
-    A box that runs its node from somewhere other than the installer's tree
-    registers "NouGen NGS Node (<node name>)" for it. Running the installer's
-    task there would serve the wrong code, so the box's own task wins when it
-    exists, and also when the query cannot answer: /Run on a missing task only
-    fails, while the wrong task succeeds.
-    """
-    configured = os.environ.get("NOUGEN_NODE_TASK", "").strip()
-    if configured:
-        return configured
-    own = f"{DEFAULT_NODE_TASK} ({identity()['node'].split('.')[0].lower()})"
-    try:
-        found = subprocess.run(["schtasks", "/Query", "/TN", own], stdin=subprocess.DEVNULL,
-                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5,
-                               check=False, creationflags=0x08000000).returncode == 0  # NO_WINDOW
-    except (OSError, subprocess.SubprocessError):
-        found = True
-    return own if found else DEFAULT_NODE_TASK
-
-
 def node_repair_cmd() -> Optional[list[str] | str]:
     """How this box restarts its own node, resolved at run time."""
     raw = os.environ.get("NOUGEN_NODE_REPAIR_CMD", "").strip()
@@ -500,7 +476,8 @@ def node_repair_cmd() -> Optional[list[str] | str]:
         label = os.environ.get("NGS_NODE_LABEL", "com.whovisions.ngsnode")
         return ["launchctl", "kickstart", "-k", f"gui/{os.getuid()}/{label}"]
     if sys.platform == "win32":
-        return ["schtasks", "/Run", "/TN", _windows_node_task()]
+        from . import node_task  # pylint: disable=import-outside-toplevel
+        return ["schtasks", "/Run", "/TN", node_task.repair_task()]
     return None
 
 

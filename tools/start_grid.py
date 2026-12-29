@@ -3,6 +3,7 @@
 Tokens come from the shards keymaker (DPAPI); nothing prints a secret value,
 fingerprints only. Every environment-shaped value resolves env-first.
 """
+import importlib.util
 import json
 import msvcrt
 from datetime import datetime, timezone
@@ -170,6 +171,32 @@ def rotate_log(path, cap=None):
         print(f"log rotation skipped ({type(e).__name__})")
 
 
+def _own_node_task():
+    """The box's own node task, or None when this tree is the one to start.
+
+    Loaded by path so the watcher, which runs from the runtime home on a system
+    interpreter, does not import the whole package.
+    """
+    path = REPO / "src" / "nougen_shards" / "node_task.py"
+    if not path.is_file():
+        return None
+    spec = importlib.util.spec_from_file_location("nougen_node_task", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.delegated_task()
+
+
+def _run_task(task):
+    try:
+        rc = subprocess.run(["schtasks", "/Run", "/TN", task], stdin=subprocess.DEVNULL,
+                            capture_output=True, timeout=30, check=False,
+                            creationflags=NO_WINDOW).returncode
+    except (OSError, subprocess.SubprocessError) as exc:
+        rc = type(exc).__name__
+    print(f"[start_grid] this box's node belongs to task '{task}'; ran it (rc {rc}), "
+          f"not starting {REPO}")
+
+
 def main():
     node_token = peel("NGS_NODE_TOKEN")
     if not node_token:
@@ -199,6 +226,8 @@ def main():
               f"/health says {status}; NOT starting a second instance. "
               f"The incumbent is wedged or still starting - kill it first.")
         return 0
+    elif task := _own_node_task():
+        _run_task(task)
     else:
         lock = NodeLaunchLock(NODE_LOCK_PATH)
         if not lock.__enter__():
