@@ -13,6 +13,7 @@ sys.path.insert(0, str(ROOT / "src"))
 from nougen_shards import node_task  # noqa: E402
 
 OWN = "NouGen NGS Node (tester-box)"
+MISSING = 0x80070002
 
 
 def _schtasks(monkeypatch, tasks):
@@ -22,7 +23,7 @@ def _schtasks(monkeypatch, tasks):
     def run(cmd, **_kwargs):
         calls.append(cmd)
         xml = tasks.get(cmd[3])
-        return subprocess.CompletedProcess(cmd, 0 if xml is not None else 1,
+        return subprocess.CompletedProcess(cmd, 0 if xml is not None else MISSING,
                                            stdout=(xml or "").encode("utf-16-le"))
 
     monkeypatch.setattr(node_task.subprocess, "run", run)
@@ -56,7 +57,7 @@ def test_repair_worker_runs_the_right_task(monkeypatch, tasks, ran):
 
     def run(cmd, **_kwargs):
         calls.append(cmd)
-        return subprocess.CompletedProcess(cmd, 0 if cmd[3] in tasks else 1, stdout=b"")
+        return subprocess.CompletedProcess(cmd, 0 if cmd[3] in tasks else MISSING, stdout=b"")
 
     _schtasks(monkeypatch, tasks)
     monkeypatch.setattr(node_task.subprocess, "run", run)
@@ -73,6 +74,33 @@ def test_repair_never_guesses_the_shared_task_when_the_query_fails(monkeypatch):
     monkeypatch.setattr(node_task.subprocess, "run", run)
     assert node_task.repair_task() == OWN
     assert node_task.main() == 1
+
+
+@pytest.mark.parametrize("code", [0x80070005, 0x800706BA, 1, -2147024891])
+def test_a_failed_lookup_is_not_a_missing_task(monkeypatch, code):
+    # Access denied, service unavailable, anything unknown: never the other tree.
+    _schtasks(monkeypatch, {})
+    monkeypatch.setattr(node_task.subprocess, "run",
+                        lambda cmd, **_k: subprocess.CompletedProcess(cmd, code, stdout=b""))
+    assert node_task.repair_task() == OWN
+    assert node_task.delegated_task() == OWN
+    monkeypatch.setenv("NOUGEN_NODE_TASK", "my task")
+    assert node_task.delegated_task() == "my task"
+
+
+def test_watcher_still_delegates_when_only_the_second_lookup_fails(monkeypatch):
+    _schtasks(monkeypatch, {})
+    codes = iter([0, 0x80070005])
+    monkeypatch.setattr(node_task.subprocess, "run",
+                        lambda cmd, **_k: subprocess.CompletedProcess(cmd, next(codes), stdout=b""))
+    assert node_task.delegated_task() == OWN
+
+
+def test_missing_is_read_from_a_signed_exit_code_too(monkeypatch):
+    _schtasks(monkeypatch, {})
+    monkeypatch.setattr(node_task.subprocess, "run",
+                        lambda cmd, **_k: subprocess.CompletedProcess(cmd, MISSING - 2**32, stdout=b""))
+    assert node_task.repair_task() == node_task.DEFAULT_TASK
 
 
 def test_node_task_env_wins_in_the_worker(monkeypatch):

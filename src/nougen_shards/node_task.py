@@ -16,6 +16,8 @@ from typing import Optional
 #: The task tools/install_ngs_node_task.ps1 installs.
 DEFAULT_TASK = "NouGen NGS Node"
 BOOT_SCRIPT = b"ngs_node_boot"
+#: HRESULTs that mean "no such task" (file / path not found). Anything else is "cannot tell".
+MISSING = (0x80070002, 0x80070003)
 
 
 def node_name() -> str:
@@ -25,11 +27,17 @@ def node_name() -> str:
 
 
 def _query(task: str) -> Optional[bytes]:
-    """The task's XML, None when there is no such task. Raises when schtasks cannot answer."""
-    done = subprocess.run(["schtasks", "/Query", "/TN", task, "/XML"], stdin=subprocess.DEVNULL,
+    """The task's XML, None only when Windows says there is no such task.
+
+    Raises OSError when it cannot tell (access denied, service down).
+    """
+    done = subprocess.run(["schtasks", "/Query", "/TN", task, "/XML", "/HRESULT"], stdin=subprocess.DEVNULL,
                           capture_output=True, timeout=5, check=False, creationflags=0x08000000)  # NO_WINDOW
-    if done.returncode:
+    code = done.returncode & 0xFFFFFFFF
+    if code in MISSING:
         return None
+    if code:
+        raise OSError(f"schtasks /Query failed: 0x{code:08X}")
     return (done.stdout or b"").replace(b"\0", b"").lower()
 
 
