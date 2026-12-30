@@ -79,6 +79,8 @@ def seed(core, cases: list, now: datetime) -> dict:
                                original_timestamp=(now - timedelta(days=sh["age_days"])).isoformat())
             if not res.get("captured"):
                 raise RuntimeError(f"{case['id']}/{sh['k']} not captured: {res}")
+            if sh.get("utility"):  # usefulness is what people marked, so give it a real mark
+                core.mark_shard(res["shard_id"], sh["utility"] > 1, res["db_index"])
             refs[(case["id"], sh["k"])] = f"{res['shard_id']}@db{res['db_index']}"
     return refs
 

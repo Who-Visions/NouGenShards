@@ -2,12 +2,17 @@
 NouGenShards: History Substrate & Event Logging.
 Tracks machine experience evolution across multiple horizons.
 """
+import logging
+import os
 import sqlite3
 import json
 import sys
+import time
 from pathlib import Path
 from datetime import datetime, timedelta, timezone
 from typing import Optional
+
+logger = logging.getLogger(__name__)
 
 # Configuration
 def get_history_db_path() -> Path:
@@ -40,6 +45,96 @@ def get_history_connection():
     return conn
 
 
+MARK_INDEX = "idx_history_marks"
+MARK_INDEX_SQL = (f"CREATE INDEX IF NOT EXISTS {MARK_INDEX} ON shard_events(shard_id, db_index, timestamp) "
+                  "WHERE event_type = 'UTILITY_CHANGE'")
+_FALLBACK_MARKS_TTL_S = 5.0
+_FALLBACK_INLINE_MB = 64.0
+_marks_cache: dict = {}  # {history path: (read at, scores)}
+
+
+def _marks_ttl() -> float:
+    try:
+        return max(0.0, float(os.environ.get("NOUGEN_MARKS_TTL_S", "")))
+    except ValueError:
+        return _FALLBACK_MARKS_TTL_S
+
+
+def _small_enough_to_index_now() -> bool:
+    """A tenant or CLI-only vault never reaches the node's warm-up, so a small history is indexed on first read."""
+    try:
+        limit = float(os.environ.get("NOUGEN_MARKS_INLINE_MB", ""))
+    except ValueError:
+        limit = _FALLBACK_INLINE_MB
+    try:
+        return get_history_db_path().stat().st_size <= limit * 1024 * 1024
+    except OSError:
+        return False
+
+
+def _has_mark_index(conn) -> bool:
+    return conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = ?", (MARK_INDEX,)).fetchone() is not None
+
+
+def mark_scores() -> dict:
+    """{(db_index, shard_id): 1.0 + 1.0 per "worked" - 0.5 per "did not"} for marked shards only.
+
+    A mark made before the shard now at that id was created is left out: grids have been
+    rebuilt and the ids handed out again, so it was about another shard. Read through a
+    partial index and never by scanning, because this file grows to gigabytes. A small
+    history gets the index here, a large one from the node's warm-up or the next mark;
+    until then nothing counts as marked. Never raises.
+    """
+    path = str(get_history_db_path())
+    now = time.monotonic()
+    held = _marks_cache.get(path)
+    if held and now - held[0] < _marks_ttl():
+        return held[1]
+    scores: dict = {}
+    conn = None
+    try:
+        if Path(path).exists():
+            conn = get_history_connection()
+            if not _has_mark_index(conn) and _small_enough_to_index_now():
+                conn.execute(MARK_INDEX_SQL)
+                conn.commit()
+            for sid, db, worked, missed in conn.execute(f"""
+                    SELECT m.shard_id, m.db_index, SUM(m.new_score > m.old_score), SUM(m.new_score < m.old_score)
+                    FROM shard_events m INDEXED BY {MARK_INDEX}
+                    WHERE m.event_type = 'UTILITY_CHANGE' AND m.timestamp >= COALESCE((
+                        SELECT MAX(c.timestamp) FROM shard_events c INDEXED BY idx_history_shard
+                        WHERE c.shard_id = m.shard_id AND c.db_index = m.db_index AND c.event_type = 'CREATED'), '')
+                    GROUP BY m.shard_id, m.db_index"""):
+                scores[(db, sid)] = 1.0 + (worked or 0) - 0.5 * (missed or 0)
+    except (sqlite3.Error, OSError) as exc:
+        logger.debug("no usefulness marks read from history: %s", exc)
+        scores = held[1] if held else {}
+    finally:
+        if conn is not None:
+            conn.close()
+    _marks_cache[path] = (now, scores)
+    return scores
+
+
+def build_mark_index() -> bool:
+    """Build the index mark_scores() needs. One pass over the file, for the node's warm-up."""
+    conn = None
+    try:
+        if not get_history_db_path().exists():
+            return False
+        conn = get_history_connection()
+        conn.execute(MARK_INDEX_SQL)
+        conn.commit()
+        _marks_cache.clear()
+        return True
+    except (sqlite3.Error, OSError) as exc:
+        logger.warning("usefulness mark index not built: %s", exc)
+        return False
+    finally:
+        if conn is not None:
+            conn.close()
+
+
 def init_history_db():
     """Initializes the shard_events table and optimized indexes."""
     conn = get_history_connection()
@@ -62,6 +157,7 @@ def init_history_db():
     # Module 10: Integrate Constraints (Performance Indexes)
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_history_timestamp ON shard_events(timestamp);")
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_history_shard ON shard_events(shard_id, db_index);")
+    cursor.execute(MARK_INDEX_SQL)
 
     conn.commit()
     conn.close()
@@ -124,6 +220,10 @@ def log_event(shard_id: int, db_index: int, event_type: str,
             VALUES (?, ?, ?, ?, ?, ?, ?)
         """, (shard_id, db_index, event_type, old_score, new_score, timestamp, meta_json))
         conn.commit()
+        if event_type == "UTILITY_CHANGE":
+            _marks_cache.clear()
+            conn.execute(MARK_INDEX_SQL)  # a no-op once it exists; the first mark on an old vault pays for it
+            conn.commit()
     except sqlite3.Error as exc:
         # Module 10: Graceful Degradation (Log failure but don't crash main memory).
         # Write to stderr: a stray stdout line corrupts the MCP stdio JSON-RPC stream.

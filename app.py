@@ -1173,6 +1173,7 @@ def _start_recall_warmup() -> None:
             # Last, so it never delays a warm answer: recall works without this
             # index, it only leaves replacement links out until the build is done.
             core.build_link_indexes()
+            history.build_mark_index()
         except Exception as exc:  # pylint: disable=broad-except
             _WARMUP_STATE.update({"status": "error", "error": f"{type(exc).__name__}: {exc}"})
             log.warning("recall warm-up skipped: %s: %s", type(exc).__name__, exc)

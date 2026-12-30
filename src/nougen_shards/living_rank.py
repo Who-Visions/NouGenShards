@@ -43,6 +43,8 @@ _FALLBACK_HALF_LIFE_DAYS = 30.0
 _FALLBACK_HALF_LIFE_RATIO = 12.0
 _FALLBACK_FADE_FLOOR = 0.1
 UTILITY_MIN, UTILITY_MAX = 0.5, 1.5
+#: The highest value a suppressing write leaves in utility_score (forget, retract, unlearn).
+SUPPRESSED = 0.0001
 #: Places a shard directly under the one that outranks it without moving it further.
 JUST_BELOW = 0.99
 #: Word stems two linked shards must share, as a count and as a part of the shorter one.
@@ -191,6 +193,22 @@ def bounded_utility(raw: Any) -> float:
     except (TypeError, ValueError):
         return 1.0
     return min(UTILITY_MAX, max(UTILITY_MIN, value))
+
+
+def usefulness(stored: Any, marked: Optional[float]) -> float:
+    """U(f): only what people marked counts, plus the floor of a suppressed shard.
+
+    ``stored`` (the utility_score column) mixes marks with import defaults and nightly
+    decay, so on a real vault it mostly says how a shard arrived and how old it is. It is
+    read for one thing: forget, retract and unlearn write a value at or under SUPPRESSED.
+    ``marked`` comes from history.mark_scores(); None means nobody marked it.
+    """
+    try:
+        if stored is not None and float(stored) <= SUPPRESSED:
+            return UTILITY_MIN
+    except (TypeError, ValueError):
+        pass
+    return bounded_utility(marked)
 
 
 # --- L: length guard that cannot bury a ruling -------------------------------
