@@ -49,6 +49,17 @@ These directives tell any agent how to set up or change a tenant's own NouGen no
 ## Rule 0.10: Autonomous Lane Execution Protocol (binding, 2026-10-27)
 
 Every lane that takes a NouGenShards objective runs the closed loop in `docs/lane-execution-protocol.md`: claim + recall, scoped implementation, self-healing build, hardening, branch + PR (never the default branch, never `git add -A`), durable shard + relay handoff, and a terminal receipt with commit SHA, PR URL, test count, shard id and relay leg. A turn may not end on a diagnosis when the toolset can land the fix. A gate that is genuinely outside the toolset (missing credential, branch protection, operator-only action) is reported as `BLOCKED: <exact blocker>` in the receipt, never hidden and never softened into "next steps for you".
+## Rule 0.15: Built is not done until the operator says so (binding, 2026-12-29)
+
+A lane's own tests, screenshots and scripted clicks show that something is **built**, never that it is **done**. For anything the operator looks at, clicks or uses:
+
+1. Hand it over. Say what was checked, how, and what was not.
+2. Ask the operator to try it. Do not call it done or working until they say so.
+3. Do not stack more changes on it while waiting. Unrelated work may continue.
+4. Test interfaces the way a person uses them (real input), not by calling handlers: a scripted click can pass while a real one never arrives.
+
+`nougen hook install` carries this rule into every session and every prompt (`agent_hooks.BUILT_NOT_DONE`).
+
 <!-- BEGIN NOUGEN CONTRACT sha256=38e0dcc8d57237b3 -->
 # NouGen operator contract
 

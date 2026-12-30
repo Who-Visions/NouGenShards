@@ -156,6 +156,16 @@ def _context(event: str, text: str) -> dict:
     return {"hookSpecificOutput": {"hookEventName": CLAUDE_EVENTS[event], "additionalContext": text}}
 
 
+#: AGENTS.md Rule 0.15. Injected on session start and on every prompt, because a
+#: rule an agent has to remember to read is a rule it drops mid-session.
+BUILT_NOT_DONE = (
+    "NOUGEN RULE 0.15, built is not done: your own tests, screenshots and scripted clicks only "
+    "show it is BUILT. For anything the operator looks at, clicks or uses, hand it over, say what "
+    "you checked and what you did not, and ask them to try it. Never call it done or working "
+    "until they say so, and do not stack more changes on it meanwhile (unrelated work may "
+    "continue). Test interfaces the way a person uses them (real input), not by calling handlers."
+)
+
 SUBSCRIPTION_SHOW = 8  # per subscription; the cursor still advances past all of them
 
 
@@ -220,6 +230,7 @@ def session_start(evt: dict) -> dict:
         parts.append(active_relay)
     parts.append("Recall from the vault (`nougen recall` / the nougen-shards MCP tools) before "
                  "reasoning from scratch, and capture decisions and fixes back to it.")
+    parts.append(BUILT_NOT_DONE)
     return _context("session-start", "\n\n".join(parts))
 
 
@@ -227,7 +238,7 @@ def prompt(evt: dict) -> dict:
     try:
         from . import recall_hook  # pylint: disable=import-outside-toplevel
     except ImportError:
-        return {}
+        return _context("prompt", BUILT_NOT_DONE)
     text = str(evt.get("prompt") or "")
     result: Optional[dict] = None
     block = ""
@@ -261,7 +272,7 @@ def prompt(evt: dict) -> dict:
             cr.invalidate(str(evt.get("session_id") or ""))
         block += "\nShards receipt: UNKNOWN (receipt could not be recorded); memory state not verified."
     block = block.encode("utf-8", "replace").decode("utf-8")
-    return {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": block}}
+    return _context("prompt", "\n".join(part for part in (block, BUILT_NOT_DONE) if part))
 
 
 def _started(evt: dict) -> float:

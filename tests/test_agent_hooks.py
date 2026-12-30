@@ -211,3 +211,9 @@ def test_stop_nudge_fires_once_per_session_per_dirty_state(env, monkeypatch):
     monkeypatch.setattr(ah, "_git", lambda *args: " M dirty_a.py\n M dirty_b.py" if args == ("status", "--short") else "")
     out3 = ah.stop(evt)
     assert "Uncommitted work exists" in out3["hookSpecificOutput"]["additionalContext"]
+
+
+def test_built_is_not_done_rule_reaches_every_session_and_prompt(env):
+    for event in ("session-start", "prompt"):
+        out = json.loads(ah.run(event, json.dumps({"session_id": "r015", "prompt": "fix the button"})))
+        assert ah.BUILT_NOT_DONE in out["hookSpecificOutput"]["additionalContext"]
