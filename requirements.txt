@@ -119,7 +119,7 @@ huggingface-hub==1.33.0
     # via
     #   gradio
     #   gradio-client
-idna==3.20
+idna==3.22
     # via
     #   anyio
     #   httpx
