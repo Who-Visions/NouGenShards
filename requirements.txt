@@ -178,7 +178,7 @@ pillow==13.0.0
     # via gradio
 proto-plus==1.29.0
     # via google-api-core
-protobuf==7.36.2
+protobuf==7.37.1
     # via
     #   google-api-core
     #   googleapis-common-protos
