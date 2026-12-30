@@ -66,3 +66,11 @@ def test_cli(capsys):
     pid = capsys.readouterr().out.split()[-1]
     assert dg.main(["record", pid, "helpers", "650"]) == 0
     assert dg.main(["record", pid, "helpers", "650"]) == 2
+
+
+def test_a_torn_last_line_does_not_swallow_the_next_event():
+    dg._log().parent.mkdir(parents=True)
+    dg._log().write_bytes(b'{"ev": "plan", "id": "cut')  # a write that never finished
+    p = dg.plan([600, 600])
+    dg.remember(p)
+    assert dg.record(p.id, dg.HELPERS, 650, True)
