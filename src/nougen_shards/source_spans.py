@@ -171,9 +171,11 @@ def main(argv: Optional[List[str]] = None) -> int:
         x.add_argument("--text-file", type=Path, help="the source's text, for a web address")
     a = ap.parse_args(argv)
     try:
-        text = a.text_file.read_text(encoding="utf-8") if a.text_file else None
+        # Windows PowerShell and many editors save a byte order mark and a final newline
+        # that are not part of what was quoted.
+        text = a.text_file.read_text(encoding="utf-8-sig") if a.text_file else None
         if a.cmd == "pin":
-            quote = a.quote if a.quote is not None else a.quote_file.read_text(encoding="utf-8")
+            quote = a.quote if a.quote is not None else a.quote_file.read_text(encoding="utf-8-sig").removesuffix("\n")
             got = pin(a.shard, a.uri, quote, a.start, text)
             print(f"pinned {got['shard']} to {got['uri']} at {got['start']}, {got['length']} characters")
             return 0

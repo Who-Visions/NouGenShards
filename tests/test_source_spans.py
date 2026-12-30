@@ -81,3 +81,22 @@ def test_cli_round_trip(shard, tmp_path, capsys):
     assert sp.main(["show", ref]) == 0 and QUOTE in capsys.readouterr().out
     f.write_text("gone", encoding="utf-8")
     assert sp.main(["show", ref]) == 1
+
+
+@pytest.mark.parametrize("encoding,newline", [("utf-8", "\n"), ("utf-8-sig", "\n"), ("utf-8-sig", "\r\n")])
+def test_cli_quote_file_as_an_editor_saves_it(shard, tmp_path, encoding, newline):
+    """A final newline and a byte order mark are the editor's, not part of the passage."""
+    f, q, ref = tmp_path / "n.txt", tmp_path / "q.txt", shard("A fact quoted from a file.")
+    f.write_text(TEXT, encoding="utf-8")
+    q.write_text("a 35mm prime\n", encoding=encoding, newline=newline)  # ends mid-line in the source
+    assert sp.main(["pin", ref, str(f), "--quote-file", str(q)]) == 0
+    assert [(x["state"], x["quote"]) for x in sp.sources(ref)] == [(sp.EXACT, "a 35mm prime")]
+
+
+def test_cli_text_file_with_byte_order_mark(shard, tmp_path):
+    f, ref = tmp_path / "page.txt", shard("A fact from a saved web page.")
+    f.write_text(TEXT, encoding="utf-8-sig")
+    args = [ref, "https://example.com/p", "--text-file", str(f)]
+    assert sp.main(["pin", *args, "--quote", "The first", "--start", "0"]) == 0
+    assert sp.main(["show", ref, "--text-file", str(f)]) == 0
+    assert sp.sources(ref, TEXT)[0]["state"] == sp.EXACT  # the same page without the mark
