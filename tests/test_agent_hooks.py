@@ -213,7 +213,13 @@ def test_stop_nudge_fires_once_per_session_per_dirty_state(env, monkeypatch):
     assert "Uncommitted work exists" in out3["hookSpecificOutput"]["additionalContext"]
 
 
-def test_built_is_not_done_rule_reaches_every_session_and_prompt(env):
+def test_built_is_not_done_rule_reaches_every_session_and_prompt(env, monkeypatch):
+    # No real recall: on a box without Ollama it caches "no embedder" and later tests inherit it.
+    from nougen_shards import context_call, recall_hook
+    monkeypatch.setattr(context_call, "enabled", lambda: False)
+    monkeypatch.setattr(recall_hook, "recall_hook", lambda *a, **k: {})
+    monkeypatch.setattr(recall_hook, "record_budget_sample", lambda *a, **k: None, raising=False)
+    monkeypatch.setattr(recall_hook, "format_block", lambda *a, **k: "recall")
     for event in ("session-start", "prompt"):
         out = json.loads(ah.run(event, json.dumps({"session_id": "r015", "prompt": "fix the button"})))
         assert ah.BUILT_NOT_DONE in out["hookSpecificOutput"]["additionalContext"]
