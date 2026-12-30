@@ -5232,6 +5232,18 @@ def main():
         # Pass-through: the module owns its argparse (run / unleash / ranks).
         from . import chain
         sys.exit(chain.main(sys.argv[2:]))
+    if sys.argv[1] == "review-context":
+        # Pass-through: the code around a diff, for a reviewer's prompt.
+        from . import review_context
+        sys.exit(review_context.main(sys.argv[2:]))
+    if sys.argv[1] == "source":
+        # Pass-through: exact source passages for shards (pin / show).
+        from . import source_spans
+        sys.exit(source_spans.main(sys.argv[2:]))
+    if sys.argv[1] == "delegate":
+        # Pass-through: solo or helpers for this work (plan / record).
+        from . import delegation_gate
+        sys.exit(delegation_gate.main(sys.argv[2:]))
     if sys.argv[1] == "open":
         cmd_open(argparse.Namespace(command="open", open_args=sys.argv[2:]))
         return
