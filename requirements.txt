@@ -139,9 +139,9 @@ markupsafe==3.0.4
     # via
     #   gradio
     #   jinja2
-mcp==2.3.0
+mcp==2.4.1
     # via nougen-shards (pyproject.toml)
-mcp-types==2.3.0
+mcp-types==2.4.1
     # via mcp
 mdurl==0.1.2
     # via markdown-it-py
