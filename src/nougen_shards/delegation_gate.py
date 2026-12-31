@@ -63,8 +63,16 @@ def _log() -> Path:
 def _append(event: dict) -> None:
     path = _log()
     path.parent.mkdir(parents=True, exist_ok=True)
+    line = json.dumps(event) + "\n"
+    try:
+        with path.open("rb") as fh:
+            fh.seek(-1, os.SEEK_END)
+            if fh.read(1) != b"\n":
+                line = "\n" + line  # an earlier write was cut off: keep this event on its own line
+    except OSError:
+        pass  # no log yet, or an empty one
     with path.open("a", encoding="utf-8") as fh:
-        fh.write(json.dumps(event) + "\n")
+        fh.write(line)
 
 
 def _events() -> List[dict]:
