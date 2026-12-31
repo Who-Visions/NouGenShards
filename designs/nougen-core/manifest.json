@@ -69,7 +69,7 @@
     }
   ],
   "schemaVersion": "od-design-system-project/v1",
-  "sourceDigest": "5e0d90187168856795f004d1e7a5e59dade8861f4e7dcd8ab1c11bc04a27b6e6",
+  "sourceDigest": "cd887189d2b35b9f62cd1a2297e672fa4e35509ad64c4a9e7245e53e7eedd845",
   "surfaces": {
     "ground": "--bg",
     "ink": "--text"
@@ -78,5 +78,5 @@
     "dark",
     "light"
   ],
-  "version": "0.7.0"
+  "version": "0.8.0"
 }

@@ -55,7 +55,10 @@ test("the plans are monthly Plus $20, Pro $100 and Max $200", () => {
 test("the landing page shows the prices beside the free signup", async () => {
   const html = await (await get(envWith(fakeBilling()), "/")).text();
   assert.match(html, /href="\/google\/start"/);
-  for (const [id, p] of Object.entries(PLANS)) assert.ok(html.includes(`href="/google/start?plan=${id}">${p.name}: $${p.price} a month`));
+  for (const [id, p] of Object.entries(PLANS)) {
+    assert.ok(html.includes(`href="/google/start?plan=${id}">Get ${p.name}</a>`));
+    assert.ok(html.includes(`<p class="join-price">$${p.price}<small>a month</small></p>`));
+  }
   assert.match(html, /renews every month until you cancel/);
   assert.match(html, /href="\/billing"/);
   assert.doesNotMatch(html, /\$99|a year|yearly|\u2014/i);
@@ -64,7 +67,7 @@ test("the landing page shows the prices beside the free signup", async () => {
 test("without billing bound the prices show and nothing can be bought", async () => {
   const env = envWith(null);
   const html = await (await get(env, "/")).text();
-  assert.match(html, /Pro: \$100 a month/);
+  assert.match(html, /\$100<small>a month<\/small>/);
   assert.match(html, /Paid checkout is not open yet/);
   assert.doesNotMatch(html, /plan=/);
   for (const path of ["/google/start?plan=pro", "/billing"]) {
