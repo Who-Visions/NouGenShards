@@ -1,7 +1,7 @@
 {
   "dialect": "nougendesigns/v0",
   "name": "nougen-core",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "Matte instrument surfaces for the NouGen fleet workbench.",
   "referenceWorld": "Precision instrument, editorial technical publishing, broadcast control room and premium creative software.",
   "antiPatterns": "Reject decorative gradients, glass, glow, giant pills, sparkles, waveform noise and generic SaaS card grids.",
@@ -244,6 +244,10 @@
     {
       "selector": ".join-shell, .join-panel, .join-action, .join-footer",
       "change": "Render public join onboarding pages from compiled nougen-core tokens with the warm contact-page adaptation (flat gold CTA, amber eyebrow, emerald status dot, accessible dark-theme panel links, 65ch reading measure, 44px touch action target, visible focus ring, reduced-motion respect)."
+    },
+    {
+      "selector": ".join-plans",
+      "change": "List paid plans in a second join panel under free signup, one --space-5 below it: a lead line stating Free and monthly USD billing, then one full-width join-action per plan (name and price) with a one-line hint. When checkout is closed each plan is a join-host label, not a button."
     }
   ]
 }
