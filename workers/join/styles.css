@@ -292,7 +292,7 @@ code {
 .join-nav { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-4); }
 .join-hero { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); gap: clamp(2rem, 5vw, 3.5rem); align-items: center; }
 .join-hero > div { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-4); }
-.join-wide h1 { margin: 0; font-size: clamp(2.75rem, 7.2vw, 5.5rem); line-height: 1.02; letter-spacing: -0.045em; font-weight: 900; text-align: left; }
+.join-wide h1 { margin: 0; font-size: clamp(2.5rem, 5.2vw, 4.75rem); line-height: 1.02; letter-spacing: -0.045em; font-weight: 900; text-align: left; }
 .join-hot { display: block; width: fit-content; padding-bottom: 0.06em; color: var(--join-hot); }
 .join-wide h2 { margin: 0; font-size: clamp(1.9rem, 4.2vw, 3rem); line-height: 1.08; letter-spacing: -0.03em; font-weight: 900; }
 .join-wide .join-lead { max-width: 36rem; text-align: left; }
