@@ -1,6 +1,7 @@
 ---
 name: whovisions-archive
-description: "Load first for ANY photo-archive request from any node or lane: Who Visions Archive, the arc, my photos, shoots, tagging, searching photos, naming people, culling, Lightroom, Antigravity tagging. The app lives on phoebus; details are in the private WhoVisions/WhoVisionsArc repo."---
+description: "Load first for ANY photo-archive request from any node or lane: Who Visions Archive, the arc, my photos, shoots, tagging, searching photos, naming people, culling, Lightroom, Antigravity tagging. The app lives on phoebus; details are in the private WhoVisions/WhoVisionsArc repo."
+---
 
 # Who Visions Archive: current home (12/31/2026)
 
