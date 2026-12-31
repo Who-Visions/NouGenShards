@@ -11,7 +11,7 @@ Commercial use includes, but is not limited to:
 ## 🔑 How to get Commercial Permission
 If you would like to use NouGenShards commercially, you have two paths:
 
-1.  **Who Visions Pro Subscription**: Our "Pro" and "Team" plans grant you limited commercial usage rights for your individual or small team workflows.
+1.  **A NouGen plan with business use**: Pro, Max, or a Team seat at $125 or $250 grants business use while you pay, on the [paid plan terms](https://join.nougenai.com/terms). Free and Plus do not.
 2.  **Enterprise Licensing**: For deeper integration or redistribution, please contact us for a custom license agreement.
 
 ## 🛡️ Why we do this
