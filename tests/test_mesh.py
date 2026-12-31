@@ -793,3 +793,36 @@ def test_a_service_that_ignores_the_signal_is_still_on_record(monkeypatch):
         proc.kill()
         proc.wait(10)
         proc.stdout.close()
+
+
+def test_a_proxy_answer_is_not_the_service_answering(monkeypatch):
+    """Health is asked on loopback; a proxy's 502 there read as "already up", so the service never started."""
+    import http.server
+    import socket
+    import urllib.request
+
+    class Proxy(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(502)
+            self.end_headers()
+
+        def log_message(self, *a):
+            pass
+
+    proxy = http.server.HTTPServer(("127.0.0.1", 0), Proxy)
+    threading.Thread(target=proxy.serve_forever, daemon=True).start()
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        closed = s.getsockname()[1]
+    for var in ("no_proxy", "NO_PROXY"):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setenv("http_proxy", f"http://127.0.0.1:{proxy.server_port}")
+    monkeypatch.setenv("NOUGEN_OPEN_PORT", str(closed))
+    monkeypatch.setattr(urllib.request, "_opener", None)  # urlopen keeps the proxies it first saw
+    try:
+        assert mesh._service_state({"name": "open", "repo": "open"})["answers"] is False
+        monkeypatch.setenv("NOUGEN_OPEN_PORT", str(proxy.server_port))
+        assert mesh._service_state({"name": "open", "repo": "open"})["answers"] is True  # a real listener still counts
+    finally:
+        proxy.shutdown()
+        proxy.server_close()

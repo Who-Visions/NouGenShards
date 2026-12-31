@@ -7,6 +7,9 @@ All notable changes to NouGenShards will be documented in this file.
 - **Recall counts only real usefulness marks** (`history.mark_scores`, `living_rank.usefulness`): the stored `utility_score` mixed "worked" marks with bulk-import defaults and nightly decay, and on a live vault it only ever moved the wanted shard down. Ranking now reads the marks from history, ignores a mark made before the shard now at that id existed, and still keeps forgotten and retracted shards down. No stored score is rewritten. `NOUGEN_LIVING_RANK` without `utility` restores the old reading.
 
 ### Fixed
+- **A forgotten correction no longer outranks the shard it corrected** (`living_rank`): `forget` keeps the title, and a "Correction to <id>@db<N>" title still counted as a live replacement.
+- **Mesh health checks skip `http_proxy` on this box** (`mesh._service_state`): a proxy's error page read as "already up", so `nougen mesh up` never started the service.
+- **The Trckr key stays on the Trckr address** (`chain._http_json`): a redirect to another scheme, host or port no longer carries it.
 - **A box's own node task owns its node** (`src/nougen_shards/node_task.py`): on Windows, when a `NouGen NGS Node (<node name>)` task exists, recall repair (`node_down` / `node_slow`) runs it instead of the installer's `NouGen NGS Node`, and the grid watcher (`tools/start_grid.py`) runs it instead of starting its own tree. The watcher still supervises the tunnel. A box whose named task runs `ngs_node_boot.cmd` is unchanged. `NOUGEN_NODE_TASK` still wins.
 
 ### Added
