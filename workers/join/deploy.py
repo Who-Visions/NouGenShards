@@ -214,6 +214,7 @@ def main():
         meta["migrations"] = {"new_tag": "v1", "new_sqlite_classes": ["JoinCoordinator"]}
 
     def upload(m):
+        # strict: an "inherit" that resolves to nothing fails the upload instead of being dropped.
         b = uuid.uuid4().hex
         body = b""
         for name, ctype, data in (("metadata", "application/json", json.dumps(m).encode()),
@@ -221,7 +222,7 @@ def main():
             fn = f'; filename="{name}"' if name != "metadata" else ""
             body += f'--{b}\r\nContent-Disposition: form-data; name="{name}"{fn}\r\nContent-Type: {ctype}\r\n\r\n'.encode() + data + b"\r\n"
         body += f"--{b}--\r\n".encode()
-        req = urllib.request.Request(f"{t.CF_API}/accounts/{acct}/workers/scripts/{SCRIPT}", data=body, method="PUT",
+        req = urllib.request.Request(f"{t.CF_API}/accounts/{acct}/workers/scripts/{SCRIPT}?bindings_inherit=strict", data=body, method="PUT",
                                      headers={"Authorization": "Bearer " + t._resolve_cf_token(),
                                               "Content-Type": f"multipart/form-data; boundary={b}"})
         with urllib.request.urlopen(req, timeout=60) as r:

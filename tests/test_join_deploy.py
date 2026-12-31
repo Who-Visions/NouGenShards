@@ -36,6 +36,7 @@ def test_deploy_defaults_to_newest_join_token_and_respects_override(monkeypatch)
     monkeypatch.setattr(deploy.keymaker, "get_secret", lambda name: f"mock:{name.lower()}")
 
     def fake_urlopen(req, timeout=60):
+        assert req.full_url.endswith("/workers/scripts/nougen-join?bindings_inherit=strict")
         captured.append(("upload", req.data.decode("latin1")))
 
         class Resp:
