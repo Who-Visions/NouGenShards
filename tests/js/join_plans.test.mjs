@@ -139,3 +139,11 @@ test("the checkout return page claims no payment", async () => {
   assert.match(html, /Set up on my computer/);
   assert.doesNotMatch(html, /payment received|you paid|thank you for your purchase/i);
 });
+
+test("the header links only to what the page really has", async () => {
+  const closed = await (await get({}, "/")).text();
+  assert.doesNotMatch(closed, /href="\/billing"/);
+  const founders = await (await get(envWith(fakeBilling()), "/?offer=founders")).text();
+  assert.doesNotMatch(founders, /href="#pricing"/);
+  assert.doesNotMatch(founders, /href="\/billing"/);
+});

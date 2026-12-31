@@ -121,7 +121,7 @@ const JOIN_CSS = ":root {\n  --accent: #e8b86d;\n  --accent-2: #e8b86d;\n  --acc
 export const shell = (title, body, wide = false) => new Response(`<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title>
 <style>${JOIN_CSS}</style></head><body${wide ? ' class="join-landing"' : ""}>
-<header class="join-bar"><a class="join-wordmark" href="https://nougenai.com">NouGenAi<span class="join-dot" aria-hidden="true">•</span></a><span class="join-nav">${wide ? '<a href="#how">How it works</a><a href="#pricing">Pricing</a><a href="/billing">Manage plan</a>' : ""}<span class="join-pill" id="os-pill">Windows · Mac · Linux</span></span></header>
+<header class="join-bar"><a class="join-wordmark" href="https://nougenai.com">NouGenAi<span class="join-dot" aria-hidden="true">•</span></a><span class="join-nav">${wide ? '<a href="#how">How it works</a>' : ""}${wide && body.includes('id="pricing"') ? '<a href="#pricing">Pricing</a>' : ""}${wide && body.includes('href="/billing"') ? '<a href="/billing">Manage plan</a>' : ""}<span class="join-pill" id="os-pill">Windows · Mac · Linux</span></span></header>
 <main class="${wide ? "join-wide" : "join-card"}">${body}</main>
 <footer class="join-bar join-meta"><span>Your memory stays on your computer</span><span><a href="/privacy">Privacy</a> · <a href="/terms">Terms</a></span></footer>
 <script>(function(){var u=navigator.userAgent||"",o=/Windows/i.test(u)?"Windows":/Mac/i.test(u)?"macOS":/Linux/i.test(u)?"Linux":"";var e=document.getElementById("os-pill");if(o&&e)e.textContent=o+" ready";})();</script>
