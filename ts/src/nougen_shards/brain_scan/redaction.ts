@@ -59,12 +59,45 @@ export const SECRET_PATTERNS: [RegExp, string][] = [
   [/DefaultEndpointsProtocol\s*=\s*[a-z]+;[^\s]*/g, "<REDACTED_AZURE_CONNECTION>"],
   [/sk_live_[A-Za-z0-9]{16,}/g, "<REDACTED_STRIPE_KEY>"],
   [/sk_test_[A-Za-z0-9]{16,}/g, "<REDACTED_STRIPE_KEY>"],
-  [/glpat-[A-Za-z0-9_\-]{20}/g, "<REDACTED_GITLAB_TOKEN>"],
+  [/glpat-[A-Za-z0-9_\-]{20,}(?:\.[A-Za-z0-9_\-]{2,})*/g, "<REDACTED_GITLAB_TOKEN>"],
   [/npm_[A-Za-z0-9]{36}/g, "<REDACTED_NPM_TOKEN>"],
   [/v1\.0-[A-Za-z0-9]{20,}-[A-Za-z0-9_\-]{20,}/g, "<REDACTED_CLOUDFLARE_TOKEN>"],
   [/(AccountKey\s*=\s*)[A-Za-z0-9+/=]{20,}/gi, "$1<REDACTED_AZURE_KEY>"],
   // A PEM header with no body after it -- a truncated log line.
   [/-----BEGIN[ A-Z0-9]*PRIVATE KEY-----/g, "<REDACTED_PRIVATE_KEY>"],
+
+  // A credential name as a quoted key: JSON, Python dicts. The closing quote after
+  // the name stops both label rules below. The value runs to its own closing quote,
+  // or to the end of the line when the text was cut off. Links, $VARIABLE references
+  // and values a provider rule already replaced are left as they are. So are
+  // names about a token rather than holding one (token_usage, token_url, "tokens").
+  [
+    /((["'])[^"'\\\s]{0,64}(?:TOKEN|(?:SECRET(?:[_-]?KEY)?|PASSWORD|PASSWD|CREDENTIAL|(?:API|PRIVATE|ACCESS)[_-]?KEY)s?)(?![A-Za-z]|(?:[_-]?KEY)?[_-](?:name|type|count|usage|measurement|budget|limit|unit|url|uri|path|file)(?![A-Za-z]))[^"'\\\s]{0,64}\2\s*:\s*(["']))(?!https?:\/\/|(?:\$\{?(?:env:)?[A-Za-z_][\w.]*\}?|<REDACTED_[A-Z_]+>)\3)(?:(?:\\(?:\\|\3|[^\\\n])|(?!\3)[^\\\n])){8,}/gi,
+    "$1<REDACTED_SECRET>",
+  ],
+  // The same, for JSON stored inside a JSON string (quotes carry backslashes).
+  [
+    /(?<!\\)((\\{1,64})(["'])[^"'\\\s]{0,64}(?:TOKEN|(?:SECRET(?:[_-]?KEY)?|PASSWORD|PASSWD|CREDENTIAL|(?:API|PRIVATE|ACCESS)[_-]?KEY)s?)(?![A-Za-z]|(?:[_-]?KEY)?[_-](?:name|type|count|usage|measurement|budget|limit|unit|url|uri|path|file)(?![A-Za-z]))[^"'\\\s]{0,64}\2\3\s*:\s*\2\3)(?!https?:\/\/|(?:\$\{?(?:env:)?[A-Za-z_][\w.]*\}?|<REDACTED_[A-Z_]+>)\2\3)(?:(?:\2\\(?:\2\\|\2\3|[^\\\n])|(?!\3)[^\\\n])){8,}/gi,
+    "$1<REDACTED_SECRET>",
+  ],
+  // NAME="value" with any symbol in it, the quotes escaped or not.
+  [
+    /((?<![A-Za-z0-9_])[A-Za-z0-9_-]{0,64}(?:SECRET|TOKEN|PASSWORD|PASSWD|CREDENTIAL|(?:API|PRIVATE|ACCESS)[_-]?KEY)(?!(?:[_-]?KEY)?[_-](?:name|type|count|usage|measurement|budget|limit|unit|url|uri|path|file)(?![A-Za-z]))[A-Za-z0-9_]{0,64}\s*[=:]\s*(\\{0,64})")(?!https?:\/\/|(?:\$\{?(?:env:)?[A-Za-z_][\w.]*\}?|<REDACTED_[A-Z_]+>)\2")(?!\s|[,\]}]\s*(?:\\*["']|[\[{]|-?\d[\d.eE+-]*\s*[,\]}]|(?:true|false|null)\b|$))(?:(?:(?:\2\\(?:\2\\|\2"|[^\\\n])|(?!")[^\\\n])){8,}(?=\2")|(?:(?:\2\\(?:\2\\|\2"|[^\\\n\s])|(?!")[^\\\n\s])){8,})/gi,
+    "$1<REDACTED_SECRET>",
+  ],
+  // Single quotes apart, because an apostrophe in prose must not run past the end
+  // of the JSON string it sits in.
+  [
+    /((?<![A-Za-z0-9_])[A-Za-z0-9_-]{0,64}(?:SECRET|TOKEN|PASSWORD|PASSWD|CREDENTIAL|(?:API|PRIVATE|ACCESS)[_-]?KEY)(?!(?:[_-]?KEY)?[_-](?:name|type|count|usage|measurement|budget|limit|unit|url|uri|path|file)(?![A-Za-z]))[A-Za-z0-9_]{0,64}\s*[=:]\s*(\\{0,64})')(?!https?:\/\/|(?:\$\{?(?:env:)?[A-Za-z_][\w.]*\}?|<REDACTED_[A-Z_]+>)\2')(?!\s|[,\]}]\s*(?:\\*["']|[\[{]|-?\d[\d.eE+-]*\s*[,\]}]|(?:true|false|null)\b|$))(?:(?:(?!\\*"\s*[,:}\]])(?:\2\\(?:\2\\|\2'|[^\\\n])|(?!')[^\\\n])){8,}(?=\2')|(?:(?!\\*"\s*[,:}\]])(?:\2\\(?:\2\\|\2'|[^\\\n\s])|(?!')[^\\\n\s])){8,})/gi,
+    "$1<REDACTED_SECRET>",
+  ],
+  // NAME=value with symbols. Without this only the part before the first symbol went.
+  // Stops at brackets, separators and the next URL parameter. Name lengths are
+  // capped here so a long run of label words cannot make matching slow.
+  [
+    /((?<![A-Za-z0-9_])[A-Za-z0-9_-]{0,64}(?:SECRET|TOKEN|PASSWORD|PASSWD|CREDENTIAL|(?:API|PRIVATE|ACCESS)[_-]?KEY)(?!(?:[_-]?KEY)?[_-](?:name|type|count|usage|measurement|budget|limit|unit|url|uri|path|file)(?![A-Za-z]))[A-Za-z0-9_]{0,64}\s*[=:]\s*)(?!https?:\/\/|\$\{?(?:env:)?[A-Za-z_][\w.]*\}?(?=[,;|]*(?:[\s"'`()\[\]{}<>\\]|$)|[,;|][\w.-]{1,64}(?:=|:\s))|\*\*[\w-]+\*\*(?=[,;|]*(?:[\s"'`()\[\]{}<>\\]|$)|[,;|][\w.-]{1,64}(?:=|:\s)))(?:[^\s"'`()\[\]{}<>\\,;|&:]|\\(?![\\"'nrt]|$)|&(?![\w.%$\[\]-]+=)|[,;|:](?=[,;|:]{0,16}[^\s"'`()\[\]{}<>,;|:])(?![,;|]{0,16}[\w.-]{1,64}(?:=|:\s))){8,}/gi,
+    "$1<REDACTED_SECRET>",
+  ],
 
   // Runs BEFORE the generic label rule below: that rule matches a bare label
   // anywhere, so NGS_NODE_TOKEN=<value> became NGS_NODE_<REDACTED_SECRET>,

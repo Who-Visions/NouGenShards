@@ -77,7 +77,7 @@ def _pem(kind: str) -> str:
     return "-----BEGIN " + (kind + " " if kind else "") + "PRIVATE" + " KEY-----"
 
 # Bump whenever SHAPES, CONTROLS, or brain_scan.redaction's patterns change.
-VERSION = "2.2.0"
+VERSION = "2.3.0"
 
 __all__ = ["VERSION", "SHAPES", "EMBEDDED", "MARKERS", "LOW_CONFIDENCE",
            "self_test", "StaleBackingSetError",

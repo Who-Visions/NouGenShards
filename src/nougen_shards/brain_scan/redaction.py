@@ -48,6 +48,32 @@ SECRET_PATTERNS = [
     # JWTs
     (re.compile(r'eyJ[a-zA-Z0-9_-]+\.eyJ[a-zA-Z0-9_-]+\.[a-zA-Z0-9_-]*'), "<REDACTED_JWT>"),
 
+    # Stripe, GitLab, npm and Cloudflare's scoped v1.0- tokens (cfat_ above is the older
+    # form). Ahead of the label rules so the provider's own label is kept.
+    (re.compile(r'sk_live_[A-Za-z0-9]{16,}'), "<REDACTED_STRIPE_KEY>"),
+    (re.compile(r'sk_test_[A-Za-z0-9]{16,}'), "<REDACTED_STRIPE_KEY>"),
+    (re.compile(r'glpat-[A-Za-z0-9_\-]{20,}(?:\.[A-Za-z0-9_\-]{2,})*'), "<REDACTED_GITLAB_TOKEN>"),
+    (re.compile(r'npm_[A-Za-z0-9]{36}'), "<REDACTED_NPM_TOKEN>"),
+    (re.compile(r'v1\.0-[A-Za-z0-9]{20,}-[A-Za-z0-9_\-]{20,}'), "<REDACTED_CLOUDFLARE_TOKEN>"),
+
+    # A credential name as a quoted key: JSON, Python dicts. The closing quote after
+    # the name stops both label rules below. The value runs to its own closing quote,
+    # or to the end of the line when the text was cut off. Links, $VARIABLE references
+    # and values a provider rule already replaced are left as they are. So are
+    # names about a token rather than holding one (token_usage, token_url, "tokens").
+    (re.compile(r'''(?i)((["'])[^"'\\\s]{0,64}(?:TOKEN|(?:SECRET(?:[_-]?KEY)?|PASSWORD|PASSWD|CREDENTIAL|(?:API|PRIVATE|ACCESS)[_-]?KEY)s?)(?![A-Za-z]|(?:[_-]?KEY)?[_-](?:name|type|count|usage|measurement|budget|limit|unit|url|uri|path|file)(?![A-Za-z]))[^"'\\\s]{0,64}\2\s*:\s*(["']))(?!https?://|(?:\$\{?(?:env:)?[A-Za-z_][\w.]*\}?|<REDACTED_[A-Z_]+>)\3)(?:(?:\\(?:\\|\3|[^\\\n])|(?!\3)[^\\\n])){8,}'''), r"\1<REDACTED_SECRET>"),
+    # The same, for JSON stored inside a JSON string (quotes carry backslashes).
+    (re.compile(r'''(?i)(?<!\\)((\\{1,64})(["'])[^"'\\\s]{0,64}(?:TOKEN|(?:SECRET(?:[_-]?KEY)?|PASSWORD|PASSWD|CREDENTIAL|(?:API|PRIVATE|ACCESS)[_-]?KEY)s?)(?![A-Za-z]|(?:[_-]?KEY)?[_-](?:name|type|count|usage|measurement|budget|limit|unit|url|uri|path|file)(?![A-Za-z]))[^"'\\\s]{0,64}\2\3\s*:\s*\2\3)(?!https?://|(?:\$\{?(?:env:)?[A-Za-z_][\w.]*\}?|<REDACTED_[A-Z_]+>)\2\3)(?:(?:\2\\(?:\2\\|\2\3|[^\\\n])|(?!\3)[^\\\n])){8,}'''), r"\1<REDACTED_SECRET>"),
+    # NAME="value" with any symbol in it, the quotes escaped or not.
+    (re.compile(r'''(?i)((?<![A-Za-z0-9_])[A-Za-z0-9_-]{0,64}(?:SECRET|TOKEN|PASSWORD|PASSWD|CREDENTIAL|(?:API|PRIVATE|ACCESS)[_-]?KEY)(?!(?:[_-]?KEY)?[_-](?:name|type|count|usage|measurement|budget|limit|unit|url|uri|path|file)(?![A-Za-z]))[A-Za-z0-9_]{0,64}\s*[=:]\s*(\\{0,64})")(?!https?://|(?:\$\{?(?:env:)?[A-Za-z_][\w.]*\}?|<REDACTED_[A-Z_]+>)\2")(?!\s|[,\]}]\s*(?:\\*["']|[\[{]|-?\d[\d.eE+-]*\s*[,\]}]|(?:true|false|null)\b|$))(?:(?:(?:\2\\(?:\2\\|\2"|[^\\\n])|(?!")[^\\\n])){8,}(?=\2")|(?:(?:\2\\(?:\2\\|\2"|[^\\\n\s])|(?!")[^\\\n\s])){8,})'''), r"\1<REDACTED_SECRET>"),
+    # Single quotes apart, because an apostrophe in prose must not run past the end
+    # of the JSON string it sits in.
+    (re.compile(r'''(?i)((?<![A-Za-z0-9_])[A-Za-z0-9_-]{0,64}(?:SECRET|TOKEN|PASSWORD|PASSWD|CREDENTIAL|(?:API|PRIVATE|ACCESS)[_-]?KEY)(?!(?:[_-]?KEY)?[_-](?:name|type|count|usage|measurement|budget|limit|unit|url|uri|path|file)(?![A-Za-z]))[A-Za-z0-9_]{0,64}\s*[=:]\s*(\\{0,64})')(?!https?://|(?:\$\{?(?:env:)?[A-Za-z_][\w.]*\}?|<REDACTED_[A-Z_]+>)\2')(?!\s|[,\]}]\s*(?:\\*["']|[\[{]|-?\d[\d.eE+-]*\s*[,\]}]|(?:true|false|null)\b|$))(?:(?:(?!\\*"\s*[,:}\]])(?:\2\\(?:\2\\|\2'|[^\\\n])|(?!')[^\\\n])){8,}(?=\2')|(?:(?!\\*"\s*[,:}\]])(?:\2\\(?:\2\\|\2'|[^\\\n\s])|(?!')[^\\\n\s])){8,})'''), r"\1<REDACTED_SECRET>"),
+    # NAME=value with symbols. Without this only the part before the first symbol went.
+    # Stops at brackets, separators and the next URL parameter. Name lengths are
+    # capped here so a long run of label words cannot make matching slow.
+    (re.compile(r'''(?i)((?<![A-Za-z0-9_])[A-Za-z0-9_-]{0,64}(?:SECRET|TOKEN|PASSWORD|PASSWD|CREDENTIAL|(?:API|PRIVATE|ACCESS)[_-]?KEY)(?!(?:[_-]?KEY)?[_-](?:name|type|count|usage|measurement|budget|limit|unit|url|uri|path|file)(?![A-Za-z]))[A-Za-z0-9_]{0,64}\s*[=:]\s*)(?!https?://|\$\{?(?:env:)?[A-Za-z_][\w.]*\}?(?=[,;|]*(?:[\s"'`()\[\]{}<>\\]|$)|[,;|][\w.-]{1,64}(?:=|:\s))|\*\*[\w-]+\*\*(?=[,;|]*(?:[\s"'`()\[\]{}<>\\]|$)|[,;|][\w.-]{1,64}(?:=|:\s)))(?:[^\s"'`()\[\]{}<>\\,;|&:]|\\(?![\\"'nrt]|$)|&(?![\w.%$\[\]-]+=)|[,;|:](?=[,;|:]{0,16}[^\s"'`()\[\]{}<>,;|:])(?![,;|]{0,16}[\w.-]{1,64}(?:=|:\s))){8,}'''), r"\1<REDACTED_SECRET>"),
+
     # General API Keys / Tokens. Broadened value charset to cover base64/url-safe
     # secrets (+/=.~) so they are not truncated at the first special char, and
     # added common credential labels (bearer, client_secret, pwd, pat, ...).
@@ -88,12 +114,6 @@ SECRET_PATTERNS = [
     # an AccountKey was.
     (re.compile(r'-----END[ A-Z0-9]*PRIVATE KEY-----'), "<REDACTED_PRIVATE_KEY>"),
     (re.compile(r'DefaultEndpointsProtocol\s*=\s*[a-z]+;[^\s]*'), "<REDACTED_AZURE_CONNECTION>"),
-    (re.compile(r'sk_live_[A-Za-z0-9]{16,}'), "<REDACTED_STRIPE_KEY>"),
-    (re.compile(r'sk_test_[A-Za-z0-9]{16,}'), "<REDACTED_STRIPE_KEY>"),
-    (re.compile(r'glpat-[A-Za-z0-9_\-]{20}'), "<REDACTED_GITLAB_TOKEN>"),
-    (re.compile(r'npm_[A-Za-z0-9]{36}'), "<REDACTED_NPM_TOKEN>"),
-    # Cloudflare's scoped v1.0- tokens; cfat_ above covers only the older form.
-    (re.compile(r'v1\.0-[A-Za-z0-9]{20,}-[A-Za-z0-9_\-]{20,}'), "<REDACTED_CLOUDFLARE_TOKEN>"),
     # Azure connection strings. Keeps the AccountKey= label so the line stays
     # diagnosable, and destroys only the value.
     (re.compile(r'(?i)(AccountKey\s*=\s*)[A-Za-z0-9+/=]{20,}'), r"\1<REDACTED_AZURE_KEY>"),
