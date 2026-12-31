@@ -126,3 +126,55 @@ def test_billing_bindings_use_a_service_binding(monkeypatch):
         {"type": "service", "name": "BILLING", "service": "nougen-billing", "environment": "production"},
         {"type": "secret_text", "name": "BILLING_SITE_TOKEN", "text": "fake-nougen_join_billing_site_token"},
     ]
+
+
+class _LiveCF:
+    def __init__(self, names, scripts=("nougen-join",)):
+        self.names, self.scripts = names, scripts
+
+    def call(self, method, path):
+        if path.endswith("/settings"):
+            return {"bindings": [{"name": n} for n in self.names]}
+        return [{"id": s} for s in self.scripts]
+
+
+def _no_join_token(prefix):
+    raise SystemExit("no keymaker secret starting " + prefix)
+
+
+def test_missing_secrets_keep_what_is_live(monkeypatch):
+    deploy = _load_deploy()
+    monkeypatch.delenv("NOUGEN_JOIN_CF_TOKEN_NAME", raising=False)
+    monkeypatch.setattr(deploy.keymaker, "get_secret", lambda name: None)
+    monkeypatch.setattr(deploy, "newest", _no_join_token)
+    cf = _LiveCF(["CF_API_TOKEN", "BILLING", "BILLING_SITE_TOKEN"])
+
+    def live():
+        return deploy.live_bindings(cf, "acct")
+
+    assert deploy.provisioning_token(live) == {"type": "inherit", "name": "CF_API_TOKEN"}
+    assert deploy.billing_bindings({}, live) == [
+        {"type": "inherit", "name": "BILLING"}, {"type": "inherit", "name": "BILLING_SITE_TOKEN"}]
+    assert deploy.billing_bindings({"NOUGEN_JOIN_BILLING": "off"}, live) == []
+
+
+def test_a_first_deploy_without_a_join_token_stops(monkeypatch):
+    import pytest
+    deploy = _load_deploy()
+    monkeypatch.delenv("NOUGEN_JOIN_CF_TOKEN_NAME", raising=False)
+    monkeypatch.setattr(deploy, "newest", _no_join_token)
+    cf = _LiveCF([], scripts=())
+    with pytest.raises(SystemExit, match="no keymaker secret"):
+        deploy.provisioning_token(lambda: deploy.live_bindings(cf, "acct"))
+
+
+def test_an_unreadable_live_worker_stops_the_deploy():
+    import pytest
+    deploy = _load_deploy()
+
+    class Broken:
+        def call(self, *args):
+            raise RuntimeError("api down")
+
+    with pytest.raises(SystemExit, match="nothing deployed"):
+        deploy.live_bindings(Broken(), "acct")

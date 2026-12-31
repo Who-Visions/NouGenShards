@@ -3,7 +3,7 @@
     python workers/join/deploy.py
 
 Reads from the keymaker (never printed): the join service's scoped Cloudflare token
-(newest CLOUDFLARE_JOIN_TOKEN_*), NOUGEN_JOIN_GOOGLE_CLIENT_ID/_SECRET, and the
+(newest CLOUDFLARE_JOIN_TOKEN_*; the live one is kept if none), NOUGEN_JOIN_GOOGLE_CLIENT_ID/_SECRET, and the
 operator's full token only to upload the script and bind the custom domain.
 """
 import json
@@ -106,15 +106,47 @@ def relay_bindings(env) -> list:
     ]
 
 
-def billing_bindings(env) -> list:
+def live_bindings(c, acct) -> set:
+    """Names bound on the running worker; empty only when the script does not exist yet.
+    Asked only when the keymaker is missing something, so a failed read stops the deploy
+    rather than letting it drop what is live."""
+    try:
+        if not any(s.get("id") == SCRIPT for s in c.call("GET", f"/accounts/{acct}/workers/scripts") or []):
+            return set()
+        settings = c.call("GET", f"/accounts/{acct}/workers/scripts/{SCRIPT}/settings")
+        return {b["name"] for b in settings["bindings"]}
+    except Exception as e:  # noqa: BLE001 - unknown must not read as "nothing bound"
+        raise SystemExit(f"cannot read the live worker's bindings ({type(e).__name__}); nothing deployed")
+
+
+def provisioning_token(live) -> dict:
+    """CF_API_TOKEN: the named or newest join token, else keep the one already live."""
+    name = os.environ.get("NOUGEN_JOIN_CF_TOKEN_NAME", "").strip()
+    try:
+        value = keymaker.get_secret(name) if name else newest("CLOUDFLARE_JOIN_TOKEN_")
+    except SystemExit:
+        if "CF_API_TOKEN" not in live():
+            raise
+        print("no CLOUDFLARE_JOIN_TOKEN_* in keymaker: inheriting the live worker's")
+        return {"type": "inherit", "name": "CF_API_TOKEN"}
+    return {"type": "secret_text", "name": "CF_API_TOKEN", "text": value}
+
+
+def billing_bindings(env, live=lambda: set()) -> list:
     """Bindings that turn on paid checkout through the nougen-billing worker.
 
-    Off unless the keymaker holds NOUGEN_JOIN_BILLING_SITE_TOKEN, the token the
-    billing worker's SITES entry "join" expects. A service binding is used
+    On when the keymaker holds NOUGEN_JOIN_BILLING_SITE_TOKEN, the token the
+    billing worker's "join" site expects, or when the running worker already has
+    it (kept as is). NOUGEN_JOIN_BILLING=off turns it off. A service binding is used
     because a worker cannot fetch another worker's workers.dev address.
     """
+    if (env.get("NOUGEN_JOIN_BILLING") or "").strip().lower() == "off":
+        return []
     token = keymaker.get_secret("NOUGEN_JOIN_BILLING_SITE_TOKEN")
     if not token:
+        if {"BILLING", "BILLING_SITE_TOKEN"} <= live():
+            print("NOUGEN_JOIN_BILLING_SITE_TOKEN not in keymaker: keeping the live checkout bindings")
+            return [{"type": "inherit", "name": "BILLING"}, {"type": "inherit", "name": "BILLING_SITE_TOKEN"}]
         print("NOUGEN_JOIN_BILLING_SITE_TOKEN not in keymaker: paid checkout stays off")
         return []
     service = (env.get("NOUGEN_JOIN_BILLING_SERVICE") or "nougen-billing").strip()
@@ -146,13 +178,14 @@ def main():
     c = client()
     acct = c.account_id
     zone = t._zone_for(c, "join." + ZONE)
-    join_token_name = os.environ.get("NOUGEN_JOIN_CF_TOKEN_NAME", "").strip()
-    join_cf_token = keymaker.get_secret(join_token_name) if join_token_name else newest("CLOUDFLARE_JOIN_TOKEN_")
+    def live():
+        return live_bindings(c, acct)
+
     bindings = [
         {"type": "ratelimit", "name": "JOIN_RL", "namespace_id": "1001", "simple": {"limit": 3, "period": 60}},
         {"type": "durable_object_namespace", "name": "COORD", "class_name": "JoinCoordinator"},
         {"type": "kv_namespace", "name": "TENANTS", "namespace_id": t._find_namespace(c)},
-        {"type": "secret_text", "name": "CF_API_TOKEN", "text": join_cf_token},
+        provisioning_token(live),
         *_google_pair(),
         {"type": "plain_text", "name": "CF_ACCOUNT_ID", "text": acct},
         {"type": "plain_text", "name": "CF_ZONE_ID", "text": zone},
@@ -162,7 +195,7 @@ def main():
         {"type": "plain_text", "name": "LINK_TTL_DAYS", "text": "14"},
     ]
     bindings += relay_bindings(os.environ)
-    bindings += billing_bindings(os.environ)
+    bindings += billing_bindings(os.environ, live)
     if any(b.get("text") in (None, "") for b in bindings if b["type"] in ("secret_text", "plain_text")):
         raise SystemExit("a keymaker value is missing; nothing deployed")
     meta = {"main_module": "worker.js", "compatibility_date": "2026-11-11", "bindings": bindings,
