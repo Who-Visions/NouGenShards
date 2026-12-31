@@ -3,6 +3,9 @@
 All notable changes to NouGenShards will be documented in this file.
 
 ## [Unreleased]
+### Added
+- **Native recall and self-finding commands** (`tools/install_native_recall.py`): `nougen` and `nougen-mcp` look for a working install each time they run, and `nougen-reflex` puts keyword recall in front of every Claude Code and Antigravity message and holds connectors, search and web reads until recall was called. No path, version or connector id is pinned.
+
 ### Changed
 - **Recall counts only real usefulness marks** (`history.mark_scores`, `living_rank.usefulness`): the stored `utility_score` mixed "worked" marks with bulk-import defaults and nightly decay, and on a live vault it only ever moved the wanted shard down. Ranking now reads the marks from history, ignores a mark made before the shard now at that id existed, and still keeps forgotten and retracted shards down. No stored score is rewritten. `NOUGEN_LIVING_RANK` without `utility` restores the old reading.
 
