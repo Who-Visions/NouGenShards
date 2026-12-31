@@ -130,15 +130,17 @@ def test_billing_bindings_use_a_service_binding(monkeypatch):
 
 
 class _LiveCF:
-    """The deployed version is "v-live"; a newer upload that never deployed would be another id."""
-    def __init__(self, names, scripts=("nougen-join",), split=False):
-        self.names, self.scripts, self.split = names, scripts, split
+    """Version "v2" is deployed; `latest` is the newest upload, `split` adds a second deployed one."""
+    def __init__(self, names, scripts=("nougen-join",), split=False, latest="v2"):
+        self.names, self.scripts, self.split, self.latest = names, scripts, split, latest
 
     def call(self, method, path):
         if path.endswith("/deployments"):
-            versions = [{"version_id": "v-live"}] + ([{"version_id": "v-next"}] if self.split else [])
-            return {"deployments": [{"versions": versions}, {"versions": [{"version_id": "v-old"}]}]}
-        if path.endswith("/versions/v-live"):
+            versions = [{"version_id": "v2"}] + ([{"version_id": "v1"}] if self.split else [])
+            return {"deployments": [{"versions": versions}]}
+        if path.endswith("/versions"):
+            return {"items": [{"id": "v1", "number": 1}, {"id": self.latest, "number": 3}]}
+        if path.endswith("/versions/v2"):
             return {"resources": {"bindings": [{"name": n} for n in self.names]}}
         assert path.endswith("/workers/scripts"), path
         return [{"id": s} for s in self.scripts]
@@ -158,10 +160,9 @@ def test_missing_secrets_keep_what_is_live(monkeypatch):
     def live():
         return deploy.live_bindings(cf, "acct")
 
-    assert deploy.provisioning_token(live) == {"type": "inherit", "name": "CF_API_TOKEN", "version_id": "v-live"}
+    assert deploy.provisioning_token(live) == {"type": "inherit", "name": "CF_API_TOKEN"}
     assert deploy.billing_bindings({}, live) == [
-        {"type": "inherit", "name": "BILLING", "version_id": "v-live"},
-        {"type": "inherit", "name": "BILLING_SITE_TOKEN", "version_id": "v-live"}]
+        {"type": "inherit", "name": "BILLING"}, {"type": "inherit", "name": "BILLING_SITE_TOKEN"}]
     assert deploy.billing_bindings({"NOUGEN_JOIN_BILLING": "off"}, live) == []
 
 
@@ -187,8 +188,9 @@ def test_an_unreadable_live_worker_stops_the_deploy():
         deploy.live_bindings(Broken(), "acct")
 
 
-def test_split_traffic_stops_the_deploy():
+def test_split_traffic_or_an_undeployed_upload_stops_the_deploy():
     import pytest
     deploy = _load_deploy()
-    with pytest.raises(SystemExit, match="nothing deployed"):
-        deploy.live_bindings(_LiveCF(["CF_API_TOKEN"], split=True), "acct")
+    for cf in (_LiveCF(["CF_API_TOKEN"], split=True), _LiveCF(["CF_API_TOKEN"], latest="v3")):
+        with pytest.raises(SystemExit, match="nothing deployed"):
+            deploy.live_bindings(cf, "acct")
