@@ -130,12 +130,17 @@ def test_billing_bindings_use_a_service_binding(monkeypatch):
 
 
 class _LiveCF:
-    def __init__(self, names, scripts=("nougen-join",)):
-        self.names, self.scripts = names, scripts
+    """The deployed version is "v-live"; a newer upload that never deployed would be another id."""
+    def __init__(self, names, scripts=("nougen-join",), split=False):
+        self.names, self.scripts, self.split = names, scripts, split
 
     def call(self, method, path):
-        if path.endswith("/settings"):
-            return {"bindings": [{"name": n} for n in self.names]}
+        if path.endswith("/deployments"):
+            versions = [{"version_id": "v-live"}] + ([{"version_id": "v-next"}] if self.split else [])
+            return {"deployments": [{"versions": versions}, {"versions": [{"version_id": "v-old"}]}]}
+        if path.endswith("/versions/v-live"):
+            return {"resources": {"bindings": [{"name": n} for n in self.names]}}
+        assert path.endswith("/workers/scripts"), path
         return [{"id": s} for s in self.scripts]
 
 
@@ -153,9 +158,10 @@ def test_missing_secrets_keep_what_is_live(monkeypatch):
     def live():
         return deploy.live_bindings(cf, "acct")
 
-    assert deploy.provisioning_token(live) == {"type": "inherit", "name": "CF_API_TOKEN"}
+    assert deploy.provisioning_token(live) == {"type": "inherit", "name": "CF_API_TOKEN", "version_id": "v-live"}
     assert deploy.billing_bindings({}, live) == [
-        {"type": "inherit", "name": "BILLING"}, {"type": "inherit", "name": "BILLING_SITE_TOKEN"}]
+        {"type": "inherit", "name": "BILLING", "version_id": "v-live"},
+        {"type": "inherit", "name": "BILLING_SITE_TOKEN", "version_id": "v-live"}]
     assert deploy.billing_bindings({"NOUGEN_JOIN_BILLING": "off"}, live) == []
 
 
@@ -179,3 +185,10 @@ def test_an_unreadable_live_worker_stops_the_deploy():
 
     with pytest.raises(SystemExit, match="nothing deployed"):
         deploy.live_bindings(Broken(), "acct")
+
+
+def test_split_traffic_stops_the_deploy():
+    import pytest
+    deploy = _load_deploy()
+    with pytest.raises(SystemExit, match="nothing deployed"):
+        deploy.live_bindings(_LiveCF(["CF_API_TOKEN"], split=True), "acct")

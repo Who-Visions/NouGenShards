@@ -106,17 +106,26 @@ def relay_bindings(env) -> list:
     ]
 
 
-def live_bindings(c, acct) -> set:
-    """Names bound on the running worker; empty only when the script does not exist yet.
-    Asked only when the keymaker is missing something, so a failed read stops the deploy
-    rather than letting it drop what is live."""
+def live_bindings(c, acct) -> dict:
+    """{binding name: version id} for the DEPLOYED version; empty only when the script does not
+    exist yet. Not the latest upload, which may never have been deployed. Asked only when the
+    keymaker is missing something, so a failed or unclear read stops the deploy."""
+    base = f"/accounts/{acct}/workers/scripts"
     try:
-        if not any(s.get("id") == SCRIPT for s in c.call("GET", f"/accounts/{acct}/workers/scripts") or []):
-            return set()
-        settings = c.call("GET", f"/accounts/{acct}/workers/scripts/{SCRIPT}/settings")
-        return {b["name"] for b in settings["bindings"]}
+        if not any(s.get("id") == SCRIPT for s in c.call("GET", base) or []):
+            return {}
+        versions = c.call("GET", f"{base}/{SCRIPT}/deployments")["deployments"][0]["versions"]
+        if len(versions) != 1:
+            raise ValueError("traffic is split between versions")
+        vid = versions[0]["version_id"]
+        bound = c.call("GET", f"{base}/{SCRIPT}/versions/{vid}")["resources"]["bindings"]
+        return {b["name"]: vid for b in bound}
     except Exception as e:  # noqa: BLE001 - unknown must not read as "nothing bound"
         raise SystemExit(f"cannot read the live worker's bindings ({type(e).__name__}); nothing deployed")
+
+
+def keep(name, live_now) -> dict:
+    return {"type": "inherit", "name": name, "version_id": live_now[name]}
 
 
 def provisioning_token(live) -> dict:
@@ -125,14 +134,15 @@ def provisioning_token(live) -> dict:
     try:
         value = keymaker.get_secret(name) if name else newest("CLOUDFLARE_JOIN_TOKEN_")
     except SystemExit:
-        if "CF_API_TOKEN" not in live():
+        now = live()
+        if "CF_API_TOKEN" not in now:
             raise
         print("no CLOUDFLARE_JOIN_TOKEN_* in keymaker: inheriting the live worker's")
-        return {"type": "inherit", "name": "CF_API_TOKEN"}
+        return keep("CF_API_TOKEN", now)
     return {"type": "secret_text", "name": "CF_API_TOKEN", "text": value}
 
 
-def billing_bindings(env, live=lambda: set()) -> list:
+def billing_bindings(env, live=lambda: {}) -> list:
     """Bindings that turn on paid checkout through the nougen-billing worker.
 
     On when the keymaker holds NOUGEN_JOIN_BILLING_SITE_TOKEN, the token the
@@ -144,9 +154,10 @@ def billing_bindings(env, live=lambda: set()) -> list:
         return []
     token = keymaker.get_secret("NOUGEN_JOIN_BILLING_SITE_TOKEN")
     if not token:
-        if {"BILLING", "BILLING_SITE_TOKEN"} <= live():
+        now = live()
+        if {"BILLING", "BILLING_SITE_TOKEN"} <= now.keys():
             print("NOUGEN_JOIN_BILLING_SITE_TOKEN not in keymaker: keeping the live checkout bindings")
-            return [{"type": "inherit", "name": "BILLING"}, {"type": "inherit", "name": "BILLING_SITE_TOKEN"}]
+            return [keep("BILLING", now), keep("BILLING_SITE_TOKEN", now)]
         print("NOUGEN_JOIN_BILLING_SITE_TOKEN not in keymaker: paid checkout stays off")
         return []
     service = (env.get("NOUGEN_JOIN_BILLING_SERVICE") or "nougen-billing").strip()
