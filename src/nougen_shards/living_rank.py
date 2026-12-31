@@ -66,7 +66,7 @@ _TITLE_LINK = re.compile(
     r"(\d+)\s*@\s*db\s*(\d+)(?:\s*@\s*([\w.-]+))?", re.I)
 #: A clock time in the title marks a point-in-time reading ("Tunnel check 21:05 EST").
 _CLOCK_TITLE = re.compile(r"\b(?:[01]?\d|2[0-3]):[0-5]\d\b")
-_DEAD_TAGS = {"retracted", "tombstone"}
+_DEAD_TAGS = {"retracted", "tombstone", "forgotten"}
 
 #: Partial index so finding every replacement never scans the vault. The query
 #: must repeat this text exactly or SQLite will not use the index.

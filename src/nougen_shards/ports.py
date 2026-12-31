@@ -45,7 +45,11 @@ def msg_port() -> int:
 
 
 def peer_msg_port(node: str) -> int:
-    """Another machine's listener; never inherits this machine's own setting."""
+    """Another machine's listener.
+
+    NOUGEN_MSG_PORT is the port every machine shares, so it counts here too. What only
+    moves this machine (NOUGEN_AGY_MSG_PORT, its own NOUGEN_NODE_<NODE>_PORT) does not.
+    """
     return _first(_node_key(node), "NOUGEN_MSG_PORT") or MSG_FALLBACK
 
 

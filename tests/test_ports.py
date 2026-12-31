@@ -65,3 +65,10 @@ def test_listener_starts_without_the_package(monkeypatch):
     monkeypatch.setitem(sys.modules, "nougen_shards.ports", None)  # import raises
     monkeypatch.setenv("NOUGEN_AGY_MSG_PORT", "29999")
     assert node.resolve_port() == (29999, "env")
+
+
+def test_shared_setting_moves_every_machine_and_a_node_setting_wins(monkeypatch):
+    monkeypatch.setenv("NOUGEN_MSG_PORT", "29463")
+    assert (ports.msg_port(), ports.peer_msg_port("beta")) == (29463, 29463)
+    monkeypatch.setenv("NOUGEN_NODE_BETA_PORT", "29473")
+    assert (ports.msg_port(), ports.peer_msg_port("beta")) == (29463, 29473)

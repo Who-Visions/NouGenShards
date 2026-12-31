@@ -1006,7 +1006,8 @@ def _service_state(svc: Dict[str, Any]) -> Dict[str, Any]:
     answers = False
     if health:
         try:
-            with urllib.request.urlopen(health, timeout=1.5):
+            # Never through http_proxy on this box: a proxy's own error page would read as the service.
+            with urllib.request.build_opener(*_handlers(health)).open(health, timeout=1.5):
                 answers = True
         except urllib.error.HTTPError:
             answers = True          # something is listening

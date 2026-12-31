@@ -51,6 +51,7 @@ from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tupl
 
 from . import endpoints
 from . import roundtable as rt
+from .mesh import _TokenStaysHome
 
 
 @dataclass(frozen=True)
@@ -186,7 +187,9 @@ def _http_json(url: str, *, body: Optional[Any] = None, key: str = "", timeout: 
     data = None
     if body is not None:
         data, headers["Content-Type"] = json.dumps(body).encode(), "application/json"
-    with urllib.request.urlopen(urllib.request.Request(url, data=data, headers=headers), timeout=timeout) as r:
+    # urllib copies every header onto a redirect; the key is for this address only.
+    opener = urllib.request.build_opener(_TokenStaysHome)
+    with opener.open(urllib.request.Request(url, data=data, headers=headers), timeout=timeout) as r:
         return json.loads(r.read().decode("utf-8"))
 
 

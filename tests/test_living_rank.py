@@ -403,3 +403,15 @@ def test_a_note_against_a_replaced_ruling_never_leads_through_recall(vault, clai
     order = refs(ask())
     assert order[0] == current and old not in order
     assert note not in order or order.index(note) > 0
+
+
+def test_a_forgotten_correction_hands_the_answer_back(vault):
+    old = put("Parcel scanner channel", OLD, 20)
+    new = put(f"Correction to {old}: parcel scanner channel", NEW, 2)
+    assert refs(ask())[0] == new
+    sid, db = (int(x) for x in new.split("@db"))
+    row = core.get_shard_by_id(sid, db)
+    digest = core.CanonicalShardRef.compute_hash(row["domain_key"] or "", row["title"], row["content"], row["timestamp"])
+    assert core.shards_forget(core.CanonicalShardRef(db_index=db, shard_id=sid, content_hash=digest))
+    hits = ask()
+    assert refs(hits)[0] == old and not hits[0].get("superseded_by")

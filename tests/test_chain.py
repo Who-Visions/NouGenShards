@@ -840,3 +840,37 @@ def test_job_round_trips_through_disk(tmp_path):
 def test_no_model_version_or_price_is_written_in_the_module():
     src = inspect.getsource(chain)
     assert not re.search(r"(haiku|sonnet|opus|fable)-\d", src)
+
+
+@pytest.mark.parametrize("elsewhere", [True, False])
+def test_the_trckr_key_does_not_follow_a_redirect_to_another_address(elsewhere):
+    import http.server
+    import threading
+    seen = []
+
+    class H(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            seen.append(self.headers.get("Authorization"))
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b"{}")
+
+        def do_POST(self):
+            self.rfile.read(int(self.headers["Content-Length"]))
+            self.send_response(302)
+            self.send_header("Location", f"http://127.0.0.1:{(other if elsewhere else first).server_port}/next")
+            self.end_headers()
+
+        def log_message(self, *a):
+            pass
+
+    first, other = (http.server.HTTPServer(("127.0.0.1", 0), H) for _ in range(2))
+    for srv in (first, other):
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        assert chain._http_json(f"http://127.0.0.1:{first.server_port}/ingest", body={}, key="fake-key") == {}
+    finally:
+        for srv in (first, other):
+            srv.shutdown()
+            srv.server_close()
+    assert seen == [None if elsewhere else "Bearer fake-key"]
