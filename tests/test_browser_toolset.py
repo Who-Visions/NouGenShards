@@ -1,9 +1,11 @@
 import http.server
 import json
+import sqlite3
 import threading
 
 import pytest
 
+from nougen_shards.approval_ledger import ApprovalLedger
 from nougen_shards.browser_toolset import (
     ALLOW,
     APPROVAL_REQUIRED,
@@ -280,3 +282,15 @@ def test_real_browser_end_to_end(tmp_path):
     finally:
         driver.close()
         server.shutdown()
+
+
+def test_unimplemented_member_never_asks_for_approval(tmp_path):
+    asked = []
+    run = runner()
+    run.confirm = lambda request: asked.append(request) or True
+    run.ledger = ApprovalLedger(tmp_path / "approvals.db")
+    [result] = run.run_batch([block("form_input", {"ref": "ref_1", "value": "x"})])
+    assert result["content"] == "Error: form_input is not implemented here."
+    assert asked == [] and run.pending == {}
+    with sqlite3.connect(run.ledger.path) as db:
+        assert db.execute("SELECT COUNT(*) FROM approvals").fetchone()[0] == 0

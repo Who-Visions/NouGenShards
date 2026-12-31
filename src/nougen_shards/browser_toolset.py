@@ -392,6 +392,13 @@ class ToolsetRunner:
         except Exception:
             page = ""
         decision = self.policy.decide(member, tool_input, page)
+        # Before any question: a call the driver cannot run needs no approval, and its ledger
+        # row would end as "started once and reported an error".
+        if decision.verdict != BLOCK and member not in self.implemented:
+            self.audit.record(self.toolset, member, tool_input, page, decision, "unimplemented")
+            return self._result(
+                tool_use_id, f"Error: {member} is not implemented here.", is_error=True,
+            ), False
         if decision.verdict == APPROVAL_REQUIRED and self.confirm is not None:
             rid = self._open_request(decision.approval_key, member, page)
             said_yes = self.confirm({"member": member, "page": page, "input": AuditLog.scrub(tool_input)})
@@ -437,11 +444,6 @@ class ToolsetRunner:
 
     def _execute(self, tool_use_id: str, member: str, tool_input: dict, page: str,
                  decision: Decision) -> tuple[dict, bool]:
-        if member not in self.implemented:
-            self.audit.record(self.toolset, member, tool_input, page, decision, "unimplemented")
-            return self._result(
-                tool_use_id, f"Error: {member} is not implemented here.", is_error=True,
-            ), False
         try:
             validate_input(member, tool_input, self.driver.viewport())
             value = self.driver.call(member, tool_input)
