@@ -38,5 +38,9 @@
   {
     "change": "Render public join onboarding pages from compiled nougen-core tokens with the warm contact-page adaptation (flat gold CTA, amber eyebrow, emerald status dot, accessible dark-theme panel links, 65ch reading measure, 44px touch action target, visible focus ring, reduced-motion respect).",
     "selector": ".join-shell, .join-panel, .join-action, .join-footer"
+  },
+  {
+    "change": "List paid plans in a second join panel under free signup, one --space-5 below it: a lead line stating Free and monthly USD billing, then one full-width join-action per plan (name and price) with a one-line hint. When checkout is closed each plan is a join-host label, not a button.",
+    "selector": ".join-plans"
   }
 ]

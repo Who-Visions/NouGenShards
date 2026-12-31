@@ -151,6 +151,10 @@ h1 {
   box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
 }
 
+.join-plans {
+  margin-top: var(--space-5);
+}
+
 .join-panel a:not(.join-action) {
   color: var(--join-amber, var(--accent));
   text-decoration: underline;

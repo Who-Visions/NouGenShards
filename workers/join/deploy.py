@@ -106,6 +106,24 @@ def relay_bindings(env) -> list:
     ]
 
 
+def billing_bindings(env) -> list:
+    """Bindings that turn on paid checkout through the nougen-billing worker.
+
+    Off unless the keymaker holds NOUGEN_JOIN_BILLING_SITE_TOKEN, the token the
+    billing worker's SITES entry "join" expects. A service binding is used
+    because a worker cannot fetch another worker's workers.dev address.
+    """
+    token = keymaker.get_secret("NOUGEN_JOIN_BILLING_SITE_TOKEN")
+    if not token:
+        print("NOUGEN_JOIN_BILLING_SITE_TOKEN not in keymaker: paid checkout stays off")
+        return []
+    service = (env.get("NOUGEN_JOIN_BILLING_SERVICE") or "nougen-billing").strip()
+    return [
+        {"type": "service", "name": "BILLING", "service": service, "environment": "production"},
+        {"type": "secret_text", "name": "BILLING_SITE_TOKEN", "text": token},
+    ]
+
+
 def _google_pair() -> list:
     """Google sign-in client for join, resolved as a PAIR. Both in the keymaker: send both.
     Neither: keep the live worker's pair (Cloudflare "inherit"; needs an existing worker, so a
@@ -144,6 +162,7 @@ def main():
         {"type": "plain_text", "name": "LINK_TTL_DAYS", "text": "14"},
     ]
     bindings += relay_bindings(os.environ)
+    bindings += billing_bindings(os.environ)
     if any(b.get("text") in (None, "") for b in bindings if b["type"] in ("secret_text", "plain_text")):
         raise SystemExit("a keymaker value is missing; nothing deployed")
     meta = {"main_module": "worker.js", "compatibility_date": "2026-11-11", "bindings": bindings,

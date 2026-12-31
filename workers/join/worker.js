@@ -6,6 +6,9 @@
 //   GET  /j/<code>         one-button page (OS detected)
 //   GET  /j/<code>/setup   Windows "Set up NouGen.cmd"
 //   GET  /j/<code>/setup.sh  macOS / Linux one-file setup
+//   GET  /google/start?plan=plus|pro|max  sign in, then Stripe Checkout
+//   GET  /billing               sign in, then the Stripe billing portal
+//   GET  /plan/done             where Checkout returns to
 //   GET  /privacy, /terms, /health
 //
 // Provisioning mirrors nougen_shards.tenant_onboard: a collision-resistant tunnel
@@ -15,7 +18,9 @@
 // Abuse limits: verified Google email required; at most JOIN_MAX_PER_IP_DAY new
 // tenants per client IP per day; links expire (LINK_TTL_DAYS).
 //
-// Bindings: TENANTS (KV). Secrets: CF_API_TOKEN, GOOGLE_CLIENT_SECRET.
+// Bindings: TENANTS (KV), BILLING (service: nougen-billing, optional).
+// Secrets: CF_API_TOKEN, GOOGLE_CLIENT_SECRET, BILLING_SITE_TOKEN (optional).
+// Paid checkout is off unless both BILLING and BILLING_SITE_TOKEN are bound.
 // Vars: CF_ACCOUNT_ID, CF_ZONE_ID, ZONE_NAME, GOOGLE_CLIENT_ID, NODE_PORT,
 //       JOIN_MAX_PER_IP_DAY, LINK_TTL_DAYS.
 
@@ -110,7 +115,7 @@ export function tunnelIdFromToken(tok) {
 
 // ------------------------------------------------------------------ pages
 // BEGIN GENERATED NOUGEN-CORE CSS
-const JOIN_CSS = ":root {\n  --accent: #e8b86d;\n  --accent-2: #e8b86d;\n  --accent-green: #a9c79b;\n  --accent-purple: #c8bfad;\n  --accent-rgb: 232, 184, 109;\n  --bg: #141414;\n  --bg-gradient: var(--bg);\n  --cluster-gap: 1.25rem;\n  --control-ink: #141414;\n  --danger: #ffb4ab;\n  --fleet-card-min: 23rem;\n  --focus: #e8b86d;\n  --font-main: system-ui, sans-serif;\n  --font-mono: Consolas, monospace;\n  --line: #777777;\n  --line-body: 1.65;\n  --line-glow: #777777;\n  --motion-ease: ease-out;\n  --motion-fast: 120ms;\n  --muted: #bdb8ad;\n  --panel: #202020;\n  --panel-2: #282828;\n  --panel-hover: #333333;\n  --panel-solid: #202020;\n  --radius-lg: 4px;\n  --radius-md: 3px;\n  --radius-sm: 2px;\n  --reading-measure: 65ch;\n  --space-1: 0.25rem;\n  --space-2: 0.5rem;\n  --space-3: 0.75rem;\n  --space-4: 1rem;\n  --space-5: 1.5rem;\n  --space-6: 2rem;\n  --status-conflict-bg: rgba(255, 180, 171, 0.12);\n  --status-conflict-border: #ffb4ab;\n  --status-conflict-text: #ffb4ab;\n  --status-offline-bg: rgba(189, 184, 173, 0.10);\n  --status-offline-border: #777777;\n  --status-offline-text: #bdb8ad;\n  --status-pending-bg: rgba(232, 184, 109, 0.12);\n  --status-pending-border: #e8b86d;\n  --status-pending-text: #e8b86d;\n  --status-sim-bg: rgba(189, 184, 173, 0.10);\n  --status-sim-border: #777777;\n  --status-sim-text: #bdb8ad;\n  --status-verified-bg: rgba(169, 199, 155, 0.12);\n  --status-verified-border: #a9c79b;\n  --status-verified-text: #a9c79b;\n  --target-min: 1.5rem;\n  --target-touch: 2.75rem;\n  --text: #f2eee6;\n  --type-body: 1rem;\n  --type-meta: 0.8125rem;\n  --warn: #e8b86d;\n  --workbench-width: 87.5rem;\n}\n:root[data-theme=\"dark\"] {\n\n}\n:root[data-theme=\"light\"] {\n  --accent: #765013;\n  --accent-2: #765013;\n  --bg: #f5f1e8;\n  --control-ink: #ffffff;\n  --danger: #a62520;\n  --focus: #765013;\n  --line: #76716a;\n  --muted: #555047;\n  --panel: #ffffff;\n  --panel-2: #eee9df;\n  --panel-hover: #e1dbce;\n  --panel-solid: #ffffff;\n  --status-conflict-bg: rgba(166, 37, 32, 0.10);\n  --status-conflict-border: #a62520;\n  --status-conflict-text: #a62520;\n  --status-offline-bg: rgba(85, 80, 71, 0.08);\n  --status-offline-border: #76716a;\n  --status-offline-text: #555047;\n  --status-pending-bg: rgba(118, 80, 19, 0.10);\n  --status-pending-border: #765013;\n  --status-pending-text: #765013;\n  --status-sim-bg: rgba(85, 80, 71, 0.08);\n  --status-sim-border: #76716a;\n  --status-sim-text: #555047;\n  --status-verified-bg: rgba(20, 90, 50, 0.10);\n  --status-verified-border: #145a32;\n  --status-verified-text: #145a32;\n  --text: #202020;\n}\n\n:where(a, button, input, select, textarea, [tabindex]):focus-visible {\n  outline: 2px solid var(--focus);\n  outline-offset: 3px;\n}\n@media (prefers-reduced-motion: reduce) {\n  *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }\n}\n\n/* Warm join theme: matches the nougenai.com contact page (gold-to-coral action,\n   amber eyebrow pill, emerald accent dot, nested dark cards). */\n:root:not([data-theme=\"light\"]) {\n  --bg: #0d0d0d;\n  --bg-gradient: var(--bg);\n  --panel: #141414;\n  --panel-2: #1b1b1b;\n  --panel-hover: #222222;\n  --panel-solid: #141414;\n  --line: #262626;\n  --line-glow: #262626;\n  --muted: #9a9a9a;\n  --join-amber: #d9a75a;\n  --join-amber-bg: #231c12;\n  --join-amber-border: #3d311e;\n  --join-emerald: #34d399;\n  --join-emerald-bg: #132720;\n  --join-emerald-border: #1f4236;\n  --join-cta-bg: #e2b86b;\n  --join-cta-hover: #d9a75a;\n  --join-cta-ink: #111111;\n}\n\n/* Light theme: same roles, darker inks so the warm accents keep contrast on a pale background. */\n:root[data-theme=\"light\"] {\n  --join-amber: #765013;\n  --join-amber-bg: #f3e6cf;\n  --join-amber-border: #d8bf91;\n  --join-emerald: #145a32;\n  --join-emerald-bg: #dcefe3;\n  --join-emerald-border: #9cc9ad;\n  --join-cta-bg: #765013;\n  --join-cta-ink: #ffffff;\n  --join-cta-hover: #5e400f;\n}\n\n* {\n  box-sizing: border-box;\n}\n\nbody {\n  min-height: 100vh;\n  margin: 0;\n  display: flex;\n  flex-direction: column;\n  justify-content: space-between;\n  gap: var(--space-5);\n  padding: var(--space-5) var(--space-4);\n  font-family: var(--font-main);\n  font-size: var(--type-body);\n  line-height: var(--line-body);\n  color: var(--text);\n  background: var(--bg);\n  -webkit-font-smoothing: antialiased;\n}\n\n.join-bar {\n  width: 100%;\n  max-width: 61.25rem;\n  margin: 0 auto;\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  gap: var(--space-3);\n  font-size: var(--type-meta);\n  color: var(--muted);\n}\n\n.join-wordmark {\n  color: var(--text);\n  font-weight: 800;\n  font-size: 1.25rem;\n  letter-spacing: -0.02em;\n  text-decoration: none;\n}\n\n.join-dot {\n  color: var(--join-emerald, #34d399);\n  margin-left: 2px;\n}\n\n.join-pill {\n  display: inline-flex;\n  align-items: center;\n  gap: var(--space-2);\n  padding: 0.375rem var(--space-3);\n  border: 1px solid var(--line);\n  border-radius: 8px;\n  background: var(--panel);\n  font-family: var(--font-mono);\n  font-size: 0.6875rem;\n  letter-spacing: 0.04em;\n  text-transform: uppercase;\n  color: var(--muted);\n}\n\n.join-pill::before {\n  content: \"\";\n  width: 7px;\n  height: 7px;\n  border-radius: 2px;\n  background: var(--join-emerald, #34d399);\n}\n\n.join-card {\n  width: 100%;\n  max-width: 33.75rem;\n  margin: auto;\n  text-align: center;\n}\n\n.join-eyebrow {\n  display: inline-flex;\n  align-items: center;\n  gap: 0.375rem;\n  margin: 0 0 1.125rem;\n  padding: 0.375rem 0.875rem;\n  background: var(--join-amber-bg, var(--panel-2));\n  border: 1px solid var(--join-amber-border, var(--line));\n  border-radius: 8px;\n  color: var(--join-amber, var(--accent));\n  font-size: 0.6875rem;\n  font-weight: 600;\n  letter-spacing: 0.08em;\n  text-transform: uppercase;\n}\n\nh1 {\n  font-size: clamp(2.25rem, 7vw, 2.875rem);\n  font-weight: 800;\n  letter-spacing: -0.03em;\n  line-height: 1.1;\n  margin: 0 0 0.875rem;\n}\n\n.join-lead {\n  max-width: 28.75rem;\n  margin: 0 auto 1.75rem;\n  font-size: 0.9375rem;\n  color: var(--muted);\n}\n\n.join-panel {\n  background: var(--panel);\n  border: 1px solid var(--line);\n  border-radius: 18px;\n  padding: var(--space-5);\n  text-align: left;\n  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);\n}\n\n.join-panel a:not(.join-action) {\n  color: var(--join-amber, var(--accent));\n  text-decoration: underline;\n  text-underline-offset: 2px;\n}\n\n.join-panel a:not(.join-action):hover {\n  color: var(--text);\n}\n\n.join-action {\n  width: 100%;\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n  gap: var(--space-3);\n  min-height: var(--target-touch);\n  padding: 0.9375rem 1.375rem;\n  background: var(--join-cta-bg, var(--text));\n  color: var(--join-cta-ink, var(--bg));\n  border: none;\n  border-radius: 12px;\n  text-decoration: none;\n  font-weight: 700;\n  font-size: 0.9375rem;\n  transition: background-color var(--motion-fast) var(--motion-ease), transform 80ms ease;\n}\n\n.join-action:hover {\n  background: var(--join-cta-hover, var(--muted));\n}\n\n.join-action:active {\n  transform: translateY(1px);\n}\n\n.join-host {\n  display: inline-block;\n  margin: 0 0 var(--space-4);\n  padding: var(--space-1) var(--space-3);\n  border: 1px solid var(--line);\n  border-radius: 8px;\n  background: var(--panel-2);\n  font-family: var(--font-mono);\n  font-size: var(--type-meta);\n  overflow-wrap: anywhere;\n}\n\n.join-steps {\n  margin: 1.125rem 0 0;\n  padding: 1.125rem 0 0;\n  border-top: 1px solid var(--line);\n  list-style: none;\n  display: grid;\n  gap: 0.625rem;\n}\n\n.join-step {\n  display: grid;\n  grid-template-columns: 2.5rem 1fr;\n  gap: 0.875rem;\n  align-items: center;\n  background: var(--panel-2);\n  border: 1px solid var(--line);\n  border-radius: 12px;\n  padding: 0.875rem var(--space-4);\n  font-size: var(--type-meta);\n  line-height: 1.45;\n  color: var(--muted);\n  text-align: left;\n}\n\n.join-step-num {\n  width: 2.5rem;\n  height: 2.5rem;\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n  border-radius: 10px;\n  background: var(--join-amber-bg, var(--panel));\n  border: 1px solid var(--join-amber-border, var(--line));\n  color: var(--join-amber, var(--text));\n  font-weight: 700;\n  font-size: 0.9375rem;\n}\n\n.join-step:last-child .join-step-num {\n  background: var(--join-emerald-bg, var(--panel));\n  border-color: var(--join-emerald-border, var(--line));\n  color: var(--join-emerald, var(--text));\n}\n\n.join-step strong {\n  color: var(--text);\n  font-weight: 600;\n}\n\n.join-meta,\nsmall {\n  color: var(--muted);\n  font-size: var(--type-meta);\n}\n\n.join-meta a {\n  color: var(--muted);\n  text-decoration: none;\n}\n\n.join-meta a:hover {\n  color: var(--text);\n}\n\n.join-hint {\n  margin: var(--space-3) 0 0;\n  color: var(--muted);\n  font-size: var(--type-meta);\n  text-align: center;\n}\n\ncode {\n  font-family: var(--font-mono);\n  font-size: var(--type-meta);\n  background: var(--panel-2);\n  border: 1px solid var(--line);\n  border-radius: 6px;\n  padding: 0.125rem var(--space-1);\n  overflow-wrap: anywhere;\n}";
+const JOIN_CSS = ":root {\n  --accent: #e8b86d;\n  --accent-2: #e8b86d;\n  --accent-green: #a9c79b;\n  --accent-purple: #c8bfad;\n  --accent-rgb: 232, 184, 109;\n  --bg: #141414;\n  --bg-gradient: var(--bg);\n  --cluster-gap: 1.25rem;\n  --control-ink: #141414;\n  --danger: #ffb4ab;\n  --fleet-card-min: 23rem;\n  --focus: #e8b86d;\n  --font-main: system-ui, sans-serif;\n  --font-mono: Consolas, monospace;\n  --line: #777777;\n  --line-body: 1.65;\n  --line-glow: #777777;\n  --motion-ease: ease-out;\n  --motion-fast: 120ms;\n  --muted: #bdb8ad;\n  --panel: #202020;\n  --panel-2: #282828;\n  --panel-hover: #333333;\n  --panel-solid: #202020;\n  --radius-lg: 4px;\n  --radius-md: 3px;\n  --radius-sm: 2px;\n  --reading-measure: 65ch;\n  --space-1: 0.25rem;\n  --space-2: 0.5rem;\n  --space-3: 0.75rem;\n  --space-4: 1rem;\n  --space-5: 1.5rem;\n  --space-6: 2rem;\n  --status-conflict-bg: rgba(255, 180, 171, 0.12);\n  --status-conflict-border: #ffb4ab;\n  --status-conflict-text: #ffb4ab;\n  --status-offline-bg: rgba(189, 184, 173, 0.10);\n  --status-offline-border: #777777;\n  --status-offline-text: #bdb8ad;\n  --status-pending-bg: rgba(232, 184, 109, 0.12);\n  --status-pending-border: #e8b86d;\n  --status-pending-text: #e8b86d;\n  --status-sim-bg: rgba(189, 184, 173, 0.10);\n  --status-sim-border: #777777;\n  --status-sim-text: #bdb8ad;\n  --status-verified-bg: rgba(169, 199, 155, 0.12);\n  --status-verified-border: #a9c79b;\n  --status-verified-text: #a9c79b;\n  --target-min: 1.5rem;\n  --target-touch: 2.75rem;\n  --text: #f2eee6;\n  --type-body: 1rem;\n  --type-meta: 0.8125rem;\n  --warn: #e8b86d;\n  --workbench-width: 87.5rem;\n}\n:root[data-theme=\"dark\"] {\n\n}\n:root[data-theme=\"light\"] {\n  --accent: #765013;\n  --accent-2: #765013;\n  --bg: #f5f1e8;\n  --control-ink: #ffffff;\n  --danger: #a62520;\n  --focus: #765013;\n  --line: #76716a;\n  --muted: #555047;\n  --panel: #ffffff;\n  --panel-2: #eee9df;\n  --panel-hover: #e1dbce;\n  --panel-solid: #ffffff;\n  --status-conflict-bg: rgba(166, 37, 32, 0.10);\n  --status-conflict-border: #a62520;\n  --status-conflict-text: #a62520;\n  --status-offline-bg: rgba(85, 80, 71, 0.08);\n  --status-offline-border: #76716a;\n  --status-offline-text: #555047;\n  --status-pending-bg: rgba(118, 80, 19, 0.10);\n  --status-pending-border: #765013;\n  --status-pending-text: #765013;\n  --status-sim-bg: rgba(85, 80, 71, 0.08);\n  --status-sim-border: #76716a;\n  --status-sim-text: #555047;\n  --status-verified-bg: rgba(20, 90, 50, 0.10);\n  --status-verified-border: #145a32;\n  --status-verified-text: #145a32;\n  --text: #202020;\n}\n\n:where(a, button, input, select, textarea, [tabindex]):focus-visible {\n  outline: 2px solid var(--focus);\n  outline-offset: 3px;\n}\n@media (prefers-reduced-motion: reduce) {\n  *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }\n}\n\n/* Warm join theme: matches the nougenai.com contact page (gold-to-coral action,\n   amber eyebrow pill, emerald accent dot, nested dark cards). */\n:root:not([data-theme=\"light\"]) {\n  --bg: #0d0d0d;\n  --bg-gradient: var(--bg);\n  --panel: #141414;\n  --panel-2: #1b1b1b;\n  --panel-hover: #222222;\n  --panel-solid: #141414;\n  --line: #262626;\n  --line-glow: #262626;\n  --muted: #9a9a9a;\n  --join-amber: #d9a75a;\n  --join-amber-bg: #231c12;\n  --join-amber-border: #3d311e;\n  --join-emerald: #34d399;\n  --join-emerald-bg: #132720;\n  --join-emerald-border: #1f4236;\n  --join-cta-bg: #e2b86b;\n  --join-cta-hover: #d9a75a;\n  --join-cta-ink: #111111;\n}\n\n/* Light theme: same roles, darker inks so the warm accents keep contrast on a pale background. */\n:root[data-theme=\"light\"] {\n  --join-amber: #765013;\n  --join-amber-bg: #f3e6cf;\n  --join-amber-border: #d8bf91;\n  --join-emerald: #145a32;\n  --join-emerald-bg: #dcefe3;\n  --join-emerald-border: #9cc9ad;\n  --join-cta-bg: #765013;\n  --join-cta-ink: #ffffff;\n  --join-cta-hover: #5e400f;\n}\n\n* {\n  box-sizing: border-box;\n}\n\nbody {\n  min-height: 100vh;\n  margin: 0;\n  display: flex;\n  flex-direction: column;\n  justify-content: space-between;\n  gap: var(--space-5);\n  padding: var(--space-5) var(--space-4);\n  font-family: var(--font-main);\n  font-size: var(--type-body);\n  line-height: var(--line-body);\n  color: var(--text);\n  background: var(--bg);\n  -webkit-font-smoothing: antialiased;\n}\n\n.join-bar {\n  width: 100%;\n  max-width: 61.25rem;\n  margin: 0 auto;\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  gap: var(--space-3);\n  font-size: var(--type-meta);\n  color: var(--muted);\n}\n\n.join-wordmark {\n  color: var(--text);\n  font-weight: 800;\n  font-size: 1.25rem;\n  letter-spacing: -0.02em;\n  text-decoration: none;\n}\n\n.join-dot {\n  color: var(--join-emerald, #34d399);\n  margin-left: 2px;\n}\n\n.join-pill {\n  display: inline-flex;\n  align-items: center;\n  gap: var(--space-2);\n  padding: 0.375rem var(--space-3);\n  border: 1px solid var(--line);\n  border-radius: 8px;\n  background: var(--panel);\n  font-family: var(--font-mono);\n  font-size: 0.6875rem;\n  letter-spacing: 0.04em;\n  text-transform: uppercase;\n  color: var(--muted);\n}\n\n.join-pill::before {\n  content: \"\";\n  width: 7px;\n  height: 7px;\n  border-radius: 2px;\n  background: var(--join-emerald, #34d399);\n}\n\n.join-card {\n  width: 100%;\n  max-width: 33.75rem;\n  margin: auto;\n  text-align: center;\n}\n\n.join-eyebrow {\n  display: inline-flex;\n  align-items: center;\n  gap: 0.375rem;\n  margin: 0 0 1.125rem;\n  padding: 0.375rem 0.875rem;\n  background: var(--join-amber-bg, var(--panel-2));\n  border: 1px solid var(--join-amber-border, var(--line));\n  border-radius: 8px;\n  color: var(--join-amber, var(--accent));\n  font-size: 0.6875rem;\n  font-weight: 600;\n  letter-spacing: 0.08em;\n  text-transform: uppercase;\n}\n\nh1 {\n  font-size: clamp(2.25rem, 7vw, 2.875rem);\n  font-weight: 800;\n  letter-spacing: -0.03em;\n  line-height: 1.1;\n  margin: 0 0 0.875rem;\n}\n\n.join-lead {\n  max-width: 28.75rem;\n  margin: 0 auto 1.75rem;\n  font-size: 0.9375rem;\n  color: var(--muted);\n}\n\n.join-panel {\n  background: var(--panel);\n  border: 1px solid var(--line);\n  border-radius: 18px;\n  padding: var(--space-5);\n  text-align: left;\n  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);\n}\n\n.join-plans {\n  margin-top: var(--space-5);\n}\n\n.join-panel a:not(.join-action) {\n  color: var(--join-amber, var(--accent));\n  text-decoration: underline;\n  text-underline-offset: 2px;\n}\n\n.join-panel a:not(.join-action):hover {\n  color: var(--text);\n}\n\n.join-action {\n  width: 100%;\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n  gap: var(--space-3);\n  min-height: var(--target-touch);\n  padding: 0.9375rem 1.375rem;\n  background: var(--join-cta-bg, var(--text));\n  color: var(--join-cta-ink, var(--bg));\n  border: none;\n  border-radius: 12px;\n  text-decoration: none;\n  font-weight: 700;\n  font-size: 0.9375rem;\n  transition: background-color var(--motion-fast) var(--motion-ease), transform 80ms ease;\n}\n\n.join-action:hover {\n  background: var(--join-cta-hover, var(--muted));\n}\n\n.join-action:active {\n  transform: translateY(1px);\n}\n\n.join-host {\n  display: inline-block;\n  margin: 0 0 var(--space-4);\n  padding: var(--space-1) var(--space-3);\n  border: 1px solid var(--line);\n  border-radius: 8px;\n  background: var(--panel-2);\n  font-family: var(--font-mono);\n  font-size: var(--type-meta);\n  overflow-wrap: anywhere;\n}\n\n.join-steps {\n  margin: 1.125rem 0 0;\n  padding: 1.125rem 0 0;\n  border-top: 1px solid var(--line);\n  list-style: none;\n  display: grid;\n  gap: 0.625rem;\n}\n\n.join-step {\n  display: grid;\n  grid-template-columns: 2.5rem 1fr;\n  gap: 0.875rem;\n  align-items: center;\n  background: var(--panel-2);\n  border: 1px solid var(--line);\n  border-radius: 12px;\n  padding: 0.875rem var(--space-4);\n  font-size: var(--type-meta);\n  line-height: 1.45;\n  color: var(--muted);\n  text-align: left;\n}\n\n.join-step-num {\n  width: 2.5rem;\n  height: 2.5rem;\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n  border-radius: 10px;\n  background: var(--join-amber-bg, var(--panel));\n  border: 1px solid var(--join-amber-border, var(--line));\n  color: var(--join-amber, var(--text));\n  font-weight: 700;\n  font-size: 0.9375rem;\n}\n\n.join-step:last-child .join-step-num {\n  background: var(--join-emerald-bg, var(--panel));\n  border-color: var(--join-emerald-border, var(--line));\n  color: var(--join-emerald, var(--text));\n}\n\n.join-step strong {\n  color: var(--text);\n  font-weight: 600;\n}\n\n.join-meta,\nsmall {\n  color: var(--muted);\n  font-size: var(--type-meta);\n}\n\n.join-meta a {\n  color: var(--muted);\n  text-decoration: none;\n}\n\n.join-meta a:hover {\n  color: var(--text);\n}\n\n.join-hint {\n  margin: var(--space-3) 0 0;\n  color: var(--muted);\n  font-size: var(--type-meta);\n  text-align: center;\n}\n\ncode {\n  font-family: var(--font-mono);\n  font-size: var(--type-meta);\n  background: var(--panel-2);\n  border: 1px solid var(--line);\n  border-radius: 6px;\n  padding: 0.125rem var(--space-1);\n  overflow-wrap: anywhere;\n}";
 // END GENERATED NOUGEN-CORE CSS
 
 export const shell = (title, body) => new Response(`<!doctype html><html lang="en"><head><meta charset="utf-8">
@@ -135,7 +140,32 @@ export const OFFERS = {
   founders: { eyebrow: "Founders offer", note: "You came from the NouGenShards founders offer. Your node is set up the same way, and your account is marked as a founder so your locked price is honoured when billing opens." },
 };
 export const offerOf = (name) => (Object.prototype.hasOwnProperty.call(OFFERS, name) ? name : "");
-const landing = (offer = "") => LANDING
+// Monthly paid plans beside the free signup. The Stripe prices live in the
+// nougen-billing catalog and are found by lookup key; no price id is kept here.
+export const PLANS = {
+  plus: { name: "Plus", price: 20, lookup_key: "nougen_plus_month", blurb: "For everyday work." },
+  pro: { name: "Pro", price: 100, lookup_key: "nougen_pro_month", blurb: "Heavy daily use." },
+  max: { name: "Max", price: 200, lookup_key: "nougen_max_month", blurb: "Highest limits, first access." },
+};
+export const planOf = (name) => (Object.prototype.hasOwnProperty.call(PLANS, name) ? name : "");
+const planInPurpose = (purpose) => (String(purpose).startsWith("plan-") ? planOf(String(purpose).slice(5)) : "");
+export const billingReady = (env) => Boolean(env.BILLING && env.BILLING_SITE_TOKEN);
+
+const planChoice = (id, p, open) => `${open
+  ? `<a class="join-action" href="/google/start?plan=${id}">${p.name}: $${p.price} a month</a>`
+  : `<p class="join-host">${p.name}: $${p.price} a month</p>`}
+<p class="join-hint">${p.blurb}</p>`;
+const plansPanel = (open) => `<section class="join-panel join-plans" aria-label="Plans">
+<p class="join-lead">Free: $0, sign in with Google above. Paid plans are billed monthly in US dollars.</p>
+${Object.entries(PLANS).map(([id, p]) => planChoice(id, p, open)).join("\n")}
+<p class="join-hint">${open
+  ? `A paid plan renews every month until you cancel. <a href="/billing">Manage or cancel your plan</a>.`
+  : "Paid checkout is not open yet."}</p>
+</section>`;
+
+// A visitor from an offer was told their locked price is kept, so that page
+// does not sell them a list price.
+const landing = (offer = "", open = false) => (LANDING + (offer ? "" : "\n" + plansPanel(open)))
   .replace('<p class="join-eyebrow">Provision node</p>', `<p class="join-eyebrow">${offer ? OFFERS[offer].eyebrow : "Provision node"}</p>`)
   .replace('href="/google/start"', `href="/google/start${offer ? "?offer=" + offer : ""}"`)
   .replace('<section class="join-panel">', `${offer ? `<p class="join-hint join-offer">${esc(OFFERS[offer].note)}</p>\n` : ""}<section class="join-panel">`);
@@ -154,6 +184,68 @@ ${step(3, "Use it", "connect Claude or ChatGPT to https://shards.nougenai.com/mc
 
 const PRIVACY = `<h1>Privacy</h1><section class="join-panel"><p>We use your Google sign-in only to read your email address, which names your node and lets you sign in again. We store your email, your node's address and its connection keys. We do not read your mail, contacts or files, and we do not sell or share your information.</p><p><strong>If you choose Google Drive</strong> (for people with no computer), Google also lets NouGen use one hidden folder in your Drive that only NouGen can see; we cannot see anything else in your Drive. Your memories are encrypted before they are saved there and in our search index. NouGen holds the keys so it can search for you, which means the operator could technically read them; remove access any time in your Google Account under Security, Third-party connections.</p><p>To remove your node and its records, sign in again and use the delete option, or write to <a href="mailto:privacy@nougenai.com">privacy@nougenai.com</a>.</p></section>`;
 const TERMS = `<h1>Terms</h1><section class="join-panel"><p>NouGen nodes are provided as-is, without warranty. Do not use your node for anything unlawful or abusive; nodes used that way are removed. Unused nodes that never connect may be removed after the setup link expires.</p></section>`;
+
+// ------------------------------------------------------------------ billing
+// join is one "site" of nougen-billing. It vouches for the signed-in person
+// with a short signature over a user id derived from the Google email, the
+// same id their tenant gets, so paying needs no node to exist yet.
+const BILLING_SITE = "join";
+
+export async function billingUserSig(token, userId, now = Date.now()) {
+  const exp = Math.floor(now / 1000) + 120;
+  const key = await crypto.subtle.importKey("raw", enc.encode(token), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const sig = new Uint8Array(await crypto.subtle.sign("HMAC", key, enc.encode(`nougen-billing-uid-v1:${BILLING_SITE}:${userId}:${exp}`)));
+  return `${exp}.${[...sig].map((b) => b.toString(16).padStart(2, "0")).join("")}`;
+}
+
+// Over the service binding, so the host name is only a placeholder.
+async function billing(env, path, body) {
+  const headers = { authorization: "Bearer " + env.BILLING_SITE_TOKEN };
+  if (body) headers["content-type"] = "application/json";
+  const r = await env.BILLING.fetch("https://nougen-billing" + path,
+    body ? { method: "POST", headers, body: JSON.stringify(body) } : { method: "GET", headers });
+  return { ok: r.ok, status: r.status, body: await r.json().catch(() => ({})) };
+}
+
+const notOpen = () => shell("Not open yet", `<h1>Paid checkout is not open yet</h1><p>Nothing was charged.</p><p><a class="join-action" href="/">Join free</a></p>`);
+const billingDown = () => shell("Billing unavailable", `<h1>Billing is unavailable</h1><p>Nothing was charged. Try again in a few minutes.</p><p><a class="join-action" href="/">Back</a></p>`);
+const toStripe = (location) => new Response(null, { status: 302, headers: { location, "cache-control": "no-store", "referrer-policy": "no-referrer" } });
+const isHttps = (u) => typeof u === "string" && u.startsWith("https://");
+
+async function portalRedirect(env, origin, userId) {
+  const r = await billing(env, "/portal", { site: BILLING_SITE, user_id: userId,
+    user_sig: await billingUserSig(env.BILLING_SITE_TOKEN, userId), return_url: origin + "/" });
+  if (r.status === 404) return shell("No paid plan", `<h1>No paid plan on this account</h1><p><a class="join-action" href="/">See plans</a></p>`);
+  return r.ok && isHttps(r.body.url) ? toStripe(r.body.url) : billingDown();
+}
+
+// Someone who already pays is sent to the portal, never sold a second plan.
+// If we cannot tell whether they pay, nothing is sold.
+export async function billingSignedIn(env, origin, email, plan = "") {
+  if (!billingReady(env)) return notOpen();
+  try {
+    const userId = await emailTenantId(email);
+    if (!plan) return await portalRedirect(env, origin, userId);
+    const have = await billing(env, `/entitlement?site=${BILLING_SITE}&user_id=${encodeURIComponent(userId)}`);
+    if (!have.ok) return billingDown();
+    if (have.body.active) return await portalRedirect(env, origin, userId);
+    const r = await billing(env, "/checkout", { site: BILLING_SITE, user_id: userId,
+      user_sig: await billingUserSig(env.BILLING_SITE_TOKEN, userId), lookup_key: PLANS[plan].lookup_key,
+      email, success_url: origin + "/plan/done", cancel_url: origin + "/" });
+    return r.ok && isHttps(r.body.url) ? toStripe(r.body.url) : billingDown();
+  } catch {
+    return billingDown();
+  }
+}
+
+// Anyone can open this address, so it claims nothing about a payment.
+const PLAN_DONE = `<p class="join-eyebrow">Back from checkout</p>
+<h1>Now set up your memory</h1>
+<p class="join-lead">Stripe emails your receipt. Sign in with the same Google account to set up.</p>
+<section class="join-panel">
+<a class="join-action" href="/google/start">Set up on my computer</a>
+<p class="join-hint">No computer? <a href="/google/drive">Use your Google Drive</a>. <a href="/billing">Manage or cancel your plan</a>.</p>
+</section>`;
 
 const linkPage = (name, code, host) => shell("NouGen setup", `<p class="join-eyebrow">Step 2 of 3</p>
 <h1>Hi ${esc(name)}</h1>
@@ -783,7 +875,7 @@ async function makeState(env, purpose = "join") {
 // offer), or "" for an invalid one. The purpose is inside the signature.
 async function stateValid(env, state) {
   let parts = String(state || "").split("."), purpose = "join";
-  if (parts.length === 4 && (parts[0] === "open" || parts[0] === "drive" || offerOf(parts[0]))) { purpose = parts[0]; parts = parts.slice(1); }
+  if (parts.length === 4 && (parts[0] === "open" || parts[0] === "drive" || parts[0] === "billing" || planInPurpose(parts[0]) || offerOf(parts[0]))) { purpose = parts[0]; parts = parts.slice(1); }
   if (parts.length !== 3 || !env.GOOGLE_CLIENT_SECRET) return "";
   const [nonce, issued, sig] = parts;
   const age = Date.now() - Number(issued);
@@ -809,7 +901,10 @@ export async function markOffer(env, email, offer) {
 }
 
 async function googleStart(env, url, purpose = "join") {
-  if (purpose === "join") purpose = offerOf(url.searchParams.get("offer") || "") || "join";
+  if (purpose === "join") {
+    const plan = billingReady(env) ? planOf(url.searchParams.get("plan") || "") : "";
+    purpose = plan ? "plan-" + plan : offerOf(url.searchParams.get("offer") || "") || "join";
+  }
   const state = await makeState(env, purpose);
   const q = new URLSearchParams({ client_id: env.GOOGLE_CLIENT_ID, redirect_uri: `${url.origin}/google/callback`,
     response_type: "code", state,
@@ -937,16 +1032,20 @@ export default {
     const url = new URL(req.url), path = url.pathname;
     try {
       if (path === "/health") return new Response("ok");
-      if (path === "/") return shell("Join NouGen", landing(offerOf(url.searchParams.get("offer") || "")));
+      if (path === "/") return shell("Join NouGen", landing(offerOf(url.searchParams.get("offer") || ""), billingReady(env)));
+      if (path === "/plan/done") return shell("Back from checkout", PLAN_DONE);
+      if (path === "/billing") return billingReady(env) ? googleStart(env, url, "billing") : notOpen();
       if (path === "/privacy") return shell("Privacy", PRIVACY);
       if (path === "/terms") return shell("Terms", TERMS);
-      if (path === "/google/start") return googleStart(env, url);
+      if (path === "/google/start") return url.searchParams.has("plan") && !billingReady(env) ? notOpen() : googleStart(env, url);
       if (path === "/open") return googleStart(env, url, "open");
       if (path === "/google/drive") return googleStart(env, url, "drive");
       if (path === "/google/callback") {
         const g = await googleEmail(env, url, req);
         const { email, purpose } = g;
         if (purpose === "open") return openNode(env, email);
+        if (purpose === "billing") return billingSignedIn(env, url.origin, email);
+        if (planInPurpose(purpose)) return billingSignedIn(env, url.origin, email, planInPurpose(purpose));
         if (purpose === "drive") return driveJoin(env, req, email, g);
         const known = await env.TENANTS.get("tenant:" + email);
         if (!known && !(await underIpLimit(env, req.headers.get("cf-connecting-ip") || "?")))
