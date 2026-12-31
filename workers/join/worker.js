@@ -6,6 +6,9 @@
 //   GET  /j/<code>         one-button page (OS detected)
 //   GET  /j/<code>/setup   Windows "Set up NouGen.cmd"
 //   GET  /j/<code>/setup.sh  macOS / Linux one-file setup
+//   GET  /google/start?plan=plus|pro|max  sign in, then Stripe Checkout
+//   GET  /billing               sign in, then the Stripe billing portal
+//   GET  /plan/done             where Checkout returns to
 //   GET  /privacy, /terms, /health
 //
 // Provisioning mirrors nougen_shards.tenant_onboard: a collision-resistant tunnel
@@ -15,7 +18,9 @@
 // Abuse limits: verified Google email required; at most JOIN_MAX_PER_IP_DAY new
 // tenants per client IP per day; links expire (LINK_TTL_DAYS).
 //
-// Bindings: TENANTS (KV). Secrets: CF_API_TOKEN, GOOGLE_CLIENT_SECRET.
+// Bindings: TENANTS (KV), BILLING (service: nougen-billing, optional).
+// Secrets: CF_API_TOKEN, GOOGLE_CLIENT_SECRET, BILLING_SITE_TOKEN (optional).
+// Paid checkout is off unless both BILLING and BILLING_SITE_TOKEN are bound.
 // Vars: CF_ACCOUNT_ID, CF_ZONE_ID, ZONE_NAME, GOOGLE_CLIENT_ID, NODE_PORT,
 //       JOIN_MAX_PER_IP_DAY, LINK_TTL_DAYS.
 
@@ -135,7 +140,32 @@ export const OFFERS = {
   founders: { eyebrow: "Founders offer", note: "You came from the NouGenShards founders offer. Your node is set up the same way, and your account is marked as a founder so your locked price is honoured when billing opens." },
 };
 export const offerOf = (name) => (Object.prototype.hasOwnProperty.call(OFFERS, name) ? name : "");
-const landing = (offer = "") => LANDING
+// Monthly paid plans beside the free signup. The Stripe prices live in the
+// nougen-billing catalog and are found by lookup key; no price id is kept here.
+export const PLANS = {
+  plus: { name: "Plus", price: 20, lookup_key: "nougen_plus_month", blurb: "For everyday work." },
+  pro: { name: "Pro", price: 100, lookup_key: "nougen_pro_month", blurb: "Heavy daily use." },
+  max: { name: "Max", price: 200, lookup_key: "nougen_max_month", blurb: "Highest limits, first access." },
+};
+export const planOf = (name) => (Object.prototype.hasOwnProperty.call(PLANS, name) ? name : "");
+const planInPurpose = (purpose) => (String(purpose).startsWith("plan-") ? planOf(String(purpose).slice(5)) : "");
+export const billingReady = (env) => Boolean(env.BILLING && env.BILLING_SITE_TOKEN);
+
+const planChoice = (id, p, open) => `${open
+  ? `<a class="join-action" href="/google/start?plan=${id}">${p.name}: $${p.price} a month</a>`
+  : `<p class="join-host">${p.name}: $${p.price} a month</p>`}
+<p class="join-hint">${p.blurb}</p>`;
+const plansPanel = (open) => `<section class="join-panel" aria-label="Plans" style="margin-top:1.5rem">
+<p class="join-lead">Free: $0, sign in with Google above. Paid plans are billed monthly in US dollars.</p>
+${Object.entries(PLANS).map(([id, p]) => planChoice(id, p, open)).join("\n")}
+<p class="join-hint">${open
+  ? `A paid plan renews every month until you cancel. <a href="/billing">Manage or cancel your plan</a>.`
+  : "Paid checkout is not open yet."}</p>
+</section>`;
+
+// A visitor from an offer was told their locked price is kept, so that page
+// does not sell them a list price.
+const landing = (offer = "", open = false) => (LANDING + (offer ? "" : "\n" + plansPanel(open)))
   .replace('<p class="join-eyebrow">Provision node</p>', `<p class="join-eyebrow">${offer ? OFFERS[offer].eyebrow : "Provision node"}</p>`)
   .replace('href="/google/start"', `href="/google/start${offer ? "?offer=" + offer : ""}"`)
   .replace('<section class="join-panel">', `${offer ? `<p class="join-hint join-offer">${esc(OFFERS[offer].note)}</p>\n` : ""}<section class="join-panel">`);
@@ -154,6 +184,68 @@ ${step(3, "Use it", "connect Claude or ChatGPT to https://shards.nougenai.com/mc
 
 const PRIVACY = `<h1>Privacy</h1><section class="join-panel"><p>We use your Google sign-in only to read your email address, which names your node and lets you sign in again. We store your email, your node's address and its connection keys. We do not read your mail, contacts or files, and we do not sell or share your information.</p><p><strong>If you choose Google Drive</strong> (for people with no computer), Google also lets NouGen use one hidden folder in your Drive that only NouGen can see; we cannot see anything else in your Drive. Your memories are encrypted before they are saved there and in our search index. NouGen holds the keys so it can search for you, which means the operator could technically read them; remove access any time in your Google Account under Security, Third-party connections.</p><p>To remove your node and its records, sign in again and use the delete option, or write to <a href="mailto:privacy@nougenai.com">privacy@nougenai.com</a>.</p></section>`;
 const TERMS = `<h1>Terms</h1><section class="join-panel"><p>NouGen nodes are provided as-is, without warranty. Do not use your node for anything unlawful or abusive; nodes used that way are removed. Unused nodes that never connect may be removed after the setup link expires.</p></section>`;
+
+// ------------------------------------------------------------------ billing
+// join is one "site" of nougen-billing. It vouches for the signed-in person
+// with a short signature over a user id derived from the Google email, the
+// same id their tenant gets, so paying needs no node to exist yet.
+const BILLING_SITE = "join";
+
+export async function billingUserSig(token, userId, now = Date.now()) {
+  const exp = Math.floor(now / 1000) + 120;
+  const key = await crypto.subtle.importKey("raw", enc.encode(token), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const sig = new Uint8Array(await crypto.subtle.sign("HMAC", key, enc.encode(`nougen-billing-uid-v1:${BILLING_SITE}:${userId}:${exp}`)));
+  return `${exp}.${[...sig].map((b) => b.toString(16).padStart(2, "0")).join("")}`;
+}
+
+// Over the service binding, so the host name is only a placeholder.
+async function billing(env, path, body) {
+  const headers = { authorization: "Bearer " + env.BILLING_SITE_TOKEN };
+  if (body) headers["content-type"] = "application/json";
+  const r = await env.BILLING.fetch("https://nougen-billing" + path,
+    body ? { method: "POST", headers, body: JSON.stringify(body) } : { method: "GET", headers });
+  return { ok: r.ok, status: r.status, body: await r.json().catch(() => ({})) };
+}
+
+const notOpen = () => shell("Not open yet", `<h1>Paid checkout is not open yet</h1><p>Nothing was charged.</p><p><a class="join-action" href="/">Join free</a></p>`);
+const billingDown = () => shell("Billing unavailable", `<h1>Billing is unavailable</h1><p>Nothing was charged. Try again in a few minutes.</p><p><a class="join-action" href="/">Back</a></p>`);
+const toStripe = (location) => new Response(null, { status: 302, headers: { location, "cache-control": "no-store", "referrer-policy": "no-referrer" } });
+const isHttps = (u) => typeof u === "string" && u.startsWith("https://");
+
+async function portalRedirect(env, origin, userId) {
+  const r = await billing(env, "/portal", { site: BILLING_SITE, user_id: userId,
+    user_sig: await billingUserSig(env.BILLING_SITE_TOKEN, userId), return_url: origin + "/" });
+  if (r.status === 404) return shell("No paid plan", `<h1>No paid plan on this account</h1><p><a class="join-action" href="/">See plans</a></p>`);
+  return r.ok && isHttps(r.body.url) ? toStripe(r.body.url) : billingDown();
+}
+
+// Someone who already pays is sent to the portal, never sold a second plan.
+// If we cannot tell whether they pay, nothing is sold.
+export async function billingSignedIn(env, origin, email, plan = "") {
+  if (!billingReady(env)) return notOpen();
+  try {
+    const userId = await emailTenantId(email);
+    if (!plan) return await portalRedirect(env, origin, userId);
+    const have = await billing(env, `/entitlement?site=${BILLING_SITE}&user_id=${encodeURIComponent(userId)}`);
+    if (!have.ok) return billingDown();
+    if (have.body.active) return await portalRedirect(env, origin, userId);
+    const r = await billing(env, "/checkout", { site: BILLING_SITE, user_id: userId,
+      user_sig: await billingUserSig(env.BILLING_SITE_TOKEN, userId), lookup_key: PLANS[plan].lookup_key,
+      email, success_url: origin + "/plan/done", cancel_url: origin + "/" });
+    return r.ok && isHttps(r.body.url) ? toStripe(r.body.url) : billingDown();
+  } catch {
+    return billingDown();
+  }
+}
+
+// Anyone can open this address, so it claims nothing about a payment.
+const PLAN_DONE = `<p class="join-eyebrow">Back from checkout</p>
+<h1>Now set up your memory</h1>
+<p class="join-lead">Stripe emails your receipt. Sign in with the same Google account to set up.</p>
+<section class="join-panel">
+<a class="join-action" href="/google/start">Set up on my computer</a>
+<p class="join-hint">No computer? <a href="/google/drive">Use your Google Drive</a>. <a href="/billing">Manage or cancel your plan</a>.</p>
+</section>`;
 
 const linkPage = (name, code, host) => shell("NouGen setup", `<p class="join-eyebrow">Step 2 of 3</p>
 <h1>Hi ${esc(name)}</h1>
@@ -783,7 +875,7 @@ async function makeState(env, purpose = "join") {
 // offer), or "" for an invalid one. The purpose is inside the signature.
 async function stateValid(env, state) {
   let parts = String(state || "").split("."), purpose = "join";
-  if (parts.length === 4 && (parts[0] === "open" || parts[0] === "drive" || offerOf(parts[0]))) { purpose = parts[0]; parts = parts.slice(1); }
+  if (parts.length === 4 && (parts[0] === "open" || parts[0] === "drive" || parts[0] === "billing" || planInPurpose(parts[0]) || offerOf(parts[0]))) { purpose = parts[0]; parts = parts.slice(1); }
   if (parts.length !== 3 || !env.GOOGLE_CLIENT_SECRET) return "";
   const [nonce, issued, sig] = parts;
   const age = Date.now() - Number(issued);
@@ -809,7 +901,10 @@ export async function markOffer(env, email, offer) {
 }
 
 async function googleStart(env, url, purpose = "join") {
-  if (purpose === "join") purpose = offerOf(url.searchParams.get("offer") || "") || "join";
+  if (purpose === "join") {
+    const plan = billingReady(env) ? planOf(url.searchParams.get("plan") || "") : "";
+    purpose = plan ? "plan-" + plan : offerOf(url.searchParams.get("offer") || "") || "join";
+  }
   const state = await makeState(env, purpose);
   const q = new URLSearchParams({ client_id: env.GOOGLE_CLIENT_ID, redirect_uri: `${url.origin}/google/callback`,
     response_type: "code", state,
@@ -937,16 +1032,20 @@ export default {
     const url = new URL(req.url), path = url.pathname;
     try {
       if (path === "/health") return new Response("ok");
-      if (path === "/") return shell("Join NouGen", landing(offerOf(url.searchParams.get("offer") || "")));
+      if (path === "/") return shell("Join NouGen", landing(offerOf(url.searchParams.get("offer") || ""), billingReady(env)));
+      if (path === "/plan/done") return shell("Back from checkout", PLAN_DONE);
+      if (path === "/billing") return billingReady(env) ? googleStart(env, url, "billing") : notOpen();
       if (path === "/privacy") return shell("Privacy", PRIVACY);
       if (path === "/terms") return shell("Terms", TERMS);
-      if (path === "/google/start") return googleStart(env, url);
+      if (path === "/google/start") return url.searchParams.has("plan") && !billingReady(env) ? notOpen() : googleStart(env, url);
       if (path === "/open") return googleStart(env, url, "open");
       if (path === "/google/drive") return googleStart(env, url, "drive");
       if (path === "/google/callback") {
         const g = await googleEmail(env, url, req);
         const { email, purpose } = g;
         if (purpose === "open") return openNode(env, email);
+        if (purpose === "billing") return billingSignedIn(env, url.origin, email);
+        if (planInPurpose(purpose)) return billingSignedIn(env, url.origin, email, planInPurpose(purpose));
         if (purpose === "drive") return driveJoin(env, req, email, g);
         const known = await env.TENANTS.get("tenant:" + email);
         if (!known && !(await underIpLimit(env, req.headers.get("cf-connecting-ip") || "?")))

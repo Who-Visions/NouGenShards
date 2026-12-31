@@ -111,3 +111,18 @@ def test_a_half_or_badly_configured_relay_stops_the_deploy():
     ):
         with pytest.raises(SystemExit, match="nothing deployed"):
             deploy.relay_bindings(env)
+
+
+def test_billing_bindings_are_off_without_the_site_token(monkeypatch):
+    deploy = _load_deploy()
+    monkeypatch.setattr(deploy.keymaker, "get_secret", lambda name: None)
+    assert deploy.billing_bindings({}) == []
+
+
+def test_billing_bindings_use_a_service_binding(monkeypatch):
+    deploy = _load_deploy()
+    monkeypatch.setattr(deploy.keymaker, "get_secret", lambda name: "fake-" + name.lower())
+    assert deploy.billing_bindings({}) == [
+        {"type": "service", "name": "BILLING", "service": "nougen-billing", "environment": "production"},
+        {"type": "secret_text", "name": "BILLING_SITE_TOKEN", "text": "fake-nougen_join_billing_site_token"},
+    ]
