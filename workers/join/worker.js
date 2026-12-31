@@ -137,15 +137,15 @@ const step = (n, title, text) => `<li class="join-step"><span class="join-step-n
 // The name rides inside the signed Google state, so it is recorded on the
 // tenant only when it came through this page; unknown names are ignored.
 export const OFFERS = {
-  founders: { eyebrow: "Founders offer", note: "You came from the NouGenShards founders offer. Your node is set up the same way, and your account is marked as a founder so your locked price is honoured when billing opens." },
+  founders: { eyebrow: "Founders offer", note: "You came from the NouGenShards founders offer. Your node is set up the same way, and your account is marked as a founder so your locked price is kept for you." },
 };
 export const offerOf = (name) => (Object.prototype.hasOwnProperty.call(OFFERS, name) ? name : "");
 // Monthly paid plans beside the free signup. The Stripe prices live in the
 // nougen-billing catalog and are found by lookup key; no price id is kept here.
 export const PLANS = {
-  plus: { name: "Plus", price: 20, lookup_key: "nougen_plus_month", blurb: "For everyday work." },
-  pro: { name: "Pro", price: 100, lookup_key: "nougen_pro_month", blurb: "Heavy daily use." },
-  max: { name: "Max", price: 200, lookup_key: "nougen_max_month", blurb: "Highest limits, first access." },
+  plus: { name: "Plus", price: 20, lookup_key: "nougen_plus_month", blurb: "Personal use." },
+  pro: { name: "Pro", price: 100, lookup_key: "nougen_pro_month", blurb: "Personal and business use." },
+  max: { name: "Max", price: 200, lookup_key: "nougen_max_month", blurb: "Business use, our top plan." },
 };
 export const planOf = (name) => (Object.prototype.hasOwnProperty.call(PLANS, name) ? name : "");
 const planInPurpose = (purpose) => (String(purpose).startsWith("plan-") ? planOf(String(purpose).slice(5)) : "");
@@ -156,7 +156,8 @@ const planChoice = (id, p, open) => `${open
   : `<p class="join-host">${p.name}: $${p.price} a month</p>`}
 <p class="join-hint">${p.blurb}</p>`;
 const plansPanel = (open) => `<section class="join-panel join-plans" aria-label="Plans">
-<p class="join-lead">Free: $0, sign in with Google above. Paid plans are billed monthly in US dollars.</p>
+<p class="join-lead">Free for personal use. Pro and up for business.</p>
+<p class="join-hint">Free: $0, sign in with Google above. Paid plans are billed monthly in US dollars. <a href="/terms">Terms</a></p>
 ${Object.entries(PLANS).map(([id, p]) => planChoice(id, p, open)).join("\n")}
 <p class="join-hint">${open
   ? `A paid plan renews every month until you cancel. <a href="/billing">Manage or cancel your plan</a>.`
@@ -183,7 +184,18 @@ ${step(3, "Use it", "connect Claude or ChatGPT to https://shards.nougenai.com/mc
 </section>`;
 
 const PRIVACY = `<h1>Privacy</h1><section class="join-panel"><p>We use your Google sign-in only to read your email address, which names your node and lets you sign in again. We store your email, your node's address and its connection keys. We do not read your mail, contacts or files, and we do not sell or share your information.</p><p><strong>If you choose Google Drive</strong> (for people with no computer), Google also lets NouGen use one hidden folder in your Drive that only NouGen can see; we cannot see anything else in your Drive. Your memories are encrypted before they are saved there and in our search index. NouGen holds the keys so it can search for you, which means the operator could technically read them; remove access any time in your Google Account under Security, Third-party connections.</p><p>To remove your node and its records, sign in again and use the delete option, or write to <a href="mailto:privacy@nougenai.com">privacy@nougenai.com</a>.</p></section>`;
-const TERMS = `<h1>Terms</h1><section class="join-panel"><p>NouGen nodes are provided as-is, without warranty. Do not use your node for anything unlawful or abusive; nodes used that way are removed. Unused nodes that never connect may be removed after the setup link expires.</p></section>`;
+const TERMS = `<h1>Terms</h1><section class="join-panel"><p>Effective December 31, 2026. NouGen nodes, free or paid, are provided as is. Nodes used for anything unlawful or abusive are removed.</p>
+<h2>1. Who this is between</h2><p>These terms are between you and Who Visions LLC ("NouGen", "we"). They cover paid NouGen plans and your use of NouGenShards while your plan is active. If you sign up for a company, you confirm you can agree for it. You must be 18 or older to buy a plan.</p>
+<h2>2. What each plan lets you do</h2><p>Free, $0: one person, personal, learning and non-commercial use. Plus, $20 a month: one person, personal use. Pro, $100 a month: one person, business use. Max, $200 a month: one person, business use. Team, $25, $125 or $250 per seat a month: 2 seats minimum, one person per seat, business use at the $125 and $250 seats. Business use means using NouGenShards to earn money or to run a business. That includes internal company work and paid work for clients.</p>
+<h2>3. Your business license</h2><p>While you pay for Pro, Max or a Team seat with business use, we give you a non-exclusive, non-transferable license to: install and run NouGenShards on computers and cloud servers you control; use it for your company's own work and for paid work you do for clients; change it for your own internal use; let a contractor use a seat while they work for you; keep backup copies. Each plan or seat is for one named person. You can move a seat to someone else when a person leaves or changes roles.</p>
+<h2>4. What you make is yours</h2><p>Your data, your memories and the work you produce with NouGen belong to you. You can sell that work, and it stays yours after you cancel. NouGenShards itself still belongs to Who Visions LLC.</p>
+<h2>5. What still needs a separate deal</h2><p>A plan does not let you: sell, rent or give away NouGenShards or changed copies of it; offer it to others as a hosted service, or build it into a product you sell; remove our name, trademarks or copyright notices; use our code to train or build an AI model, or paste our code into someone else's AI service, without our written permission. Connecting NouGen to the AI apps you use, and sending your own memories to them, is allowed. That is what NouGen is for. For anything else on this list, write to <a href="mailto:contact@whovisions.com">contact@whovisions.com</a>.</p>
+<h2>6. Billing and renewal</h2><p>Your plan renews every month, or every year if you chose yearly, until you cancel. We show the price, how often you pay and how to cancel before you pay. We email you the same details after. If a price goes up, we email you at least 14 days before it applies to you. You can cancel first. For yearly plans, we email a reminder 30 to 45 days before renewal. Taxes may be added where the law requires them.</p>
+<h2>7. Cancel any time</h2><p>Cancel online from your <a href="/billing">billing page</a>, or email <a href="mailto:contact@whovisions.com">contact@whovisions.com</a>. No call and no fee. Your plan stays active until the end of the time you paid for, then stops renewing. When a business plan ends, stop using NouGenShards for business. You can keep using it for personal use under the free license. Canceling does not delete memories stored on your own computer.</p>
+<h2>8. Refunds</h2><p>Not happy with your first payment? Ask within 30 days and we refund it in full, once per customer. We always refund double charges and charges made by mistake. Other payments are not refunded unless the law requires it.</p>
+<h2>9. Free use and older versions</h2><p>The Who Visions Source-Available License covers free use. If it conflicts with these terms, these terms win for paying customers while the plan is active. Third-party parts keep their own licenses. These terms do not take back rights you already had to an older copy.</p>
+<h2>10. If something goes wrong</h2><p>If you break these terms, we email you and give you 30 days to fix it. We can suspend access right away for illegal use, abuse, a security risk or nonpayment. NouGen is provided as is. We do not promise it will be free of errors or always available. Keep your own backups. Neither side owes the other for lost profits, lost data or indirect losses. Neither side's total liability is more than what you paid us in the 12 months before the claim. These limits do not apply to fraud, to misuse of our code, to payments you owe, or where the law does not allow them.</p>
+<h2>11. Changes, law and contact</h2><p>If we change these terms in a way that matters, we email you at least 14 days before. The change starts at your next renewal. New York law applies, along with any consumer rights where you live. Questions go to <a href="mailto:contact@whovisions.com">contact@whovisions.com</a>.</p></section>`;
 
 // ------------------------------------------------------------------ billing
 // join is one "site" of nougen-billing. It vouches for the signed-in person

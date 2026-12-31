@@ -48,8 +48,6 @@ TENANT_SCOPED: frozenset[str] = frozenset({
     "evidence_assure", "evaluate_evidence_template", "evaluate_quota",
     "nougen_translate_response",
     "list_skills", "load_skill", "apply_skills", "nougen_skill_search", "nougen_skill_get",
-    # discovery filters to allowed tools; dispatch authorizes the rewritten target name
-    "tool_search", "tool_describe", "tool_call",
     # outcome counts and field notes live in active_vault_dir()/skill_playbook.db
     "mark_skill",
 })
