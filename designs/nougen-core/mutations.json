@@ -42,5 +42,9 @@
   {
     "change": "List paid plans in a second join panel under free signup, one --space-5 below it: a lead line stating Free and monthly USD billing, then one full-width join-action per plan (name and price) with a one-line hint. When checkout is closed each plan is a join-host label, not a button.",
     "selector": ".join-plans"
+  },
+  {
+    "change": "Owner-ordered bold landing for join.nougenai.com (2026-12-31): a 72rem two-column hero with a two-tone headline and a labelled example card, three step cards, four price cards with Pro highlighted and a closing band. Solid coral headline accent, flat gold primary action and a solid gold closing band; no gradients. Card pages keep the earlier treatment. Single column on narrow widths; dark and light themes.",
+    "selector": ".join-landing, .join-hero, .join-demo, .join-how, .join-tiers, .join-closer"
   }
 ]
