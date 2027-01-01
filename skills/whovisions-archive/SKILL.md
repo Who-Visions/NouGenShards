@@ -1,7 +1,16 @@
 ---
 name: whovisions-archive
-description: Use when working on the Who Visions Archive — Dave's private Lightroom culling app at Outpost\WhoVisions Photographer fleet (localhost:8787): running or rebuilding it, re-consenting Adobe OAuth, pulling the 73k-asset catalog, culling/rating/color-labelling, album sync to Lightroom, auto-cull, the local-only boudoir tagger, browsing local RAW folders, exporting static galleries, or adding a feature / absorbing ("shang tsung") another photo app's moves into it. Also when Dave says "the archive", "the app", "my photos", "Lightroom", "cull", "export a gallery". Does not cover the public whovisions.com site (Next 16 on Blade, Who-Visions/whosite).
+description: "Load first for ANY photo-archive request from any node or lane: Who Visions Archive, the arc, my photos, shoots, tagging, searching photos, naming people, culling, Lightroom, Antigravity tagging. The app lives on phoebus; details are in the private WhoVisions/WhoVisionsArc repo."
 ---
+
+# Who Visions Archive: current home (12/31/2026)
+
+1. The live app and library are on **phoebus**, `http://localhost:8791`. Other nodes do not copy photos: hand the job to phoebus (relay leg or NouGenMsg `@phoebus`) and report that you did.
+2. Code, tools and the working rules are in the private repo `WhoVisions/WhoVisionsArc`: read `skills/archive-curation/SKILL.md` there before acting.
+3. Always: private photos stay on the machine unless the operator says yes to a named service; never delete photos; back up the library before bulk writes; use only names the operator gave.
+
+Everything below describes the earlier Windows build. Use it for history and traps, not for paths or ports.
+
 
 # Who Visions Archive — operator skill
 
