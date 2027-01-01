@@ -1,24 +1,19 @@
 # Billing Boundaries
 
-NouGenShards has a clear separation between free local software and paid cloud services.
+NouGenShards is free for personal, non-commercial use. Business use needs a paid plan, even on computers you control. The [paid plan terms](https://join.nougenai.com/terms) are what apply.
 
-## 🆓 Free Forever
-The core NouGenShards software is free to use for local operations.
-- **Local Memory**: Infinite local shards and search.
-- **Local Models**: Unlimited local inference (Ollama/LM Studio).
+## 🆓 Free: personal, learning and non-commercial use
+- **Local Memory**: local shards and search.
+- **Local Models**: local inference (Ollama/LM Studio).
 - **BYOK**: We do not charge a fee for using your own API keys through our CLI.
 
-## 💳 Paid (Who Visions Pro)
-You only pay when you use **Who Visions infrastructure**.
-
-### When you are charged:
-- **Hosted Inference**: When you use the `whovisions_cloud` provider, we pay the underlying model providers (like OpenRouter or Anthropic) on your behalf.
-- **Remote Nodes**: Using a managed Who Visions Cloud Node for storage and sync.
-
-### Subscription Tiers:
-1.  **Free**: Local + BYOK support.
-2.  **Pro**: Managed cloud gateway, 1M+ monthly tokens, remote sync, priority support.
-3.  **Team**: Shared team shards, admin controls, private cloud nodes (Coming Soon).
+## 💳 Paid plans (monthly, US dollars)
+| Plan | Price | Use |
+| --- | --- | --- |
+| Plus | $20 | one person, personal |
+| Pro | $100 | one person, business |
+| Max | $200 | one person, business |
+| Team | $25 / $125 / $250 per seat, 2 seats minimum | business use at $125 and $250 |
 
 ## 📊 Usage Transparency
 You can check your cloud usage at any time:

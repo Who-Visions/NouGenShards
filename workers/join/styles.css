@@ -283,3 +283,60 @@ code {
   padding: 0.125rem var(--space-1);
   overflow-wrap: anywhere;
 }
+
+/* Join landing: wide hero, step cards, price cards and closing band. */
+:root:not([data-theme="light"]) { --join-hot: #ff7a4f; }
+:root[data-theme="light"] { --join-hot: #9a3412; }
+.join-landing .join-bar, .join-wide { width: 100%; max-width: 72rem; margin-inline: auto; }
+.join-wide { display: flex; flex-direction: column; gap: clamp(3.5rem, 8vw, 6.5rem); padding-block: clamp(1.5rem, 5vw, 4rem); }
+.join-nav { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-4); }
+.join-hero { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); gap: clamp(2rem, 5vw, 3.5rem); align-items: center; }
+.join-hero > div { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-4); }
+.join-wide h1 { margin: 0; font-size: clamp(2.5rem, 5.2vw, 4.75rem); line-height: 1.02; letter-spacing: -0.045em; font-weight: 900; text-align: left; }
+.join-hot { display: block; width: fit-content; padding-bottom: 0.06em; color: var(--join-hot); }
+.join-wide h2 { margin: 0; font-size: clamp(1.9rem, 4.2vw, 3rem); line-height: 1.08; letter-spacing: -0.03em; font-weight: 900; }
+.join-wide .join-lead { max-width: 36rem; text-align: left; }
+.join-hero .join-panel { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-3); padding: 0; border: 0; background: none; box-shadow: none; }
+.join-wide .join-action { width: auto; min-height: 3.5rem; padding: 0 2rem; border: 0; border-radius: 1rem; background: var(--join-cta-bg); color: var(--join-cta-ink); font-size: 1.125rem; font-weight: 800; }
+.join-wide .join-action:hover { background: var(--join-cta-hover); }
+.join-demo { display: flex; flex-direction: column; gap: var(--space-3); padding: var(--space-5); border: 1px solid var(--line); border-radius: 1.75rem; background: var(--panel); box-shadow: 0 2.5rem 5rem -1.5rem rgba(0, 0, 0, 0.45); }
+.join-demo p { margin: 0; }
+.join-demo-tag { color: var(--muted); font-size: 0.75rem; font-weight: 700; letter-spacing: 0.14em; text-transform: uppercase; }
+.join-bubble { padding: var(--space-3) var(--space-4); border: 1px solid var(--line); border-radius: 1.125rem; background: var(--panel-2); }
+.join-bubble b { display: block; color: var(--muted); font-size: 0.75rem; text-transform: uppercase; }
+.join-you { border-color: var(--join-amber-border); background: var(--join-amber-bg); }
+.join-you b { color: var(--join-amber); }
+.join-demo .join-kept { color: var(--join-emerald); font-size: 0.875rem; font-weight: 600; }
+.join-how { display: flex; flex-direction: column; gap: var(--space-5); }
+.join-how .join-steps { display: grid; border: 0; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-4); margin: 0; padding: 0; list-style: none; counter-reset: none; }
+.join-how .join-step { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-3); margin: 0; padding: var(--space-5); border: 1px solid var(--line); border-radius: 1.5rem; background: var(--panel); text-align: left; }
+.join-how .join-step-num { width: auto; height: auto; border: 0; background: none; padding: 0; color: var(--join-amber); font-size: 3.5rem; line-height: 1; font-weight: 900; letter-spacing: -0.04em; }
+.join-how .join-step strong { display: block; margin-bottom: var(--space-2); font-size: 1.375rem; }
+.join-how .join-step span span, .join-how .join-step > span:last-child { overflow-wrap: anywhere; }
+.join-wide .join-plans { display: flex; flex-direction: column; gap: var(--space-3); margin: 0; padding: 0; border: 0; background: none; box-shadow: none; }
+.join-wide .join-plans p { margin: 0; }
+.join-tiers { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--space-4); margin-block: var(--space-4); }
+.join-tier { display: flex; flex-direction: column; align-items: stretch; gap: var(--space-3); padding: var(--space-5) var(--space-4); border: 1px solid var(--line); border-radius: 1.5rem; background: var(--panel); }
+.join-tier h3 { margin: 0; font-size: 1.375rem; }
+.join-price { font-size: 3.25rem; line-height: 1; font-weight: 900; letter-spacing: -0.04em; }
+.join-price small { margin-left: 0.4rem; color: var(--muted); font-size: 0.875rem; font-weight: 500; letter-spacing: 0; }
+.join-tier ul { flex: 1; margin: 0; padding: 0; list-style: none; }
+.join-tier li { padding-left: 1.4rem; text-indent: -1.4rem; }
+.join-tier li::before { content: "\2713"; display: inline-block; width: 1.4rem; text-indent: 0; color: var(--join-emerald); font-weight: 800; }
+.join-tier-hot { border: 2px solid var(--join-amber); background: var(--join-amber-bg); }
+.join-tier-hot .join-price { color: var(--join-amber); }
+.join-wide .join-tier .join-action { min-height: 3rem; padding: 0 var(--space-3); border-radius: 0.875rem; font-size: 0.95rem; justify-content: center; box-shadow: none; }
+.join-wide .join-tier:not(.join-tier-hot) .join-action, .join-wide .join-tier:not(.join-tier-hot) .join-action:hover { background: none; border: 1px solid var(--join-amber-border); color: var(--text); }
+.join-closer { display: flex; flex-direction: column; align-items: center; gap: var(--space-5); padding: clamp(2.5rem, 7vw, 5rem) var(--space-4); border-radius: 2rem; background: var(--join-cta-bg); color: var(--join-cta-ink); text-align: center; }
+.join-wide .join-closer .join-action, .join-wide .join-closer .join-action:hover { background: var(--bg); color: var(--text); box-shadow: none; }
+body.join-landing { justify-content: flex-start; }
+.join-landing footer { margin-top: auto; }
+.join-nav a { color: var(--muted); font-weight: 500; text-decoration: none; }
+.join-nav a:hover { color: var(--text); }
+.join-wide .join-lead, .join-wide .join-hint, .join-wide .join-eyebrow { margin-inline: 0; text-align: left; }
+.join-wide h2 { border: 0; padding: 0; }
+.join-wide .join-tier .join-hint { text-align: left; }
+.join-how .join-step .join-step-num, .join-how .join-step:last-child .join-step-num { background: none; color: var(--join-amber); box-shadow: none; }
+@media (max-width: 62rem) { .join-tiers { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 52rem) { .join-hero, .join-how .join-steps { grid-template-columns: minmax(0, 1fr); } .join-nav a { display: none; } }
+@media (max-width: 34rem) { .join-tiers { grid-template-columns: minmax(0, 1fr); } .join-wide .join-hero .join-action { width: 100%; justify-content: center; } }

@@ -20,7 +20,7 @@ You are granted a non-exclusive, non-transferable license to:
 ## 3. Prohibited Use
 
 You are strictly prohibited from:
-- Using the Software for any commercial purpose without a valid Who Visions subscription or written permission.
+- Using the Software for any commercial purpose without an active NouGen plan that includes business use, or written permission. The paid plan terms are at https://join.nougenai.com/terms.
 - Selling, sublicensing, or redistributing the Software for a fee.
 - Hosting the Software as a competing service (e.g., a managed "AI Memory" cloud service).
 - Using the Software or any portion of it to train, fine-tune, evaluate, benchmark, or improve any artificial intelligence or machine-learning model or service; to create or expand a dataset, code corpus, embedding index, or retrieval corpus for such a model or service; or to reproduce, adapt, or expose the Software through outputs from such a model or service.

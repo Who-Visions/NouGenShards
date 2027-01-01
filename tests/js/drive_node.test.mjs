@@ -391,7 +391,7 @@ const PENDING = [
   "nougen_skill_search", "nougen_time_format", "nougen_time_now", "nougen_translate_response",
   "nougen_verse_analyze", "nougen_verse_plan", "nougen_verse_repair", "nougen_verse_score", "nougenmsg",
   "nougenmsg_inbox", "nougenmsg_latest", "nougenmsg_read", "nougenmsg_search", "recall_graph",
-  "recall_layered", "recall_related", "search_destinies", "substrate_coverage", "temporal_query", "unfinished_destinies", "update_destiny",
+  "recall_layered", "recall_related", "search_destinies", "substrate_coverage", "temporal_query", "tool_call", "tool_describe", "tool_search", "unfinished_destinies", "update_destiny",
   "vault_list", "vault_put",
 ];
 test("tenant tool surface: every tenant-scoped tool is served or listed as pending", () => {

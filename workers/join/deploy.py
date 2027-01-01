@@ -3,7 +3,7 @@
     python workers/join/deploy.py
 
 Reads from the keymaker (never printed): the join service's scoped Cloudflare token
-(newest CLOUDFLARE_JOIN_TOKEN_*), NOUGEN_JOIN_GOOGLE_CLIENT_ID/_SECRET, and the
+(newest CLOUDFLARE_JOIN_TOKEN_*; the live one is kept if none), NOUGEN_JOIN_GOOGLE_CLIENT_ID/_SECRET, and the
 operator's full token only to upload the script and bind the custom domain.
 """
 import json
@@ -106,15 +106,54 @@ def relay_bindings(env) -> list:
     ]
 
 
-def billing_bindings(env) -> list:
+def live_bindings(c, acct) -> set:
+    """Names bound on the running worker; empty only when the script does not exist yet.
+    This upload's "inherit" can only copy from the LATEST uploaded version (Cloudflare rejects a
+    version id here), so it is refused unless that is the deployed one. Asked only when the
+    keymaker is missing something, so a failed or unclear read stops the deploy."""
+    base = f"/accounts/{acct}/workers/scripts"
+    try:
+        if not any(s.get("id") == SCRIPT for s in c.call("GET", base) or []):
+            return set()
+        deployed = c.call("GET", f"{base}/{SCRIPT}/deployments")["deployments"][0]["versions"]
+        uploaded = c.call("GET", f"{base}/{SCRIPT}/versions")["items"]
+        latest = max(uploaded, key=lambda v: v["number"])["id"]
+        if [v["version_id"] for v in deployed] != [latest]:
+            raise ValueError("the latest upload is not the only deployed version")
+        bound = c.call("GET", f"{base}/{SCRIPT}/versions/{latest}")["resources"]["bindings"]
+        return {b["name"] for b in bound}
+    except Exception as e:  # noqa: BLE001 - unknown must not read as "nothing bound"
+        raise SystemExit(f"cannot keep the live worker's bindings ({e}); nothing deployed")
+
+
+def provisioning_token(live) -> dict:
+    """CF_API_TOKEN: the named or newest join token, else keep the one already live."""
+    name = os.environ.get("NOUGEN_JOIN_CF_TOKEN_NAME", "").strip()
+    try:
+        value = keymaker.get_secret(name) if name else newest("CLOUDFLARE_JOIN_TOKEN_")
+    except SystemExit:
+        if "CF_API_TOKEN" not in live():
+            raise
+        print("no CLOUDFLARE_JOIN_TOKEN_* in keymaker: inheriting the live worker's")
+        return {"type": "inherit", "name": "CF_API_TOKEN"}
+    return {"type": "secret_text", "name": "CF_API_TOKEN", "text": value}
+
+
+def billing_bindings(env, live=lambda: set()) -> list:
     """Bindings that turn on paid checkout through the nougen-billing worker.
 
-    Off unless the keymaker holds NOUGEN_JOIN_BILLING_SITE_TOKEN, the token the
-    billing worker's SITES entry "join" expects. A service binding is used
+    On when the keymaker holds NOUGEN_JOIN_BILLING_SITE_TOKEN, the token the
+    billing worker's "join" site expects, or when the running worker already has
+    it (kept as is). NOUGEN_JOIN_BILLING=off turns it off. A service binding is used
     because a worker cannot fetch another worker's workers.dev address.
     """
+    if (env.get("NOUGEN_JOIN_BILLING") or "").strip().lower() == "off":
+        return []
     token = keymaker.get_secret("NOUGEN_JOIN_BILLING_SITE_TOKEN")
     if not token:
+        if {"BILLING", "BILLING_SITE_TOKEN"} <= live():
+            print("NOUGEN_JOIN_BILLING_SITE_TOKEN not in keymaker: keeping the live checkout bindings")
+            return [{"type": "inherit", "name": "BILLING"}, {"type": "inherit", "name": "BILLING_SITE_TOKEN"}]
         print("NOUGEN_JOIN_BILLING_SITE_TOKEN not in keymaker: paid checkout stays off")
         return []
     service = (env.get("NOUGEN_JOIN_BILLING_SERVICE") or "nougen-billing").strip()
@@ -146,13 +185,14 @@ def main():
     c = client()
     acct = c.account_id
     zone = t._zone_for(c, "join." + ZONE)
-    join_token_name = os.environ.get("NOUGEN_JOIN_CF_TOKEN_NAME", "").strip()
-    join_cf_token = keymaker.get_secret(join_token_name) if join_token_name else newest("CLOUDFLARE_JOIN_TOKEN_")
+    def live():
+        return live_bindings(c, acct)
+
     bindings = [
         {"type": "ratelimit", "name": "JOIN_RL", "namespace_id": "1001", "simple": {"limit": 3, "period": 60}},
         {"type": "durable_object_namespace", "name": "COORD", "class_name": "JoinCoordinator"},
         {"type": "kv_namespace", "name": "TENANTS", "namespace_id": t._find_namespace(c)},
-        {"type": "secret_text", "name": "CF_API_TOKEN", "text": join_cf_token},
+        provisioning_token(live),
         *_google_pair(),
         {"type": "plain_text", "name": "CF_ACCOUNT_ID", "text": acct},
         {"type": "plain_text", "name": "CF_ZONE_ID", "text": zone},
@@ -162,7 +202,7 @@ def main():
         {"type": "plain_text", "name": "LINK_TTL_DAYS", "text": "14"},
     ]
     bindings += relay_bindings(os.environ)
-    bindings += billing_bindings(os.environ)
+    bindings += billing_bindings(os.environ, live)
     if any(b.get("text") in (None, "") for b in bindings if b["type"] in ("secret_text", "plain_text")):
         raise SystemExit("a keymaker value is missing; nothing deployed")
     meta = {"main_module": "worker.js", "compatibility_date": "2026-11-11", "bindings": bindings,
@@ -181,6 +221,7 @@ def main():
         meta["migrations"] = {"new_tag": "v1", "new_sqlite_classes": ["JoinCoordinator"]}
 
     def upload(m):
+        # strict: an "inherit" that resolves to nothing fails the upload instead of being dropped.
         b = uuid.uuid4().hex
         body = b""
         for name, ctype, data in (("metadata", "application/json", json.dumps(m).encode()),
@@ -188,7 +229,7 @@ def main():
             fn = f'; filename="{name}"' if name != "metadata" else ""
             body += f'--{b}\r\nContent-Disposition: form-data; name="{name}"{fn}\r\nContent-Type: {ctype}\r\n\r\n'.encode() + data + b"\r\n"
         body += f"--{b}--\r\n".encode()
-        req = urllib.request.Request(f"{t.CF_API}/accounts/{acct}/workers/scripts/{SCRIPT}", data=body, method="PUT",
+        req = urllib.request.Request(f"{t.CF_API}/accounts/{acct}/workers/scripts/{SCRIPT}?bindings_inherit=strict", data=body, method="PUT",
                                      headers={"Authorization": "Bearer " + t._resolve_cf_token(),
                                               "Content-Type": f"multipart/form-data; boundary={b}"})
         with urllib.request.urlopen(req, timeout=60) as r:

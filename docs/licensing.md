@@ -12,7 +12,7 @@ Under v1.1, you may inspect the covered source, run it locally for personal, non
 
 ## Uses that require written permission
 
-Without prior written permission from Who Visions LLC, you may not use covered NouGenShards materials commercially, sell or redistribute them for a fee, host them as a service, or use them to build a competing product.
+Without an active NouGen plan that includes business use ([paid plan terms](https://join.nougenai.com/terms)) or prior written permission from Who Visions LLC, you may not use covered NouGenShards materials commercially. No paid plan lets you sell or redistribute them for a fee, host them as a service, or use them to build a competing product; that needs written permission.
 
 You also may not provide any covered code or documentation to an AI model or service operated by another person or company, including as a prompt, context, reference material, training data, evaluation or benchmark data, or a dataset or retrieval corpus. You may not use it to train, fine-tune, evaluate, benchmark, or improve AI models or services, or to reproduce or expose it through model outputs. This applies to commercial and non-commercial services, including services offered by OpenAI (ChatGPT and Codex) and Anthropic (Claude).
 
