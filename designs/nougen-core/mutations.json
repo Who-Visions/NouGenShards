@@ -46,5 +46,9 @@
   {
     "change": "Owner-ordered bold landing for join.nougenai.com (2026-12-31): a 72rem two-column hero with a two-tone headline and a labelled example card, three step cards, four price cards with Pro highlighted and a closing band. Solid coral headline accent, flat gold primary action and a solid gold closing band; no gradients. Card pages keep the earlier treatment. Single column on narrow widths; dark and light themes.",
     "selector": ".join-landing, .join-hero, .join-demo, .join-how, .join-tiers, .join-closer"
+  },
+  {
+    "change": "Price cards read as a price list: plan name, who it is for, then price, then a checklist and one button. Checklist lines that wrap keep a 1.4rem hanging indent under the text, not under the check mark.",
+    "selector": ".join-tier"
   }
 ]
