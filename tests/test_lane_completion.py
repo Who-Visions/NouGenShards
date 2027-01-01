@@ -1,5 +1,6 @@
 import json
 import sys
+from pathlib import Path
 from unittest.mock import Mock
 import pytest
 
@@ -7,16 +8,21 @@ from nougen_shards import lane_completion as lc
 from nougen_shards import claude_contract as cc
 
 
+@pytest.fixture(autouse=True)
+def _lane_logs(tmp_path, monkeypatch):
+    monkeypatch.setenv("NOUGEN_LANE_LOG_DIR", str(tmp_path / "lane-logs"))
+
+
 def test_run_sends_once_for_success_failure_missing_pr_and_timeout(monkeypatch):
     sent = []
-    monkeypatch.setattr(lc, "done", lambda *args: sent.append(args))
+    monkeypatch.setattr(lc, "done", lambda *args, **kwargs: sent.append(args[:3]))
     url = "https://github.com/example/repo/pull/7"
     assert lc.run("one", [sys.executable, "-c", f"print('secret-value'); print('{url}')"]) == 0
-    assert sent[-1][1:3] == ("ok", url)
+    assert sent[-1][1:] == ("ok", url)
     assert lc.run("two", [sys.executable, "-c", "raise SystemExit(3)"]) == 3
-    assert sent[-1][1:3] == ("fail", "")
+    assert sent[-1][1:] == ("fail", "")
     assert lc.run("three", [sys.executable, "-c", "import time; time.sleep(2)"], timeout=.01) == 124
-    assert sent[-1][1:3] == ("fail", "")
+    assert sent[-1][1:] == ("fail", "")
     assert len(sent) == 3
     assert "secret-value" not in repr(sent)
 
@@ -145,7 +151,9 @@ def test_success_wakes_once_despite_output_errors(monkeypatch, broken_pipe):
     if broken_pipe:
         monkeypatch.setattr(lc, "print", Mock(side_effect=BrokenPipeError), raising=False)
     assert lc.run("job", [sys.executable, "-c", "import os; os.write(1, bytes([255, 129]))"]) == 0
-    wake.assert_called_once_with("job", "ok", "", "completed", None, False)
+    wake.assert_called_once()
+    log = wake.call_args.kwargs["details"]["log"]
+    assert wake.call_args.args == ("job", "ok", "", f"completed (exit 0) [log: {log}]", None, False)
 
 
 def test_invalid_model_discovery_falls_back(monkeypatch):
@@ -219,3 +227,63 @@ def test_run_survives_completion_failure(monkeypatch, capsys):
     assert code == 3
     assert "hello" in captured.out
     assert "completion message failed (RuntimeError)" in captured.err
+
+
+def _run(monkeypatch, script, **kwargs):
+    send = Mock(return_value=[{"delivered": True}])
+    monkeypatch.setattr(lc, "send", send)
+    code = lc.run("demo/job", [sys.executable, "-c", script], **kwargs)
+    send.assert_called_once()
+    return code, json.loads(send.call_args.args[0])
+
+
+def test_run_logs_output_and_reports_exit_error_and_log(monkeypatch, capsys, tmp_path):
+    token = "gh" + "p_" + "a1B2" * 9
+    script = f"print('step one'); print('RuntimeError: rejected {token}'); print('bye'); raise SystemExit(3)"
+    code, event = _run(monkeypatch, script)
+    assert code == 3
+    assert (event["exit_code"], event["timed_out"], event["status"]) == (3, False, "fail")
+    assert event["error"].startswith("RuntimeError: rejected")
+    assert token not in json.dumps(event)
+    log = Path(event["log"])
+    assert log.parent == tmp_path / "lane-logs"
+    text = log.read_text(encoding="utf-8")
+    assert "step one" in text and "bye" in text and token not in text
+    assert "exit 3" in event["summary"] and str(log) in event["summary"]
+    assert "step one" in capsys.readouterr().out
+
+
+def test_run_timeout_keeps_partial_output(monkeypatch, capsys):
+    script = "import sys, time; print('fatal: stuck', flush=True); time.sleep(30)"
+    code, event = _run(monkeypatch, script, timeout=3)
+    assert code == 124
+    assert (event["exit_code"], event["timed_out"], event["error"]) == (124, True, "fatal: stuck")
+    assert event["summary"].startswith("timed out (exit 124)")
+    assert "fatal: stuck" in Path(event["log"]).read_text(encoding="utf-8")
+    assert "fatal: stuck" in capsys.readouterr().out
+
+
+def test_private_key_body_never_reaches_log(monkeypatch):
+    head, tail = "-----BEGIN " + "PRIVATE KEY-----", "-----END " + "PRIVATE KEY-----"
+    script = f"print({head!r}); print('QUJDREVGR0g'); print({tail!r}); print('after')"
+    _, event = _run(monkeypatch, script)
+    text = Path(event["log"]).read_text(encoding="utf-8")
+    assert "QUJDREVGR0g" not in text and "after" in text
+
+
+def test_missing_command_and_unwritable_log_dir(monkeypatch, tmp_path, capsys):
+    blocker = tmp_path / "file"
+    blocker.write_text("x")
+    monkeypatch.setenv("NOUGEN_LANE_LOG_DIR", str(blocker / "sub"))
+    send = Mock(return_value=[{"delivered": True}])
+    monkeypatch.setattr(lc, "send", send)
+    assert lc.run("demo", [str(tmp_path / "no-such-program")]) == 127
+    event = json.loads(send.call_args.args[0])
+    assert event["log"] == "" and event["exit_code"] == 127 and event["error"]
+    assert "could not open a log file" in capsys.readouterr().err
+
+
+def test_log_dir_defaults_under_owner_home(monkeypatch, tmp_path):
+    monkeypatch.delenv("NOUGEN_LANE_LOG_DIR")
+    monkeypatch.setenv("NOUGEN_ROOT", str(tmp_path))
+    assert lc.log_dir() == tmp_path / "logs" / "lane"
